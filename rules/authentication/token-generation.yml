@@ -1,0 +1,40 @@
+- id: javascript-jwt-token-generation
+  version: 2
+  title: JavaScript JWT token generation
+  language: javascript
+  kind: security_configuration
+  capability: token_generation
+  cwe: [CWE-613, CWE-347]
+  match:
+    any:
+      - patterns:
+          - '$JWT.sign($PAYLOAD, $KEY)'
+          - '$JWT.sign($PAYLOAD, $KEY, $$$OPTIONS)'
+        captures: { payload: PAYLOAD, key: KEY }
+  symbols:
+    - canonical: jsonwebtoken.sign
+      captures: { payload: 0, key: 1 }
+  tags: [jwt, signing, token-lifecycle, exact-symbol-ownership]
+  ai:
+    investigate:
+      - What lifetime and signing policy does the token's credential consumer require?
+      - Does signing key material come from an operational secret boundary?
+    verify:
+      - resolve the effective expiry, signing algorithm, and key origin for the emitted token
+      - confirm the token is accepted as a security credential and that its verification policy matches the signing policy
+    exclude:
+      - do not report token-generation syntax alone without identifying a concrete weak lifecycle, algorithm, or key-management decision
+      - missing exp or an omitted explicit algorithm is not a defect by itself; check the effective SDK policy and credential contract
+      - do not expose signing key material in the review response; report only its provenance and security properties
+  provenance:
+    note: JWT signing configuration mapped to bounded token-lifecycle review.
+    references:
+      - https://cwe.mitre.org/data/definitions/613.html
+      - https://cwe.mitre.org/data/definitions/347.html
+  variants:
+    - id: typescript-jwt-token-generation
+      language: typescript
+      title: TypeScript JWT token generation
+    - id: tsx-jwt-token-generation
+      language: tsx
+      title: TSX JWT token generation
