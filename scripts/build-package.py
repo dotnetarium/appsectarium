@@ -95,9 +95,9 @@ def create_package(publish, reviewer, output, rid, catalog=None):
         raise ValueError(f"Unexpected .NET scanner version {full_version!r}")
     version = match[1]
     name = f"appsectarium-v{version}-{system}-{architecture}.zip"
-    runtime = [binary, filesystem, sqlite, "THIRD-PARTY-NOTICES.txt"]
+    runtime = [binary, filesystem, sqlite, "LICENSE", "THIRD-PARTY-NOTICES.txt"]
     reviewer_files = [path for path in json.loads((reviewer / "scripts/release-files.json").read_text(encoding="utf-8-sig"))
-                      if path != "README.md"]
+                      if path not in {"LICENSE", "README.md"}]
     local_docs = [
         "README.md",
         "docs/README.md",

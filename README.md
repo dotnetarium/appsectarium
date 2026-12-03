@@ -37,4 +37,10 @@ Keep the saved attempt and its local review memory. Use the same repository key 
 
 Based on the .NET implementation of Mehscan. [Source snapshot](https://github.com/meh-security/mehscan-dotnet/tree/0ad1b21294dc244e5461e985a56186b1e56faa2f)
 
-[All documentation](docs/README.md) · [Build from source](docs/development.md) · [Apache 2.0 license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
+[All documentation](docs/README.md) · [Build from source](docs/development.md)
+
+## License
+
+Appsectarium's own C# code is licensed under the Apache License, Version 2.0. [Apache 2.0 license](LICENSE)
+
+Code adapted from ast-grep, Tree-sitter, and TreeSitter.Managed retains its upstream MIT terms. The bundled grammars and other third-party components carry their respective licenses and copyright notices. [Third-party notices](THIRD-PARTY-NOTICES.txt)
