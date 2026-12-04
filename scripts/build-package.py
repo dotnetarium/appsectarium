@@ -204,7 +204,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
         tool_work.mkdir()
         project = ROOT / "tools/PackAppsectarium/PackAppsectarium.csproj"
         pointer, runtime = dotnet_tool_package.pack(project, stage, tool_work, rid, version, TARGETS, archive_path, binary)
-        installed = dotnet_tool_package.smoke_install(runtime.parent, tool_work, version, binary)
+        installed = dotnet_tool_package.smoke_install(runtime.parent, tool_work, version, rid, binary)
         if invoke(installed, "catalog", "info", env=env) != invoke(extracted / binary, "catalog", "info", env=env):
             raise ValueError("The installed .NET tool and extracted archive report different catalogs")
         smoke_agents(installed, reviewer, env)

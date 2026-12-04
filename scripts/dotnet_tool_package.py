@@ -96,7 +96,7 @@ def check_published_package(local, published):
             check_file(expected, name, actual, name)
 
 
-def smoke_install(feed, work, version, binary):
+def smoke_install(feed, work, version, rid, binary):
     config = nuget_config(work / "install.config", feed)
     checkout = work / "source checkout"
     checkout.mkdir()
@@ -105,12 +105,17 @@ def smoke_install(feed, work, version, binary):
                NUGET_PACKAGES=str(work / "packages"), DOTNET_NOLOGO="1")
     package = f"{PACKAGE_ID}@{version}"
     expected = f"appsectarium {version}"
-    run(["dotnet", "tool", "install", package, "--tool-path", tool_path, "--configfile", config], work, env)
-    shim = tool_path / binary
-    if run([shim, "--version"], work, env) != expected:
+    # The SDK otherwise looks for an Intel AppHost when a native tool targets "any"
+    # on Apple Silicon, even though it creates a symlink for the native command.
+    framework = ["--framework", "net10.0"] if rid == "osx-arm64" else []
+    run(["dotnet", "tool", "install", package, "--tool-path", tool_path,
+         "--configfile", config, *framework], work, env)
+    # The SDK creates a command script for native Windows tools.
+    shim = ["cmd.exe", "/d", "/c", r".\appsectarium.cmd"] if os.name == "nt" else [tool_path / binary]
+    if run([*shim, "--version"], tool_path, env) != expected:
         raise ValueError("The installed .NET tool reports a different version")
-    result = json.loads(run([shim, "setup", "--agent", "codex", "--source-root", checkout,
-                             "--profile-home", work / "profile", "--install-only"], work, env))
+    result = json.loads(run([*shim, "setup", "--agent", "codex", "--source-root", "../source checkout",
+                             "--profile-home", "../profile", "--install-only"], tool_path, env))
     executable = Path(result["server"]["command"]).resolve(strict=True)
     if not executable.is_relative_to(tool_path.resolve()) or executable.name != binary:
         raise ValueError("Setup must register the installed native executable")
