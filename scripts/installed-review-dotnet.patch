@@ -1181,7 +1181,7 @@ index 35b3c2ef99c47a15a62f99934ac65555f8e00aa4..991003d13fc9685ae438d71d5a6c16d8
      return sha
 
 diff --git a/tests/github_action/test_advisory.py b/tests/github_action/test_advisory.py
-index 4da95363ed4f9bf14823be26a6bb89a883863a8b..78504c7a8bda6ca14cf90f569ea864900625169b 100644
+index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c58463514d25e 100644
 --- a/tests/github_action/test_advisory.py
 +++ b/tests/github_action/test_advisory.py
 @@ -265,6 +265,8 @@ class Lifecycle(FixtureBase):
@@ -1223,3 +1223,12 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..78504c7a8bda6ca14cf90f569ea86490
  class NativeSmoke(NativeFixture):
      def test_concurrent_persistent_deliveries_have_one_finished_owner(self):
          self.enable_state()
+@@ -391,7 +407,7 @@ class NativeSmoke(NativeFixture):
+         self.assertEqual(self.state_view(plan)["attempt_status"], "cancelled")
+         store, _, _, _ = adapter.state_layout(plan)
+         journal = store / "transactions.jsonl"
+-        journal.write_bytes(journal.read_bytes()[:-1])
++        journal.write_bytes(journal.read_bytes() + b"{}\n")
+         directory, _ = self.prepare()
+         result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
+         self.assertEqual(result["status"], "incomplete", result)
