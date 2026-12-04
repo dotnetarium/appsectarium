@@ -24,6 +24,8 @@ appsectarium setup --agent codex --source-root .
 
 Setup prints the registered server name and the installed skill path. Reopen the agent and look for the server and the `mehscan-security` skill. Each server entry points to one executable and one checkout. Repeating setup with the same pair reuses its entry. If you also pass `--project-run FILE`, the server can read that review's status. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [VS Code MCP](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
 
+To reconnect to a saved review, start MCP with the same `--project-run FILE` and keep the journal and database it points to. `review_status` reads the latest saved progress on each call, including after a restart. Continue recording work with the CLI using the saved project and claim. [Review memory](review-memory.md)
+
 Keep each extracted release or pinned tool installation in its own directory. Setup makes the selected skill available to the agent and saves a copy by digest. It prints `skill_root` for the matching skill beside the executable and `archived_skill` for the saved copy. When resuming a review, use the original executable and use either original skill path as `--skill-root`. Setup asks you to move an edited or independently installed skill aside before it can replace that copy.
 
 Use `--install-only` to install the skill and print the server configuration for manual registration. For an isolated agent profile, `--profile-home DIR` treats that directory as the user home for setup and writes the corresponding profile paths inside it.

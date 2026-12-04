@@ -1,4 +1,4 @@
-"""Verify CLI parity and on-demand skill retrieval from the installed MCP server."""
+"""Verify CLI parity, on-demand skills, and review persistence across MCP restarts."""
 
 import argparse
 import base64
@@ -49,7 +49,7 @@ def check_skill(send, hello, skill):
     send("resources/read", {"uri": (skill.parent.parent / "release-manifest.json").as_uri()}, error=-32002)
 
 
-def exchange(server, expected, skill=None):
+def exchange(server, tool_names, verify, *, skills=False, interrupt=False):
     request_id = 0
     lines = Queue()
 
@@ -89,33 +89,74 @@ def exchange(server, expected, skill=None):
 
     hello = send("initialize", {
         "protocolVersion": "2025-11-25",
-        "capabilities": {"extensions": {SKILLS_EXTENSION: {}}} if skill else {},
+        "capabilities": {"extensions": {SKILLS_EXTENSION: {}}} if skills else {},
         "clientInfo": {"name": "appsectarium-package-smoke", "version": "1"},
     })
     assert hello["serverInfo"]["name"] == "appsectarium", hello
     send("notifications/initialized", notification=True)
     listed = send("tools/list")
-    assert {tool["name"] for tool in listed["tools"]} == set(expected), listed
-    if skill:
-        check_skill(send, hello, skill)
+    assert {tool["name"] for tool in listed["tools"]} == set(tool_names), listed
+    result = verify(send, hello)
+    if interrupt:
+        server.kill()
+        assert server.wait(timeout=10) != 0, "MCP server was not interrupted"
     else:
-        check_tools(send, expected)
-    server.stdin.close()
-    assert server.wait(timeout=10) == 0, "MCP shutdown failed"
+        server.stdin.close()
+        assert server.wait(timeout=10) == 0, "MCP shutdown failed"
     assert lines.get(timeout=10) is None, "MCP wrote surplus data on shutdown"
+    return result
+
+
+def call_tool(send, name, arguments):
+    response = send("tools/call", {"name": name, "arguments": arguments})
+    assert response.get("isError") is not True, response
+    return response["structuredContent"]
 
 
 def check_tools(send, expected):
     for name, (arguments, result) in expected.items():
-        actual = send("tools/call", {"name": name, "arguments": arguments})
-        assert actual.get("isError") is not True, actual
-        assert actual["structuredContent"] == result, (name, actual)
+        actual = call_tool(send, name, arguments)
+        assert actual == result, (name, actual)
     invalid = send("tools/call", {"name": "source_excerpt", "arguments": {
         "path": "../outside.cs", "start_line": 1, "end_line": 1,
     }})
     assert invalid.get("isError") is True, invalid
     invalid = send("tools/call", {"name": "scan_candidates", "arguments": {"include_tests": "false"}})
     assert invalid.get("isError") is True, invalid
+
+
+def review_model(repository, fingerprint, plan_id, path):
+    return {
+        "schema_version": 1, "repository_key": repository, "source_revision": fingerprint,
+        "model_id": "example-policy", "revision": "r1", "parent_revision": None,
+        "origin": {"kind": "comprehensive_follow_up", "author": "package-smoke",
+                   "run_id": "mcp-smoke", "parent_attempt_id": "mcp-smoke",
+                   "plan_id": plan_id, "checkpoint_id": "initial"},
+        "scope": {"description": "Example name policy", "deployment": None, "coverage_limits": [],
+                  "state": "planned", "stop_reason": None},
+        "flows": [{
+            "id": "example-name", "actor": None, "authority": None, "entry_point": path.name,
+            "data": [], "trust_boundary": None, "protected_effect": "Display the configured name",
+            "expected_control": None, "assumptions": [],
+            "members": [{"site_id": "Example.Name", "evidence_ids": ["name-source"], "exception": None}],
+            "disposition": "investigate", "reason": "Check the source and deployment separately.",
+            "evidence_ids": ["name-source"], "check_ids": ["name", "deployment"],
+            "reopen_when": "The name or deployed version changes.",
+        }],
+        "checks": [
+            {"id": "name", "revision": "n1", "parent_revision": None, "kind": "review_question",
+             "question": "Does Example return the revised name?", "deployment": None,
+             "status": "unstarted", "answer": None, "missing_fact": None,
+             "evidence_ids": ["name-source"], "review_ids": []},
+            {"id": "deployment", "revision": "d1", "parent_revision": None, "kind": "review_question",
+             "question": "Does the deployment use this revision?", "deployment": None,
+             "status": "deferred", "answer": None, "missing_fact": "The deployed revision.",
+             "evidence_ids": ["name-source"], "review_ids": []},
+        ],
+        "evidence": [{"id": "name-source", "statement": "The Example name property.", "artifact": "source",
+                      "path": path.name, "first_line": 1, "last_line": 1,
+                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "deployment": None}],
+    }
 
 
 def check(scanner, root):
@@ -129,21 +170,30 @@ def check(scanner, root):
                         "-c", "core.hooksPath=", *arguments], check=True, capture_output=True, timeout=20)
 
     def cli(*arguments):
-        call = subprocess.run([str(scanner), *map(str, arguments)], check=True, capture_output=True, timeout=30)
+        call = subprocess.run([str(scanner), *map(str, arguments)], capture_output=True, timeout=30)
+        assert call.returncode == 0, (arguments, call.stderr.decode(errors="replace"))
         return json.loads(call.stdout)
+
+    def save(name, value):
+        path = root / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
 
     git("init", "--quiet")
     git("add", "Example.cs")
     git("-c", "user.name=Appsectarium", "-c", "user.email=smoke@example.invalid",
         "commit", "--quiet", "-m", "Source baseline")
     example.write_text('class Example { string Name => "after"; }\n', encoding="utf-8")
-    config = root / "project.json"
-    config.write_text('{"repository_key":"fixture:mcp","stream":"local"}\n', encoding="utf-8")
+    repository = "fixture:mcp"
+    config = save("project.json", {"repository_key": repository, "stream": "local"})
     inventory = root / "inventory"
-    cli("project", "prepare", source, "--config", config, "--output", inventory, "--memory-mode", "temporary")
+    prepared = cli("project", "prepare", source, "--config", config, "--output", inventory)
     project = inventory / "project-run.json"
-    cli("state", "claim", "--project-run", project, "--attempt-id", "mcp-smoke",
-        "--expected-generation", "0", "--operation-key", "mcp-smoke-claim")
+    assert prepared["memory"]["status"] == "captured", prepared
+    bound = ("--project-run", project)
+    claim = save("claim.json", cli("state", "claim", *bound, "--attempt-id", "mcp-smoke",
+                                 "--expected-generation", "0", "--operation-key", "mcp-smoke-claim"))
+    owned = (*bound, "--claim", claim)
 
     outside = subprocess.run(
         [str(scanner), "mcp", "stdio", "--source-root", str(root), "--project-run", str(project)],
@@ -163,18 +213,91 @@ def check(scanner, root):
         ),
         "review_status": ({}, cli("state", "status", "--project-run", project)),
     }
-    server_args = [str(scanner), "mcp", "stdio", "--source-root", str(source), "--project-run", str(project)]
-    for skill in [None, scanner.parent / "skills/mehscan-security"]:
-        check_server(server_args, expected, skill)
+    server_args = [str(scanner), "mcp", "stdio", "--source-root", str(source), *map(str, bound)]
+    skill = scanner.parent / "skills/mehscan-security"
+    runtime = ("--skill-root", skill)
+    location = json.loads(project.read_text(encoding="utf-8"))
+    journal = Path(location["state_store"]) / "transactions.jsonl"
+    database = Path(location["memory_store"])
+
+    def checkpoint(model):
+        revision = model["revision"]
+        result = cli("state", "model-checkpoint", *owned, "--input", save(revision + ".json", model),
+                     "--operation-key", "checkpoint-" + revision)
+        return result["result"]["threat_model"]
+
+    def first_session(send, _):
+        check_tools(send, expected)
+        value = cli("state", "plan-template", *bound, *runtime, "--policy", "value")
+        recorded = cli("state", "plan", *owned, "--input", save("value.json", value), *runtime,
+                       "--operation-key", "initial-plan")
+        comprehensive = cli("state", "plan-template", *bound, *runtime, "--policy", "comprehensive")
+        expanded = cli("state", "plan", *owned, "--input", save("comprehensive.json", comprehensive),
+                       *runtime, "--expected-plan-id", recorded["result"]["plan_id"],
+                       "--operation-key", "expanded-plan")
+        model = review_model(repository, prepared["memory"]["capture"]["source_fingerprint"],
+                             expanded["result"]["plan_id"], example)
+        stored = checkpoint(model)
+        fact = cli("memory", "knowledge-put", "--source-root", source, "--inventory", inventory,
+                   "--input", save("fact.json", {"key": "display-name", "author": "package-smoke",
+                                                 "origin": "source_observation", "source_paths": [example.name],
+                                                 "statement": "Example declares the display name."}))
+        status = call_tool(send, "review_status", {})
+        assert status["sequence"] > expected["review_status"][1]["sequence"], status
+        assert status["threat_model"] == stored, status
+        assert set(stored["pending_check_ids"]) == {"name", "deployment"}, stored
+        return model, status, fact["revision"]
+
+    model, first_status, fact = check_server(server_args, expected, first_session)
+
+    def check_archive(revision):
+        archived = cli("memory", "model-list", "--source-root", source, "--inventory", inventory,
+                       "--model", model["model_id"], "--revision", revision)
+        assert archived["model"] == json.loads((root / (revision + ".json")).read_text(encoding="utf-8")), archived
+
+    def interrupted_session(send, hello):
+        check_skill(send, hello, skill)
+        assert call_tool(send, "review_status", {}) == first_status
+        check_archive("r1")
+        model.update(revision="r2", parent_revision="r1")
+        model["origin"]["checkpoint_id"] = "resumed"
+        model["scope"]["state"] = "in_progress"
+        model["checks"][0].update(revision="n2", parent_revision="n1", status="satisfied",
+                                  answer="Example.Name returns the revised name.")
+        stored = checkpoint(model)
+        status = call_tool(send, "review_status", {})
+        assert status["sequence"] > first_status["sequence"], status
+        assert status["threat_model"] == stored and stored["pending_check_ids"] == ["deployment"], status
+        return status, (journal.read_bytes(), database.read_bytes())
+
+    latest, committed = check_server(server_args, expected, interrupted_session, skills=True, interrupt=True)
+    assert (journal.read_bytes(), database.read_bytes()) == committed
+
+    def restarted_session(send, _):
+        assert call_tool(send, "review_status", {}) == latest
+        check_archive("r1")
+        check_archive("r2")
+        work = cli("state", "work", *owned, *runtime)["payload"]
+        assert work["plan_id"] == latest["completion"]["plan_id"], work
+        assert fact in work["knowledge"]["items"], work
+        current = cli("memory", "model-work", *bound, "--model", model["model_id"])
+        checks = {check["check_id"]: check for check in current["checks"]}
+        assert checks["name"]["status"] == "satisfied", checks
+        assert checks["name"]["answer"] == model["checks"][0]["answer"], checks
+        assert checks["deployment"]["status"] == "deferred", checks
+        assert checks["deployment"]["model_revision"] == "r2", checks
+
+    check_server(server_args, expected, restarted_session)
+    assert (journal.read_bytes(), database.read_bytes()) == committed
 
 
-def check_server(server_args, expected, skill):
+def check_server(server_args, tool_names, verify, **options):
     with TemporaryFile() as stderr, subprocess.Popen(
         server_args,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
     ) as server:
         try:
-            exchange(server, expected, skill)
+            return exchange(server, tool_names, verify, **options)
         except (AssertionError, OSError, ValueError, subprocess.TimeoutExpired) as error:
             if server.poll() is None:
                 server.kill()
@@ -190,4 +313,4 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
         check(parser.parse_args().scanner.resolve(strict=True), root)
-    print("Installed MCP tools match the shell CLI and Skills over MCP serves the packaged skill on demand.")
+    print("Installed MCP tools and skills passed. Saved review memory survived clean and interrupted server restarts.")
