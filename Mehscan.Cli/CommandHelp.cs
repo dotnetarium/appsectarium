@@ -8,6 +8,8 @@ internal static partial class Program
         appsectarium --catalog PACK.zip COMMAND [ARGS]
         MEHSCAN_CATALOG=PACK.zip selects the catalog for a series of commands.
 
+        appsectarium mcp stdio --source-root DIR [--project-run FILE]
+
         appsectarium report (--run DIR [--source-root ROOT] | --project-run FILE) [--responses DIR] [--reviewer NAME] [--allow-partial true|false]
                        [--include-dismissed true|false] [--format json|sarif|markdown|json-sarif] [--output FILE]
         appsectarium report --close-receipt FILE [--format json|sarif|markdown|json-sarif] [--output FILE]

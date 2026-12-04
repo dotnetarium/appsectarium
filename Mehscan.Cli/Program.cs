@@ -50,7 +50,7 @@ internal static partial class Program
     private static void Run(string[] args)
     {
         bool scan = args[0] == "scan";
-        bool namedCommand = args[0] is "project" or "memory" or "state";
+        bool namedCommand = args[0] is "project" or "memory" or "state" or "mcp";
         if ((args[0] == "investigate" || namedCommand) && (args.Length == 1 || args[1] is "--help" or "-h" or "help"))
         {
             Console.WriteLine(Help);
@@ -60,7 +60,7 @@ internal static partial class Program
         {
             "scan" => "scan",
             "investigate" => args[1],
-            "project" or "memory" or "state" => args[0] + "-" + args[1],
+            "project" or "memory" or "state" or "mcp" => args[0] + "-" + args[1],
             _ => ""
         };
         bool sync = command == "memory-sync";
@@ -96,6 +96,10 @@ internal static partial class Program
 
         switch (command)
         {
+            case "mcp-stdio":
+                if (root != ".") throw new ArgumentException("MCP accepts named options only");
+                RunMcp(options).GetAwaiter().GetResult();
+                break;
             case var _ when sync:
                 RunMemorySync(command, root, options);
                 break;

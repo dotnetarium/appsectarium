@@ -57,6 +57,7 @@ internal static partial class Program
 
     private static string[] AllowedOptions(string command) => command switch
     {
+        "mcp-stdio" => ["--source-root", "--project-run"],
         "scan" => ["--timings", "--format", "--include-tests", "--jobs", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base"],
         "source" => ["--path", "--start-line", "--end-line"],
         "source-review-admit" => ["--inventory", "--input", "--source-plan", "--output"],

@@ -77,6 +77,8 @@ def smoke(extracted, binary, reviewer, version, catalog, env):
                 raise ValueError(f"Expected a structural match in {path.name}")
     subprocess.run([sys.executable, "-B", str(reviewer / "scripts/test-installed-review.py"),
                     "--package", str(extracted)], check=True, timeout=300, env=env)
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-local-mcp.py"), str(executable)],
+                   check=True, timeout=120, env=env)
 
 
 def create_package(publish, reviewer, output, rid, catalog=None):
@@ -102,8 +104,10 @@ def create_package(publish, reviewer, output, rid, catalog=None):
         "README.md",
         "docs/README.md",
         "docs/development.md",
+        "docs/distribution-plan.md",
         "docs/dotnet-coverage.md",
         "docs/dotnet-preview.md",
+        "docs/local-mcp.md",
         "docs/review-cli.md",
         "docs/review-memory.md",
         "docs/review-sharing-dotnet.md",

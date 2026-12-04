@@ -31,6 +31,8 @@ Load `skills/mehscan-security/SKILL.md` from the extracted archive in your agent
 
 The same workflow covers a repository, local changes, or a PR. It can review named checks even when the scanner finds zero candidates. [Review setup and reports](docs/review.md)
 
+An MCP client can also launch the installed scanner to read candidates, source excerpts, and saved review status. [Connect a local agent](docs/local-mcp.md)
+
 ## Pick up a saved review
 
 Keep the saved attempt and its local review memory. Use the same repository key and stream for the next review. Resume open questions, bring in SARIF leads from another scanner, or compare the new revision with a saved baseline to see which answers need another look. [Review memory, threat models, and delta checks](docs/review-memory.md)

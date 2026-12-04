@@ -4,6 +4,7 @@
     <AssemblyName>appsectarium</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
     <ProjectReference Include="../Mehscan/Mehscan.Core.csproj" />
   </ItemGroup>
 </Project>
