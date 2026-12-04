@@ -236,7 +236,12 @@ internal static partial class Program
         {
             var info = new ProcessStartInfo("codex")
             {
-                UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
             info.Environment["CODEX_HOME"] = home;
             foreach (string argument in arguments) info.ArgumentList.Add(argument);

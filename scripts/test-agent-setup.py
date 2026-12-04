@@ -16,7 +16,7 @@ def invoke(*command, check=True):
 
 
 def check(scanner, root, validate_links):
-    source = root / "source checkout"
+    source = root / "source checkout café"
     source.mkdir()
     packaged_skill = scanner.parent / "skills/mehscan-security"
     contents = sorted(file.relative_to(packaged_skill).as_posix()
