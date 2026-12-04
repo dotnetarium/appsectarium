@@ -8,7 +8,7 @@ using System.ComponentModel;
 using System.IO;
 using TreeSitter.Abi;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 /// <summary>The CSharp grammar.</summary>
 internal static class CSharpGrammar

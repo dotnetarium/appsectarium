@@ -44,6 +44,6 @@ gh attestation verify FILE.zip --repo dotnetarium/appsectarium \
 
 ## Use a separate rule catalog
 
-Appsectarium ships with a built-in catalog. To use a standalone update, download `rule-catalog.zip` and its checksum from GitHub Releases or the **appsectarium-rule-catalog** build artifact. Check the digest and run `appsectarium --catalog PATH catalog verify`. Set `MEHSCAN_CATALOG` to the absolute ZIP path before launching the review skill or worker so its scanner calls use that revision. Rebuild saved inventories after switching catalog revisions. [Catalog authoring and compatibility](https://github.com/dotnetarium/appsectarium/blob/main/docs/rule-catalog.md)
+Appsectarium ships with a built-in catalog. To use a standalone update, download `rule-catalog.zip` and its checksum from GitHub Releases or the **appsectarium-rule-catalog** build artifact. Check the digest and run `appsectarium --catalog PATH catalog verify`. Set `APPSECTARIUM_CATALOG` to the absolute ZIP path before launching the review skill or worker so its scanner calls use that revision. Rebuild saved inventories after switching catalog revisions. [Catalog authoring and compatibility](https://github.com/dotnetarium/appsectarium/blob/main/docs/rule-catalog.md)
 
 The public installers in the standalone Mehscan repository follow that repository's release and provenance policy. Use an Appsectarium package for the .NET build.

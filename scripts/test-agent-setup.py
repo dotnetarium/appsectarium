@@ -21,7 +21,7 @@ def invoke(*command, check=True):
 def check(scanner, root, validate_links):
     source = root / "source checkout café"
     source.mkdir()
-    packaged_skill = scanner.parent / "skills/mehscan-security"
+    packaged_skill = scanner.parent / "skills/appsectarium"
     contents = sorted(file.relative_to(packaged_skill).as_posix()
                       for file in packaged_skill.rglob("*") if file.is_file())
 
@@ -113,7 +113,7 @@ def check(scanner, root, validate_links):
     newer = root / "second release"
     shutil.copytree(scanner.parent, newer)
     new_scanner = newer / scanner.name
-    new_skill = newer / "skills/mehscan-security"
+    new_skill = newer / "skills/appsectarium"
     with (new_skill / "SKILL.md").open("ab") as stream:
         stream.write(b"\n<!-- changed skill for upgrade fixture -->\n")
     upgraded = setup("codex", new_scanner, install_only=True)
@@ -148,7 +148,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="appsectarium-setup-smoke-") as directory:
         root = Path(directory).resolve()
-        os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
+        os.environ["APPSECTARIUM_STATE_HOME"] = str(root / "review-state")
         check(args.scanner.resolve(strict=True), root,
               runpy.run_path(str(args.reviewer_test))["validate_document_links"])
     print("Installed skills, agent configuration, and skill upgrade checks passed.")

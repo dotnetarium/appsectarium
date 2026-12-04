@@ -1,21 +1,30 @@
 diff --git a/scripts/test-installed-review.py b/scripts/test-installed-review.py
-index 652eb89b9018b65b9a18963140b042be450b6260..414847a51761ccd778975d7f8aea13790c409a4f 100644
+index 652eb89b9018b65b9a18963140b042be450b6260..470783cbbc19402ac43526936505783ef3459504 100644
 --- a/scripts/test-installed-review.py
 +++ b/scripts/test-installed-review.py
-@@ -147,7 +147,7 @@ def main():
+@@ -147,14 +147,14 @@ def main():
      package = parser.parse_args().package.resolve()
      manifest = json.loads((package / 'release-manifest.json').read_text(encoding='utf-8-sig'))
      validate_document_links(package, manifest['files'])
 -    scanner = package / ("mehscan.exe" if os.name == "nt" else "mehscan")
+-    skill = package / "skills/mehscan-security"
 +    scanner = package / ("appsectarium.exe" if os.name == "nt" else "appsectarium")
-     skill = package / "skills/mehscan-security"
++    skill = package / "skills/appsectarium"
      check_installed_transports(skill)
      base = package / "_installed-review-smoke"
+     base.mkdir()
+     source = base / "source"
+     source.mkdir()
+-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", MEHSCAN_STATE_HOME=str(base / "state"))
++    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", APPSECTARIUM_STATE_HOME=str(base / "state"))
+     def call(*args, cwd=None, failure_record=None):
+         result = subprocess.run([str(value) for value in args], cwd=cwd, env=env,
+             capture_output=True, text=True, encoding="utf-8", timeout=120)
 @@ -273,6 +273,8 @@ print(json.dumps(result))
          # build identity using the same behavior and version as the scanner.
          other_build = base / "other-build"
          shutil.copy2(scanner, other_build)
-+        for name in ("libmehscan_syntax.so", "libe_sqlite3.so"):
++        for name in ("libappsectarium_syntax.so", "libe_sqlite3.so"):
 +            shutil.copy2(package / name, base / name)
          with other_build.open("ab") as binary:
              binary.write(b"release smoke: different executable digest")
@@ -284,10 +293,10 @@ index acd540d95eb71d9af49892a4c897d4cc0517e073..611fdc82600f9a884a6d5f480c48b896
          lines += ["", kind.capitalize() + " items: " + str(totals["closed"]) + " settled / " + str(totals["items"]) + " declared."]
      unknown = len(report["summary"]["unclassified_native_ids"])
 diff --git a/scripts/review_worker.py b/scripts/review_worker.py
-index 602b28fc3f706ed7520a96ac97aff557e49faee4..f5e0bc149526b4b2142a0d65ac5f940420486df4 100644
+index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230f79cfd3e 100644
 --- a/scripts/review_worker.py
 +++ b/scripts/review_worker.py
-@@ -599,6 +599,11 @@ def memory_arguments(args, root):
+@@ -599,9 +599,14 @@ def memory_arguments(args, root):
      return ["--memory-mode", "temporary"] if mode == "temporary" else []
 
 
@@ -298,7 +307,11 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..f5e0bc149526b4b2142a0d65ac5f9404
 +
  def review_child_environment():
      return {key: value for key, value in os.environ.items()
-             if not key.upper().startswith(("ACTIONS_ID_TOKEN_", "MEHSCAN_SHARE_", "MEHSCAN_TURSO_", "MEHSCAN_GITHUB_"))}
+-            if not key.upper().startswith(("ACTIONS_ID_TOKEN_", "MEHSCAN_SHARE_", "MEHSCAN_TURSO_", "MEHSCAN_GITHUB_"))}
++            if not key.upper().startswith(("ACTIONS_ID_TOKEN_", "MEHSCAN_SHARE_", "APPSECTARIUM_TURSO_", "MEHSCAN_TURSO_", "MEHSCAN_GITHUB_"))}
+
+
+ class NativeWrites:
 @@ -967,6 +972,11 @@ def run(args):
      if getattr(args, "question_routing", False) and (args.phase != "all" or not getattr(args, "work_plan", None)):
          raise ValueError("question routing requires all-phase work goals")
@@ -518,14 +531,14 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..f06f54fae6b2589f98c20940aff21b399ed5eb43 100644
+index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..e1a39cda4ba8fa86a5d2c089eae789f0deb399e3 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,264 @@
+@@ -1,307 +1,263 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
-+description: Run Appsectarium on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
++description: Run Appsectarium on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage review bundles. Use for candidate review and security reports.
  ---
 
 -# Mehscan security
@@ -556,8 +569,7 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..f06f54fae6b2589f98c20940aff21b39
 +credentials with the host. Do not read, request, copy or forward tokens, keys or
 +login files, start another model client, or select a provider from environment
 +variables. Use the native CLI for deterministic work on the authorized source.
-+Use the supplied executable or `appsectarium` on `PATH`. Run commands from
-+the upstream reference guides with `appsectarium` wherever they show `mehscan`.
++Use the supplied executable or `appsectarium` on `PATH` for all scanner commands.
 +Report an unavailable executable and use CLI help for uncertain options.
 +
 +Work inline by default. Delegate only a bounded source question when the host
@@ -1168,9 +1180,18 @@ index 6d4822d504a5df4498f7ca07012ed211340a896c..45076642e4234bda320ef9d98365fac8
 
  def github_pull_request(repository, number):
 diff --git a/scripts/review_share.py b/scripts/review_share.py
-index 35b3c2ef99c47a15a62f99934ac65555f8e00aa4..991003d13fc9685ae438d71d5a6c16d876bc03b5 100644
+index 35b3c2ef99c47a15a62f99934ac65555f8e00aa4..6e8a7f8905e9a49c85ce73ec9bf52610e93800ab 100644
 --- a/scripts/review_share.py
 +++ b/scripts/review_share.py
+@@ -65,7 +65,7 @@ def outside(path, root):
+
+ def child_env():
+     return {key: value for key, value in os.environ.items()
+-            if not key.upper().startswith(("GIT_", "MEHSCAN_TURSO_", "MEHSCAN_SHARE_", "ACTIONS_ID_TOKEN_", "MEHSCAN_GITHUB_"))
++            if not key.upper().startswith(("GIT_", "APPSECTARIUM_TURSO_", "MEHSCAN_TURSO_", "MEHSCAN_SHARE_", "ACTIONS_ID_TOKEN_", "MEHSCAN_GITHUB_"))
+             and key.upper() not in ("GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY")}
+
+
 @@ -74,7 +74,7 @@ def git_state(root, env):
      sha = subprocess.check_output([*git, "rev-parse", "--verify", "HEAD"], env=env, text=True, timeout=20).strip()
      changes = subprocess.check_output([*git, "status", "--porcelain=v1", "--untracked-files=all",
@@ -1180,6 +1201,15 @@ index 35b3c2ef99c47a15a62f99934ac65555f8e00aa4..991003d13fc9685ae438d71d5a6c16d8
          raise ShareError(409, "publication requires a clean checkout pinned to a Git commit")
      return sha
 
+@@ -137,7 +137,7 @@ def sync_facts(args, link):
+     sharing = {"enrollment": store.enrollment, "database_id": store.database_id}
+     if not isinstance(store.database_id, str) or not store.database_id:
+         raise ShareError(409, "the sharing service must identify the enrolled database before syncing facts")
+-    env = {**child_env(), "MEHSCAN_STATE_HOME": str(home)}
++    env = {**child_env(), "APPSECTARIUM_STATE_HOME": str(home), "MEHSCAN_STATE_HOME": str(home)}
+
+     def native(operation, *options):
+         result = subprocess.run([str(scanner), "memory", operation, "--source-root", str(root),
 diff --git a/tests/github_action/test_advisory.py b/tests/github_action/test_advisory.py
 index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c58463514d25e 100644
 --- a/tests/github_action/test_advisory.py

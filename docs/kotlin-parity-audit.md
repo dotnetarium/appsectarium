@@ -2,7 +2,7 @@
 
 The .NET baseline is merged `main` at `d7d98b97f4c19c64757f64643c83359fd6d7e33b`. It recognized `.kt` and `.kts` for structural queries and listed Kotlin as unavailable for source evidence. The reference is Rust v0.19.0 at `29e75b008a1084e4cac5a5e12efe5e1cb9981614`. The released Linux x64 executable has SHA-256 `3a59ec4b15851f85c736457634cb38eec25f75c8bf1260118d24537277bafbdc`. The comparison uses the reference's 37 Kotlin fixture directories and Spring Petclinic Kotlin at `3ff038ca97e7f54890dba21c33267a6d5988b3b7`. [Reference Kotlin source](https://github.com/meh-security/mehscan/tree/29e75b008a1084e4cac5a5e12efe5e1cb9981614/crates/engine/src/code/kotlin) · [Spring Petclinic Kotlin](https://github.com/spring-petclinic/spring-petclinic-kotlin/tree/3ff038ca97e7f54890dba21c33267a6d5988b3b7)
 
-The built-in catalog contributes 53 Kotlin rules across nine Kotlin files and two shared files. Two of the dedicated files match the Rust Git blobs. The other seven already use compact matcher alternatives or call lists in .NET. This port uses the merged catalog as authored and consumes relations through the existing sink-capability lookup. The embedded ZIP matched the merged build at SHA-256 `ecfe51676a840f08e36a7520100c065dc5e70246d74cd90fa4ceabb37cd88990`. The Kotlin scanner adds a procedural Spring MVC source for annotated string parameters. [Catalog](../rules/code/kotlin) · [Shared relations](../rules/relations/security-paths.yml) · [Scanner](../Mehscan/Languages/Kotlin/KotlinScanner.cs)
+The built-in catalog contributes 53 Kotlin rules across nine Kotlin files and two shared files. Two of the dedicated files match the Rust Git blobs. The other seven already use compact matcher alternatives or call lists in .NET. This port uses the merged catalog as authored and consumes relations through the existing sink-capability lookup. The embedded ZIP matched the merged build at SHA-256 `ecfe51676a840f08e36a7520100c065dc5e70246d74cd90fa4ceabb37cd88990`. The Kotlin scanner adds a procedural Spring MVC source for annotated string parameters. [Catalog](../rules/code/kotlin) · [Shared relations](../rules/relations/security-paths.yml) · [Scanner](../Appsectarium.Core/Languages/Kotlin/KotlinScanner.cs)
 
 ## Behavior and checks
 
@@ -15,7 +15,7 @@ The built-in catalog contributes 53 Kotlin rules across nine Kotlin files and tw
 | Spring mutation review | A source-owned controller route and a visible mutation-shaped receiver call can open an authorization question without a data-flow path. The marker asks about effective authorization for the operation. | Both engines opened the same five source locations in Petclinic's owner, pet and visit controllers. The .NET test includes an annotated handler containing only a string that resembles a write call. |
 | Saved inventories and model contract | Rebuild a pre-port inventory that recorded Kotlin as unavailable before preparing live review work. Existing schema, question definitions and static provider inputs continue through the shared adapter. | The pre-port Kotlin inventory was rejected with a rebuild diagnostic. Non-Kotlin comparison covered scan, investigate and saved review requests for both modes. The offline adapter reproduced both prompts and the same provider schema bytes in four dispatches. |
 
-[Source analysis](../Mehscan/Languages/Kotlin) · [Focused tests](../tests/Mehscan.Tests/Languages/Kotlin/KotlinScanTests.cs) · [Review dispatch](../Mehscan/Review/Context/LanguageReviewContext.cs) · [Language-port checklist](language-port-checklist.md)
+[Source analysis](../Appsectarium.Core/Languages/Kotlin) · [Focused tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinScanTests.cs) · [Review dispatch](../Appsectarium.Core/Review/Context/LanguageReviewContext.cs) · [Language-port checklist](language-port-checklist.md)
 
 ## Initial Linux x64 Release Native AOT comparison
 
@@ -38,9 +38,9 @@ Capture maps differ at 55 sites. Most differences concern JDBC, Exposed and pers
 Five alternating fresh-process pairs after one warmup per build, with four workers and JSON output to a sink, gave medians of 104.1 ms in Rust and 49.8 ms for .NET on `kotlin-quality`, and 41.9 ms and 48.1 ms on Petclinic. These are local measurements with a warm file cache.
 
 ```sh
-dotnet build Mehscan.slnx -c Release
-dotnet test --solution Mehscan.slnx -c Release --no-build
-dotnet publish Mehscan.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o /tmp/kotlin-aot
+dotnet build Appsectarium.slnx -c Release
+dotnet test --solution Appsectarium.slnx -c Release --no-build
+dotnet publish Appsectarium.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o /tmp/kotlin-aot
 
 python3 docs/kotlin_port_checks.py "$RUST_CLI" /tmp/kotlin-aot/mehscan \
   "$RUST_SOURCE/tests/fixtures" /tmp/kotlin-comparison --project "$PETCLINIC_SOURCE"
@@ -95,8 +95,8 @@ All 358 Release tests passed. The 38 pinned scopes reproduced the previous .NET 
 An operator can attach a structured runtime observation to a saved review with `review-facts`. The scanner matches it to a specific review and exact source declaration, checks both source SHA-256 digests, and writes a reusable source fact with the deployment, build, observation timestamp and artifact digest. Runtime facts retain the operator's reported value even when it differs from the checked-in option. Verify the collector and deployment identity when assessing the observation.
 
 ```sh
-mehscan investigate review-facts ROOT --inventory DIR --runtime observations.json --output facts.json
-mehscan investigate review-facts ROOT --inventory DIR --facts facts.json
+appsectarium investigate review-facts ROOT --inventory DIR --runtime observations.json --output facts.json
+appsectarium investigate review-facts ROOT --inventory DIR --facts facts.json
 ```
 
 The input has `schema_version` set to the string `"1"`, a `deployment` identifier, a `build` identifier, an ISO 8601 `observed_at` timestamp with offset, the inventory's `source_fingerprint`, and an `observations` array. Each observation names an existing `review_id`, its file's `source_sha256`, and the supporting `declaration_path`, `declaration_line`, and `declaration_sha256`.

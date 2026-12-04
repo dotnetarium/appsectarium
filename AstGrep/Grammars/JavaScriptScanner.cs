@@ -1,5 +1,5 @@
 // External tokens shared by the pinned JavaScript, TypeScript and TSX grammars.
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class JavaScriptScanner(bool typed) : IExternalScanner
 {

@@ -18,7 +18,7 @@ The repeat loop ran the scan and JSON serialization nine times after three initi
 In seven additional profiled cold runs, median rule compilation took 277 ms, including 180 ms loading YAML catalogs, 62 ms compiling patterns and 7 ms initializing Java grammar tables. Report materialization took 111 ms and writing the JSON took 7 ms. File parsing accumulated 78 ms across both workers. Pattern precompilation addresses a smaller share of startup than catalog loading or report materialization. Some first-use parser work measured during pattern compilation may move to the first source parse with precompiled patterns.
 
 ```sh
-DOTNET_PROCESSOR_COUNT=2 dotnet /path/to/mehscan.dll scan "$JAVA_FIXTURE_ROOT" --format json --include-tests --jobs 2 --timings > scan.json
+DOTNET_PROCESSOR_COUNT=2 dotnet /path/to/appsectarium.dll scan "$JAVA_FIXTURE_ROOT" --format json --include-tests --jobs 2 --timings > scan.json
 ```
 
 ## Language-pass refactor
@@ -52,7 +52,7 @@ The JS-family workload contains 455 files (145,813 bytes) from upstream revision
 With the two published executables and prepared inputs, run the comparison from this directory.
 
 ```sh
-taskset -c 0-3 python3 compare.py --baseline /path/to/before/mehscan --candidate /path/to/after/mehscan --inputs /tmp/meh-inputs --output /tmp/meh-results
+taskset -c 0-3 python3 compare.py --baseline /path/to/before/appsectarium --candidate /path/to/after/appsectarium --inputs /tmp/meh-inputs --output /tmp/meh-results
 ```
 
 ## Release JIT versus Native AOT

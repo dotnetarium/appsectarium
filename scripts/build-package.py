@@ -19,13 +19,20 @@ import dotnet_tool_package
 
 
 TARGETS = {
-    "linux-x64": ("linux", "x86_64", "appsectarium", "libmehscan_syntax.so", "libe_sqlite3.so"),
-    "win-x64": ("windows", "x86_64", "appsectarium.exe", "mehscan_syntax.dll", "e_sqlite3.dll"),
-    "osx-x64": ("macos", "x86_64", "appsectarium", "libmehscan_syntax.dylib", "libe_sqlite3.dylib"),
-    "osx-arm64": ("macos", "aarch64", "appsectarium", "libmehscan_syntax.dylib", "libe_sqlite3.dylib"),
+    "linux-x64": ("linux", "x86_64", "appsectarium", "libappsectarium_syntax.so", "libe_sqlite3.so"),
+    "win-x64": ("windows", "x86_64", "appsectarium.exe", "appsectarium_syntax.dll", "e_sqlite3.dll"),
+    "osx-x64": ("macos", "x86_64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
+    "osx-arm64": ("macos", "aarch64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
 }
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = "skills/mehscan-security"
+SKILL = "skills/appsectarium"
+UPSTREAM_SKILLS = {
+    "mehscan-security": "appsectarium",
+    "mehscan-report-quality": "appsectarium-report-quality",
+    "mehscan-revalidation": "appsectarium-revalidation",
+}
+REVIEWER_BRAND = re.compile(r"https?://[^\s<>`\])]+|(?P<name>mehscan-security|mehscan-report-quality|mehscan-revalidation)")
+SKILL_BRAND = re.compile(r"https?://[^\s<>`\])]+|(?P<name>(?<![\w/-])[Mm]ehscan\b)(?![/:_-]|\.\w|\s+v?\d+\.\d+)")
 LINK_OR_CODE = re.compile(r"(?m)^(?P<fence> {0,3}(?:`{3,}|~{3,})).*\n[\s\S]*?^(?P=fence)[ \t]*$|(`+)[^\n]*?\2|\]\(\s*(?P<link><[^>]+>|[^\s)]+)")
 
 
@@ -49,6 +56,34 @@ def copy_payload(source, destination, names):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
+
+
+def stage_reviewer(reviewer, stage, names):
+    copy_payload(reviewer, stage, names)
+    files = []
+    for name in names:
+        parts = PurePosixPath(name).parts
+        skill = parts[0] == "skills" and parts[1] in UPSTREAM_SKILLS
+        path = stage / name
+        if path.suffix in {".md", ".yaml", ".yml", ".json"} or name in {
+            "scripts/github_action.py", "scripts/review_api_docs.py", "scripts/review_worker.py",
+        }:
+            before = path.read_text(encoding="utf-8")
+            after = REVIEWER_BRAND.sub(lambda m: UPSTREAM_SKILLS[m["name"]] if m["name"] else m[0], before)
+            if skill and path.suffix in {".md", ".yaml"}:
+                after = SKILL_BRAND.sub(lambda m: ("Appsectarium" if m["name"] == "Mehscan" else "appsectarium")
+                                        if m["name"] else m[0], after)
+            if name == "action.yml":
+                after = after.replace("name: Mehscan advisory Changed review", "name: Appsectarium advisory Changed review", 1)
+            if after != before:
+                path.write_bytes(after.encode("utf-8"))
+        if skill:
+            name = PurePosixPath("skills", UPSTREAM_SKILLS[parts[1]], *parts[2:]).as_posix()
+            target = stage / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            path.rename(target)
+        files.append(name)
+    return files
 
 
 def make_skill_portable(stage, files):
@@ -107,10 +142,14 @@ def smoke(extracted, binary, reviewer, version, catalog, env):
         external = json.loads(invoke(executable, "--catalog", catalog, "catalog", "verify", env=env))
         if bundled["source"] != "embedded" or external["source"] != "external" or not external["verified"] or bundled["revision"] != external["revision"]:
             raise ValueError("Standalone catalog must match the extracted package's embedded revision")
-        env = dict(env, MEHSCAN_CATALOG=str(catalog))
+        legacy_env = dict(env, MEHSCAN_CATALOG=str(catalog))
+        legacy = json.loads(invoke(executable, "catalog", "info", env=legacy_env))
+        if legacy["source"] != "external" or legacy["revision"] != external["revision"]:
+            raise ValueError("Legacy catalog selection changed the catalog revision")
+        env = dict(env, APPSECTARIUM_CATALOG=str(catalog))
     invoke(executable, "catalog", "explain", "php-http-request-data", env=env)
     invoke(executable, "catalog", "explain", "kotlin-jdbc-prepare-query", env=env)
-    with tempfile.TemporaryDirectory(prefix="mehscan-package-fixtures-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="appsectarium-package-fixtures-") as temporary:
         fixtures = Path(temporary)
         for name, language, text, pattern in [
             ("Example.kt", "kotlin", 'fun main() { println("café") }', "println($VALUE)"),
@@ -151,6 +190,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
     env = None
     if catalog is not None:
         env = os.environ.copy()
+        env.pop("APPSECTARIUM_CATALOG", None)
         env.pop("MEHSCAN_CATALOG", None)
     full_version = invoke(publish / binary, "--version", env=env)
     match = re.fullmatch(r"appsectarium (\d+\.\d+\.\d+)", full_version)
@@ -177,16 +217,16 @@ def create_package(publish, reviewer, output, rid, catalog=None):
     ]
     contracts = ["threat-model.schema.json", "model-decision.schema.json"]
     manifest = "release-manifest.json"
-    files = checked_files([*runtime, *reviewer_files, *local_docs, *(f"schemas/{name}" for name in contracts)])
 
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="mehscan-package-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="appsectarium-package-") as temporary:
         root = Path(temporary)
         stage = root / "stage"
         copy_payload(publish, stage, runtime)
-        copy_payload(reviewer, stage, reviewer_files)
+        reviewer_files = stage_reviewer(reviewer, stage, checked_files(reviewer_files))
         copy_payload(ROOT, stage, local_docs)
-        copy_payload(ROOT / "Mehscan" / "Contracts", stage / "schemas", contracts)
+        copy_payload(ROOT / "Appsectarium.Core" / "Contracts", stage / "schemas", contracts)
+        files = checked_files([*runtime, *reviewer_files, *local_docs, *(f"schemas/{name}" for name in contracts)])
         files = checked_files([manifest, *make_skill_portable(stage, files)])
         (stage / manifest).write_text(json.dumps({"schema_version": "1.0", "product": "appsectarium",
             "version": version, "platform": system, "architecture": architecture, "files": files}, indent=2) + "\n", encoding="utf-8")

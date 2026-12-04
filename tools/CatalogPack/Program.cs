@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
 
-namespace Mehscan.CatalogBuild;
+namespace Appsectarium.CatalogBuild;
 
 internal static class CatalogCompiler
 {

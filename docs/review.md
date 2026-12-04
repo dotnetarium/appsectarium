@@ -4,7 +4,7 @@ A scan collects observations and leads. A review checks what the source actually
 
 ## Use the agent skill
 
-Load `skills/mehscan-security/SKILL.md` from your .NET archive. Keep its `references/` directory beside it. Point your agent at the matching scanner, identify the repository or checkout, and give it the scope and allowance for the review. [Install the preview](dotnet-preview.md)
+Load `skills/appsectarium/SKILL.md` from your .NET archive. Keep its `references/` directory beside it. Point your agent at the matching scanner, identify the repository or checkout, and give it the scope and allowance for the review. [Install the preview](dotnet-preview.md)
 
 | When you want to… | Ask for… |
 | --- | --- |

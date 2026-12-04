@@ -53,7 +53,7 @@ def expanded(baseline, pack):
             raise ValueError("expanded catalog differs from original ordered YAML definitions")
         if read("relations.json") != rows(rules / "relations/security-paths.yml"):
             raise ValueError("expanded relationships differ from original YAML")
-        if read("questions.json") != json.loads((baseline / "Mehscan/Contracts/review-questions.json").read_bytes()):
+        if read("questions.json") != json.loads((baseline / "Appsectarium.Core/Contracts/review-questions.json").read_bytes()):
             raise ValueError("rendered questions differ from original contract")
     print(f"PASS: {len(actual)} ordered rules, all relationship fields and rendered questions")
 
@@ -210,8 +210,9 @@ class Catalog : ControllerBase {
 def check_external_catalog(executable, pack, compiler):
     checkout = Path(__file__).resolve().parents[1]
     env = os.environ.copy()
+    env.pop("APPSECTARIUM_CATALOG", None)
     env.pop("MEHSCAN_CATALOG", None)
-    external_env = dict(env, MEHSCAN_CATALOG=str(pack.resolve()))
+    external_env = dict(env, APPSECTARIUM_CATALOG=str(pack.resolve()))
 
     def run(args, selected_env=env):
         return invoke(executable, args, env=selected_env)
@@ -264,7 +265,7 @@ class Catalog {
   provenance: {{ note: External catalog fixture }}
 """, encoding="utf-8")
         revised = work / "updated.zip"
-        subprocess.run(["dotnet", compiler.resolve(), rules, checkout / "Mehscan/Contracts/review-questions.json", revised],
+        subprocess.run(["dotnet", compiler.resolve(), rules, checkout / "Appsectarium.Core/Contracts/review-questions.json", revised],
                        check=True, timeout=120)
         override = ["--catalog", revised]
         observed = run([*override, *scan], external_env)["evidence"]
@@ -296,7 +297,7 @@ def check_catalog_selection_errors(executable, pack, scan, bundled, work, env):
     corrupt = work / "corrupt.zip"
     corrupt.write_bytes(b"not a ZIP archive")
     missing = work / "missing.zip"
-    invalid_env = dict(env, MEHSCAN_CATALOG=str(corrupt))
+    invalid_env = dict(env, APPSECTARIUM_CATALOG=str(corrupt))
     for args, selected_env in ((["--catalog"], env),
                                (["--catalog", missing, "catalog", "info"], env),
                                (["--catalog", corrupt, "catalog", "verify"], env),
@@ -319,7 +320,7 @@ class Catalog : ControllerBase {
     [HttpGet] public object Read([FromQuery] string query) => new SqlCommand(query);
 }
 """, encoding="utf-8")
-    questions = json.loads((checkout / "Mehscan/Contracts/review-questions.json").read_bytes())
+    questions = json.loads((checkout / "Appsectarium.Core/Contracts/review-questions.json").read_bytes())
     original = questions["controls"]["DatabaseQuery"]
     replacement = "Verify the fixture query binds its parameters."
     questions["controls"]["DatabaseQuery"] = replacement
@@ -382,6 +383,7 @@ def check_catalog_corpus(executable, pack, fixtures):
         raise ValueError("expected at least one fixture directory")
     override = ["--catalog", pack]
     env = os.environ.copy()
+    env.pop("APPSECTARIUM_CATALOG", None)
     env.pop("MEHSCAN_CATALOG", None)
 
     def matching(root, label, args):

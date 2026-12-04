@@ -1,7 +1,7 @@
 // External scanner for the pinned tree-sitter-c-sharp grammar.
 using System.Runtime.InteropServices;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class CSharpScanner : IExternalScanner
 {

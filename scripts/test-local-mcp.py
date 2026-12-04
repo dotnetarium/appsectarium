@@ -20,11 +20,11 @@ SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
 def check_skill(send, hello, skill):
     assert SKILLS_EXTENSION in hello["capabilities"]["extensions"], hello
     assert "resources" in hello["capabilities"], hello
-    uri = "skill://mehscan-security/SKILL.md"
+    uri = "skill://appsectarium/SKILL.md"
     entries = send("skills/list")["skills"]
     assert len(entries) == 1, entries
     entry = entries[0]
-    assert entry["uri"] == uri and entry["frontmatter"]["name"] == "mehscan-security", entry
+    assert entry["uri"] == uri and entry["frontmatter"]["name"] == "appsectarium", entry
     assert entry["frontmatter"]["description"], entry
     assert send("skills/get", {"uri": uri})["skill"] == entry
     assert set(entry) == {"uri", "frontmatter", "resources"}, entry
@@ -212,7 +212,7 @@ def check_handoff(cli, save, root, source, config, project, model):
         shutil.copytree(source, checkout)
         if changed:
             (checkout / "Example.cs").write_text('class Example { string Name => "updated"; }\n', encoding="utf-8")
-        env = {**os.environ, "MEHSCAN_STATE_HOME": str(root / (label + "-state"))}
+        env = {**os.environ, "APPSECTARIUM_STATE_HOME": str(root / (label + "-state"))}
         fresh = root / (label + "-inventory")
         cli("project", "prepare", checkout, "--config", config, "--output", fresh, env=env)
         target = ("--project-run", fresh / "project-run.json")
@@ -291,6 +291,11 @@ def check(scanner, root):
     prepared = cli("project", "prepare", source, "--config", config, "--output", inventory)
     project = inventory / "project-run.json"
     assert prepared["memory"]["status"] == "captured", prepared
+    legacy_env = os.environ.copy()
+    legacy_env["MEHSCAN_STATE_HOME"] = legacy_env.pop("APPSECTARIUM_STATE_HOME")
+    rebound = cli("project", "prepare", source, "--config", config, "--output", root / "legacy-inventory",
+                  env=legacy_env)
+    assert rebound["memory_store"] == prepared["memory_store"] and rebound["state_store"] == prepared["state_store"]
     bound = ("--project-run", project)
     claim = save("claim.json", cli("state", "claim", *bound, "--attempt-id", "mcp-smoke",
                                  "--expected-generation", "0", "--operation-key", "mcp-smoke-claim"))
@@ -315,7 +320,7 @@ def check(scanner, root):
         "review_status": ({}, cli("state", "status", "--project-run", project)),
     }
     server_args = [str(scanner), "mcp", "stdio", "--source-root", str(source), *map(str, bound)]
-    skill = scanner.parent / "skills/mehscan-security"
+    skill = scanner.parent / "skills/appsectarium"
     runtime = ("--skill-root", skill)
     location = json.loads(project.read_text(encoding="utf-8"))
     journal = Path(location["state_store"]) / "transactions.jsonl"
@@ -447,6 +452,6 @@ if __name__ == "__main__":
     parser.add_argument("scanner", type=Path)
     with TemporaryDirectory(prefix="appsectarium-mcp-smoke-") as directory:
         root = Path(directory).resolve()
-        os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
+        os.environ["APPSECTARIUM_STATE_HOME"] = str(root / "review-state")
         check(parser.parse_args().scanner.resolve(strict=True), root)
     print("Installed MCP tools and skills passed. Review memory survived restarts, a torn write, and a workspace handoff.")
