@@ -151,13 +151,20 @@ internal static class GitChanges
 
     private static T Run<T>(string root, string[] args, Func<Stream, T> read)
     {
-        var info = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (var arg in (string[])["--literal-pathspecs", "-C", root, ..args]) info.ArgumentList.Add(arg);
+        var info = new ProcessStartInfo("git")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var arg in (string[])["--no-pager", "--literal-pathspecs", "-C", root, ..args]) info.ArgumentList.Add(arg);
         Process process;
         try { process = Process.Start(info) ?? throw new IOException("Could not start Git"); }
         catch (Win32Exception e) { throw new IOException("Could not start Git", e); }
         using (process)
         {
+            process.StandardInput.Close();
             var error = process.StandardError.ReadToEndAsync();
             T value = read(process.StandardOutput.BaseStream);
             process.WaitForExit();

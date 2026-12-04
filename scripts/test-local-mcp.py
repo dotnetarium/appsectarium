@@ -1,22 +1,26 @@
 """Verify the installed local MCP server against the shell CLI."""
 
 import argparse
-import asyncio
 import json
 from pathlib import Path
+from queue import Empty, Queue
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Thread
 
 
-async def exchange(scanner, source, project, expected):
-    server = await asyncio.create_subprocess_exec(
-        str(scanner), "mcp", "stdio", "--source-root", str(source), "--project-run", str(project),
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        limit=2 * 1024 * 1024,
-    )
+def exchange(server, expected):
     request_id = 0
+    lines = Queue()
 
-    async def send(method, params=None, notification=False):
+    def read_output():
+        for line in server.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    Thread(target=read_output, daemon=True).start()
+
+    def send(method, params=None, notification=False):
         nonlocal request_id
         message = {"jsonrpc": "2.0", "method": method}
         if params is not None:
@@ -25,43 +29,43 @@ async def exchange(scanner, source, project, expected):
             request_id += 1
             message["id"] = request_id
         server.stdin.write((json.dumps(message) + "\n").encode())
-        await server.stdin.drain()
+        server.stdin.flush()
         if notification:
             return None
-        while line := await asyncio.wait_for(server.stdout.readline(), timeout=30):
+        while True:
+            try:
+                line = lines.get(timeout=30)
+            except Empty as error:
+                raise AssertionError(f"MCP timed out replying to {method} {params or ''}") from error
+            if line is None:
+                raise AssertionError(f"MCP server closed before replying to {method} {params or ''}")
             response = json.loads(line)
             if response.get("id") == request_id:
                 assert response.get("error") is None, response
                 return response["result"]
-        raise AssertionError(f"MCP server closed before replying to {method}")
 
-    try:
-        hello = await send("initialize", {
+    hello = send("initialize", {
             "protocolVersion": "2025-11-25",
             "capabilities": {},
             "clientInfo": {"name": "appsectarium-package-smoke", "version": "1"},
-        })
-        assert hello["serverInfo"]["name"] == "appsectarium", hello
-        await send("notifications/initialized", notification=True)
-        listed = await send("tools/list")
-        assert {tool["name"] for tool in listed["tools"]} == set(expected), listed
-        for name, (arguments, result) in expected.items():
-            actual = await send("tools/call", {"name": name, "arguments": arguments})
-            assert actual.get("isError") is not True, actual
-            assert actual["structuredContent"] == result, (name, actual)
-        invalid = await send("tools/call", {"name": "source_excerpt", "arguments": {
-            "path": "../outside.cs", "start_line": 1, "end_line": 1,
-        }})
-        assert invalid.get("isError") is True, invalid
-        invalid = await send("tools/call", {"name": "scan_candidates", "arguments": {"include_tests": "false"}})
-        assert invalid.get("isError") is True, invalid
-        server.stdin.close()
-        await asyncio.wait_for(server.wait(), timeout=10)
-        assert server.returncode == 0, (await server.stderr.read()).decode()
-    finally:
-        if server.returncode is None:
-            server.kill()
-            await server.wait()
+    })
+    assert hello["serverInfo"]["name"] == "appsectarium", hello
+    send("notifications/initialized", notification=True)
+    listed = send("tools/list")
+    assert {tool["name"] for tool in listed["tools"]} == set(expected), listed
+    for name, (arguments, result) in expected.items():
+        actual = send("tools/call", {"name": name, "arguments": arguments})
+        assert actual.get("isError") is not True, actual
+        assert actual["structuredContent"] == result, (name, actual)
+    invalid = send("tools/call", {"name": "source_excerpt", "arguments": {
+        "path": "../outside.cs", "start_line": 1, "end_line": 1,
+    }})
+    assert invalid.get("isError") is True, invalid
+    invalid = send("tools/call", {"name": "scan_candidates", "arguments": {"include_tests": "false"}})
+    assert invalid.get("isError") is True, invalid
+    server.stdin.close()
+    assert server.wait(timeout=10) == 0, "MCP shutdown failed"
+    assert lines.get(timeout=10) is None, "MCP wrote surplus data on shutdown"
 
 
 def check(scanner, root):
@@ -109,7 +113,18 @@ def check(scanner, root):
         ),
         "review_status": ({}, cli("state", "status", "--project-run", project)),
     }
-    asyncio.run(exchange(scanner, source, project, expected))
+    with TemporaryFile() as stderr, subprocess.Popen(
+        [str(scanner), "mcp", "stdio", "--source-root", str(source), "--project-run", str(project)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+    ) as server:
+        try:
+            exchange(server, expected)
+        except (AssertionError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+            if server.poll() is None:
+                server.kill()
+            server.wait()
+            stderr.seek(0)
+            raise AssertionError(f"{error}\nMCP stderr: {stderr.read().decode(errors='replace')}") from error
 
 
 if __name__ == "__main__":
