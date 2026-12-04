@@ -24,6 +24,11 @@ Build each Native AOT runtime identifier once and package the same executable, n
 
 Done when Linux x64, Windows x64, Intel macOS, and Apple Silicon each install both ways and pass the MCP and skill checks. Compare the executable and skill digests and catalog revision per platform. Verify NuGet installation from a clean cache and restore from a pinned tool manifest. Test archives from the release tag before publishing them.
 
+Every matrix build stages the Native AOT payload once. It verifies each file in the ZIP against the NuGet runtime package, then tests both installs. The NuGet checks use a local feed for a pinned tool install, a one-off invocation, and a clean manifest restore. Debug symbols are uploaded separately. [Installation guide](dotnet-preview.md)
+
+For a public release, configure NuGet Trusted Publishing for the `dotnetarium/appsectarium` repository, the `build-and-test.yml` workflow, and the `release` environment. Set the GitHub environment variable `NUGET_USER` to the NuGet profile name. The policy needs permission for `Appsectarium` and its four RID packages, including new package IDs for the first release. [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+
+Push a version tag matching `appsectarium --version` when the release is ready. The workflow verifies and attests the packages, publishes the four NuGet runtime packages before the pointer, and checks that the files served by NuGet match the tested payload. It then uploads the ZIPs and checksums to a GitHub draft and publishes it. PR builds upload preview artifacts for testing.
 ## Milestone 4. CI and hosted PR reviews
 
 Use the Linux release payload in a digest-pinned worker image. Add a reusable workflow that scans a pinned PR base and head and publishes the review against its head commit. A GitHub App webhook and remote MCP can submit work to that same worker and retrieve its saved results.

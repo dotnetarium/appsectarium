@@ -2,7 +2,7 @@
 
 | I want to… | Guide |
 | --- | --- |
-| Install the CLI and matching review skill | [Install the preview](dotnet-preview.md) |
+| Install the CLI and matching review skill | [Install Appsectarium](dotnet-preview.md) |
 | Connect an agent to the local scanner | [Local MCP](local-mcp.md) |
 | Scan a tree, local changes, or a PR | [Scan and investigate source](scanning.md) |
 | Run a review, follow it up, or export findings | [Review source and publish a report](review.md) |

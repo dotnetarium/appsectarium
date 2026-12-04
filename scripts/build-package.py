@@ -1,4 +1,4 @@
-"""Build and exercise an Appsectarium Native AOT preview archive."""
+"""Package and test one published Appsectarium runtime for both channels."""
 
 import argparse
 import hashlib
@@ -14,6 +14,8 @@ import sys
 import tempfile
 from urllib.parse import unquote, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipFile
+
+import dotnet_tool_package
 
 
 TARGETS = {
@@ -122,11 +124,22 @@ def smoke(extracted, binary, reviewer, version, catalog, env):
                 raise ValueError(f"Expected a structural match in {path.name}")
     subprocess.run([sys.executable, "-B", str(reviewer / "scripts/test-installed-review.py"),
                     "--package", str(extracted)], check=True, timeout=300, env=env)
+    smoke_agents(executable, reviewer, env)
+
+
+def smoke_agents(executable, reviewer, env):
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-local-mcp.py"), str(executable)],
                    check=True, timeout=120, env=env)
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-agent-setup.py"), str(executable),
                     str(reviewer / "scripts/test-installed-review.py")],
                    check=True, timeout=120, env=env)
+
+
+def publish_artifact(path, output):
+    with path.open("rb") as artifact:
+        digest = hashlib.file_digest(artifact, "sha256").hexdigest()
+    (output / (path.name + ".sha256")).write_text(f"{digest}  {path.name}\n", encoding="ascii")
+    shutil.copyfile(path, output / path.name)
 
 
 def create_package(publish, reviewer, output, rid, catalog=None):
@@ -187,10 +200,20 @@ def create_package(publish, reviewer, output, rid, catalog=None):
                 raise ValueError("Archive members differ from the package manifest")
             archive.extractall(extracted)
         smoke(extracted, binary, reviewer, full_version, catalog, env)
-        with archive_path.open("rb") as archive:
-            digest = hashlib.file_digest(archive, "sha256").hexdigest()
-        (output / (name + ".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
-        shutil.copyfile(archive_path, output / name)
+        tool_work = root / "dotnet-tool"
+        tool_work.mkdir()
+        project = ROOT / "tools/PackAppsectarium/PackAppsectarium.csproj"
+        pointer, runtime = dotnet_tool_package.pack(project, stage, tool_work, rid, version, TARGETS, archive_path, binary)
+        installed = dotnet_tool_package.smoke_install(runtime.parent, tool_work, version, binary)
+        if invoke(installed, "catalog", "info", env=env) != invoke(extracted / binary, "catalog", "info", env=env):
+            raise ValueError("The installed .NET tool and extracted archive report different catalogs")
+        smoke_agents(installed, reviewer, env)
+        print(f"Verified ZIP and .NET tool payload parity and installation for {rid}.")
+        publish_artifact(archive_path, output)
+        publish_artifact(runtime, output)
+        # All pointer packages describe the same four RIDs. Publish one from the matrix.
+        if rid == "linux-x64":
+            publish_artifact(pointer, output)
     return output / name
 
 
@@ -206,4 +229,4 @@ if __name__ == "__main__":
         catalog = args.catalog.resolve() if args.catalog is not None else None
         print(create_package(args.publish.resolve(), args.reviewer.resolve(), args.output.resolve(), args.rid, catalog))
     except subprocess.CalledProcessError as error:
-        sys.exit(error.stderr or str(error))
+        sys.exit(error.stderr or error.stdout or str(error))

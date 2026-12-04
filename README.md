@@ -6,7 +6,7 @@ The .NET scanner supports C#, ASP.NET templates, C and C++, Go, Java, Kotlin, Ja
 
 ## Get Appsectarium
 
-Download the ZIP for your platform from a successful **Build and test** run. Extract the whole archive and add that directory to your PATH, or call the executable by its full path. The archive includes the scanner, its native libraries, and the matching agent skill. [Build and test downloads](https://github.com/dotnetarium/appsectarium/actions/workflows/build-and-test.yml) · [Installation guide](docs/dotnet-preview.md)
+Download a ZIP for your platform or install the versioned .NET tool through NuGet. Both include the native scanner, local MCP server, and matching agent skill. Preview builds are available from GitHub Actions. [Installation guide](docs/dotnet-preview.md)
 
 ## Scan a repository
 

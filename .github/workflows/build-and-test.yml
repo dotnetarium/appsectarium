@@ -103,7 +103,7 @@ jobs:
           dotnet publish Mehscan.Cli --configuration Release --runtime $env:TARGET_RID `
             -p:PublishAot=true @nativeOptions --output (Join-Path $env:RUNNER_TEMP "appsectarium-publish")
 
-      - name: Package and test the extracted archive
+      - name: Package and test the ZIP and .NET tool
         shell: pwsh
         env:
           TARGET_RID: ${{ matrix.rid }}
@@ -136,8 +136,16 @@ jobs:
           path: ${{ runner.temp }}/appsectarium-artifacts/
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: appsectarium-symbols-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/appsectarium-publish/*.pdb
+            ${{ runner.temp }}/appsectarium-publish/*.dbg
+            ${{ runner.temp }}/appsectarium-publish/*.dSYM/
+
   attest:
-    name: Attest tagged archives
+    name: Attest tagged packages
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build-and-test
     runs-on: ubuntu-24.04
@@ -159,18 +167,120 @@ jobs:
           name: appsectarium-rule-catalog
           path: packages
 
-      - name: Verify archive versions and checksums
+      - name: Verify the release version and checksums
         working-directory: packages
         run: |
           shopt -s nullglob
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
           archives=(appsectarium-*.zip)
+          tools=(Appsectarium.*.nupkg)
           test "${#archives[@]}" -eq 4
-          sha256sum --check rule-catalog.zip.sha256
+          test "${#tools[@]}" -eq 5
           for archive in "${archives[@]}"; do
             [[ "$archive" == "appsectarium-${GITHUB_REF_NAME}-"* ]]
-            sha256sum --check "$archive.sha256"
           done
+          for rid in linux-x64 win-x64 osx-x64 osx-arm64; do
+            test -f "Appsectarium.$rid.$version.nupkg"
+          done
+          for asset in "${archives[@]}" "${tools[@]}" rule-catalog.zip; do
+            sha256sum --check "$asset.sha256"
+          done
+          test -f "Appsectarium.$version.nupkg"
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: packages/*.zip
+          subject-path: |
+            packages/*.zip
+            packages/*.nupkg
+
+  publish-nuget:
+    name: Publish tagged .NET tools
+    if: github.repository == 'dotnetarium/appsectarium' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: attest
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: appsectarium-preview-*
+          merge-multiple: true
+          path: packages
+
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: nuget
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      - name: Push the native packages before the pointer
+        working-directory: packages
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          downloaded="$(mktemp -d)"
+          push_tool() {
+            local id="$1"
+            local package="$id.$version.nupkg"
+            local feed_id="${id,,}"
+            dotnet nuget push "$package" \
+              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+            curl --fail --silent --show-error --retry 8 --retry-delay 10 --retry-all-errors --max-time 90 \
+              "https://api.nuget.org/v3-flatcontainer/$feed_id/$version/$feed_id.$version.nupkg" \
+              --output "$downloaded/$package"
+            python3 ../scripts/dotnet_tool_package.py "$package" "$downloaded/$package"
+          }
+          for rid in linux-x64 win-x64 osx-x64 osx-arm64; do
+            push_tool "Appsectarium.$rid"
+          done
+          push_tool Appsectarium
+
+  publish-github:
+    name: Publish tagged GitHub release
+    if: github.repository == 'dotnetarium/appsectarium' && github.event_name == 'push' && github.ref_type == 'tag'
+    needs: publish-nuget
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: appsectarium-preview-*
+          merge-multiple: true
+          path: packages
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-rule-catalog
+          path: packages
+
+      - name: Upload and publish the versioned ZIPs
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          assets=()
+          for archive in appsectarium-*.zip rule-catalog.zip; do
+            assets+=("$archive" "$archive.sha256")
+          done
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft)"; then
+            if [[ "$draft" == false ]]; then
+              existing="$(mktemp -d)"
+              gh release download "$tag" --pattern '*.zip' --pattern '*.zip.sha256' --dir "$existing"
+              for asset in "${assets[@]}"; do cmp "$asset" "$existing/$asset"; done
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$tag" "${assets[@]}" --clobber
+          gh release edit "$tag" --draft=false
