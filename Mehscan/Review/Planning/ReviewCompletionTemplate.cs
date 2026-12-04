@@ -118,8 +118,22 @@ internal static partial class ReviewBundles
 
     internal static string SkillBundleId(string skill, bool legacy = false)
     {
-        string directory = BoundRoot(skill);
         var rows = new SortedDictionary<string, string>(ChangedSnapshot.PathOrder);
+        foreach (var (relative, path) in SkillFiles(skill))
+        {
+            if (!legacy && relative is ("scripts/install-mehscan.ps1" or "scripts/install-mehscan.py" or "scripts/install-mehscan.sh"
+                or "scripts/public-download.ps1" or "scripts/release-pins.json")) continue;
+            rows.Add(relative, FileSha256(path));
+        }
+        Require(rows.ContainsKey("SKILL.md"), "Skill package requires SKILL.md");
+        var files = new JsonArray();
+        foreach (var (path, hash) in rows) files.Add((JsonNode)new JsonArray((JsonNode)path, (JsonNode)hash));
+        return IdentityHash(legacy ? "mehscanSkillBundle/v1" : "mehscanSkillBundle/v2", files);
+    }
+
+    internal static IEnumerable<(string Relative, string Path)> SkillFiles(string skill)
+    {
+        string directory = BoundRoot(skill);
         var pending = new Stack<string>();
         pending.Push(directory);
         int entries = 0;
@@ -136,15 +150,9 @@ internal static partial class ReviewBundles
                 bytes += new FileInfo(path).Length;
                 Require(bytes <= 8 * 1024 * 1024, "Skill package exceeds byte limit");
                 string relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
-                if (!legacy && relative is ("scripts/install-mehscan.ps1" or "scripts/install-mehscan.py" or "scripts/install-mehscan.sh"
-                    or "scripts/public-download.ps1" or "scripts/release-pins.json")) continue;
-                rows.Add(relative, FileSha256(path));
+                yield return (relative, path);
             }
         }
-        Require(rows.ContainsKey("SKILL.md"), "Skill package requires SKILL.md");
-        var files = new JsonArray();
-        foreach (var (path, hash) in rows) files.Add((JsonNode)new JsonArray((JsonNode)path, (JsonNode)hash));
-        return IdentityHash(legacy ? "mehscanSkillBundle/v1" : "mehscanSkillBundle/v2", files);
     }
 
     private static void ContractFields(JsonElement obj, params ReadOnlySpan<string> fields)

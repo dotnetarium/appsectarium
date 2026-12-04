@@ -14,6 +14,8 @@ Use one skill tree for the release ZIP, NuGet payload, and explicit setup comman
 
 Add `appsectarium setup --agent` with the supported agent names. Setup installs the skill in user scope and registers an absolute path to the executable. Keep releases side by side and store review data outside the install directory. MCP skill discovery can use the same tree on hosts that negotiate the Skills extension.
 
+The local server exposes that same tree through SEP-2640. The host discovers the skill by its metadata, then requests the instructions and references on demand. The package smoke test checks the manifest against every shipped skill file, fetches the instructions and selected references, and checks CLI parity for the MCP tools with a client that uses the local skill. [Local MCP](local-mcp.md)
+
 The setup command uses the Codex CLI and writes the native user configuration for Claude Code and the Copilot harness in VS Code. The archive contains the skill's linked guides so a copied skill can open them offline. The extracted-package test checks the copied files, reference links, repeated registration, upgrade to a changed skill, and preservation of the previous skill by digest. [Agent setup](local-mcp.md)
 
 Done when setup works on clean profiles for the three agents and a second run produces one registration. Install a newer pair and resume an earlier review with the original pair. Exercise a Value review and open its follow-up and audit references from the installed skill.

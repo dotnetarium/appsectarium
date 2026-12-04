@@ -1,6 +1,12 @@
 # Connect Appsectarium to a local agent
 
-The local Model Context Protocol (MCP) server runs from the same executable as the shell CLI. It scans a checkout on your machine and returns candidates and source excerpts for review.
+The Appsectarium skill guides the review. The local Model Context Protocol (MCP) server runs from the same executable as the shell CLI and provides read-only operations for the bound checkout.
+
+## Load the skill on demand
+
+Clients that support Skills over MCP can discover the bundled `mehscan-security` skill. Discovery returns its name, description, and a file manifest with SHA-256 digests. The host loads `SKILL.md` when the skill is selected and fetches individual references as needed. The ZIP and the NuGet tool serve the same files that setup installs locally. [Skills over MCP specification](https://modelcontextprotocol.io/seps/2640-skills-extension)
+
+In VS Code, use the Copilot harness and follow its Skills over MCP setup to select the server's skill. The host handles approval and activation. To use MCP as the skill source, register the server with the stdio command below. Codex and Claude Code can use the local skill installed by setup. Their hosts also load the skill on demand. [Skills from MCP servers in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills#_use-skills-from-an-mcp-server)
 
 ## Install the skill and connect the scanner
 
@@ -30,7 +36,7 @@ For another MCP client, use the absolute path to the installed executable as the
 appsectarium mcp stdio --source-root /path/to/checkout
 ```
 
-Load `skills/mehscan-security/SKILL.md` from the installed payload to give the agent the complete review workflow.
+Select `mehscan-security` through your host's skill discovery. The MCP tools provide evidence and status. The skill uses the CLI to plan reviews and save decisions and review memory.
 
 | Tool | Use |
 | --- | --- |

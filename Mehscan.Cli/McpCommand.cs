@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Mehscan.Reporting;
+using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Extensions.Skills;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -33,62 +35,54 @@ internal static partial class Program
     private static async Task RunMcp(Dictionary<string, string> options)
     {
         var (root, project) = ResolveMcpBinding(options);
-        string instructions = "Use the Appsectarium skill to review the bound checkout. Scan candidates are leads to verify against source.";
-        if (File.Exists(Path.Combine(PackagedSkillPath, "SKILL.md")))
+        if (!File.Exists(Path.Combine(PackagedSkillPath, "SKILL.md")))
+            throw new IOException("The matching skill is missing. Run MCP from the complete Appsectarium package.");
+
+        var tools = new McpServerPrimitiveCollection<McpServerTool>
         {
-            instructions += $" Use this release's skill at {PackagedSkillPath} for review guidance and --skill-root."
-                + $" Its scanner executable is {Environment.ProcessPath}.";
-        }
-        var serverOptions = new McpServerOptions
-        {
-            ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion },
-            ServerInstructions = instructions,
-            ToolCollection =
-            [
-                new LocalMcpTool("scan_candidates", "Collect source evidence and candidate paths in the bound checkout.",
-                    """
-                    {
-                      "type": "object",
-                      "properties": {
-                        "changed_from": {"type": "string", "description": "Git base revision. Omit for a whole-tree scan."},
-                        "target": {"type": "string", "description": "Git target revision matching the clean checkout's HEAD."},
-                        "merge_base": {"type": "boolean", "default": false},
-                        "diff_mode": {"type": "string", "enum": ["full", "impact", "files"]},
-                        "include_tests": {"type": "boolean", "default": false}
-                      },
-                      "additionalProperties": false
-                    }
-                    """, args =>
-                    {
-                        var repo = new Repository(root);
-                        var changes = ChangeRequest.Read(repo, args.Text("changed_from"), null, args.Text("target"),
-                            args.Flag("merge_base"), args.Text("diff_mode"), "full");
-                        var scan = ScanReport.Read(repo, args.Flag("include_tests"), Math.Min(32, Environment.ProcessorCount), changes);
-                        return JsonSerializer.SerializeToElement(ScanCandidates.Build(scan), OutputContext.Default.JsonObject);
-                    }),
-                new LocalMcpTool("source_excerpt", "Read a bounded line range from a repository-relative source path.",
-                    """
-                    {
-                      "type": "object",
-                      "properties": {
-                        "path": {"type": "string"},
-                        "start_line": {"type": "integer", "minimum": 1},
-                        "end_line": {"type": "integer", "minimum": 1}
-                      },
-                      "required": ["path", "start_line", "end_line"],
-                      "additionalProperties": false
-                    }
-                    """, args =>
-                    {
-                        var excerpt = Queries.Source(new Repository(root), args.Text("path") ?? throw new ArgumentException("Expected path"),
-                            args.Line("start_line"), args.Line("end_line"));
-                        return JsonSerializer.SerializeToElement(excerpt, OutputContext.Default.QuerySourceMatch);
-                    })
-            ]
+            new LocalMcpTool("scan_candidates", "Collect source evidence and candidate paths in the bound checkout.",
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "changed_from": {"type": "string", "description": "Git base revision. Omit for a whole-tree scan."},
+                    "target": {"type": "string", "description": "Git target revision matching the clean checkout's HEAD."},
+                    "merge_base": {"type": "boolean", "default": false},
+                    "diff_mode": {"type": "string", "enum": ["full", "impact", "files"]},
+                    "include_tests": {"type": "boolean", "default": false}
+                  },
+                  "additionalProperties": false
+                }
+                """, args =>
+                {
+                    var repo = new Repository(root);
+                    var changes = ChangeRequest.Read(repo, args.Text("changed_from"), null, args.Text("target"),
+                        args.Flag("merge_base"), args.Text("diff_mode"), "full");
+                    var scan = ScanReport.Read(repo, args.Flag("include_tests"), Math.Min(32, Environment.ProcessorCount), changes);
+                    return JsonSerializer.SerializeToElement(ScanCandidates.Build(scan), OutputContext.Default.JsonObject);
+                }),
+            new LocalMcpTool("source_excerpt", "Read a bounded line range from a repository-relative source path.",
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "end_line": {"type": "integer", "minimum": 1}
+                  },
+                  "required": ["path", "start_line", "end_line"],
+                  "additionalProperties": false
+                }
+                """, args =>
+                {
+                    var excerpt = Queries.Source(new Repository(root), args.Text("path") ?? throw new ArgumentException("Expected path"),
+                        args.Line("start_line"), args.Line("end_line"));
+                    return JsonSerializer.SerializeToElement(excerpt, OutputContext.Default.QuerySourceMatch);
+                })
         };
         if (project != null)
         {
-            serverOptions.ToolCollection.Add(new LocalMcpTool("review_status", "Read the bound review's progress and outstanding checks.",
+            tools.Add(new LocalMcpTool("review_status", "Read the bound review's progress and outstanding checks.",
                 """{"type":"object","properties":{},"additionalProperties":false}""",
                 _ =>
                 {
@@ -98,8 +92,24 @@ internal static partial class Program
                 }));
         }
 
-        await using var server = McpServer.Create(new StdioServerTransport(serverOptions), serverOptions);
-        await server.RunAsync();
+        var builder = new ServiceCollection().AddMcpServer(options =>
+        {
+            options.ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion };
+            options.ServerInstructions = "Use the mehscan-security skill for Appsectarium reviews. "
+                + $"This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
+            options.ToolCollection = tools;
+        }).WithStdioServerTransport();
+
+#pragma warning disable MCPEXP005 // The SDK marks its SEP-2640 API experimental.
+        var files = ReviewBundles.SkillFiles(PackagedSkillPath).Select(file => new McpServerSkillFile
+        {
+            Path = file.Relative,
+            Content = File.ReadAllBytes(file.Path)
+        });
+        builder.WithSkillPackages([McpServerSkillPackage.Create(files)]);
+#pragma warning restore MCPEXP005
+        await using var services = builder.Services.BuildServiceProvider();
+        await services.GetRequiredService<McpServer>().RunAsync();
     }
 
     private sealed class LocalMcpTool(string name, string description, string schema, Func<McpArguments, JsonElement> run) : McpServerTool

@@ -27,7 +27,7 @@ Install the skill and connect the local scanner from the checkout you want to re
 appsectarium setup --agent codex --source-root .
 ```
 
-Use `claude` for Claude Code or `vscode` for the Copilot harness in VS Code. Then give your agent the repository, the review scope, and any questions to check. [Agent setup](docs/local-mcp.md)
+Use `claude` for Claude Code or `vscode` for the Copilot harness in VS Code. The skill loads on demand from the local installation or through Skills over MCP on supported hosts. Give your agent the repository, the review scope, and any questions to check. [Agent setup](docs/local-mcp.md)
 
 > Use the Appsectarium security skill to review this repository in Value mode. Check whether updates to an account require the caller to own it. Cite the deciding source and save the review.
 
