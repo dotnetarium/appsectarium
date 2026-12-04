@@ -105,6 +105,12 @@ def smoke_install(feed, work, version, rid, binary):
                NUGET_PACKAGES=str(work / "packages"), DOTNET_NOLOGO="1")
     package = f"{PACKAGE_ID}@{version}"
     expected = f"appsectarium {version}"
+
+    def require_version(command, cwd, label):
+        output = run(command, cwd, env)
+        if expected not in output.splitlines():
+            raise ValueError(f"{label} did not report {expected!r}. Output: {output!r}")
+
     # The SDK otherwise looks for an Intel AppHost when a native tool targets "any"
     # on Apple Silicon, even though it creates a symlink for the native command.
     framework = ["--framework", "net10.0"] if rid == "osx-arm64" else []
@@ -112,16 +118,14 @@ def smoke_install(feed, work, version, rid, binary):
          "--configfile", config, *framework], work, env)
     # The SDK creates a command script for native Windows tools.
     shim = ["cmd.exe", "/d", "/c", r".\appsectarium.cmd"] if os.name == "nt" else [tool_path / binary]
-    if run([*shim, "--version"], tool_path, env) != expected:
-        raise ValueError("The installed .NET tool reports a different version")
+    require_version([*shim, "--version"], tool_path, "Installed .NET tool")
     result = json.loads(run([*shim, "setup", "--agent", "codex", "--source-root", "../source checkout",
                              "--profile-home", "../profile", "--install-only"], tool_path, env))
     executable = Path(result["server"]["command"]).resolve(strict=True)
     if not executable.is_relative_to(tool_path.resolve()) or executable.name != binary:
         raise ValueError("Setup must register the installed native executable")
-    if run(["dotnet", "tool", "exec", package, "--yes", "--configfile", config, "--", "--version"],
-           work, env) != expected:
-        raise ValueError("Pinned dnx invocation reports a different version")
+    require_version(["dotnet", "tool", "exec", package, "--yes", "--configfile", config, "--", "--version"],
+                    work, "Pinned dnx invocation")
 
     # A committed tool manifest should restore without a pre-warmed NuGet cache.
     manifest = work / ".config" / "dotnet-tools.json"
@@ -130,8 +134,7 @@ def smoke_install(feed, work, version, rid, binary):
         "tools": {PACKAGE_ID.lower(): {"version": version, "commands": ["appsectarium"]}}}), encoding="utf-8")
     env = dict(env, NUGET_PACKAGES=str(work / "manifest-packages"))
     run(["dotnet", "tool", "restore", "--configfile", config], work, env)
-    if run(["dotnet", "tool", "run", "appsectarium", "--", "--version"], work, env) != expected:
-        raise ValueError("The restored manifest reports a different version")
+    require_version(["dotnet", "tool", "run", "appsectarium", "--", "--version"], work, "Restored manifest")
     return executable
 
 
