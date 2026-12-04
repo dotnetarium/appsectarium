@@ -11,8 +11,11 @@ from tempfile import TemporaryDirectory
 
 
 def invoke(*command, check=True):
-    return subprocess.run([str(arg) for arg in command], check=check, capture_output=True,
-                          text=True, encoding="utf-8", timeout=30)
+    result = subprocess.run([str(arg) for arg in command], capture_output=True,
+                            text=True, encoding="utf-8", timeout=30)
+    if check and result.returncode != 0:
+        raise RuntimeError(f"{command!r} failed with exit code {result.returncode}: {result.stderr.strip()}")
+    return result
 
 
 def check(scanner, root, validate_links):
@@ -145,6 +148,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory(prefix="appsectarium-setup-smoke-") as directory:
         root = Path(directory).resolve()
+        os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
         check(args.scanner.resolve(strict=True), root,
               runpy.run_path(str(args.reviewer_test))["validate_document_links"])
     print("Installed skills, agent configuration, and skill upgrade checks passed.")

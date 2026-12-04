@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 from queue import Empty, Queue
 import subprocess
@@ -131,5 +132,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scanner", type=Path)
     with TemporaryDirectory(prefix="appsectarium-mcp-smoke-") as directory:
-        check(parser.parse_args().scanner.resolve(strict=True), Path(directory))
+        root = Path(directory).resolve()
+        os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
+        check(parser.parse_args().scanner.resolve(strict=True), root)
     print("Installed MCP scan, source excerpt, and review status match the shell CLI.")
