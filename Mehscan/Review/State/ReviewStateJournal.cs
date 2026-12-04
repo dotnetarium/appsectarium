@@ -32,9 +32,10 @@ internal static partial class ReviewBundles
         Require(file.Length <= limit, "State journal exceeds the size limit");
         var state = new LocalReviewState();
         string previous = "";
+        long committedLength = 0;
         var keys = new HashSet<string>(StringComparer.Ordinal);
         JsonObject? prior = null;
-        foreach (var tx in Transactions(file))
+        foreach (var (tx, byteCount) in Transactions(file))
         {
             if (tx == null || tx.Count != 7 || Str(tx["schema_version"]) != "1" || Num(tx["sequence"]) != state.Sequence + 1 ||
                 Str(tx["previous_hash"]) != previous || Str(tx["operation_key"]) is not { } op || !keys.Add(op) ||
@@ -44,9 +45,10 @@ internal static partial class ReviewBundles
             var actual = state.Apply(action);
             Require(JsonNode.DeepEquals(actual, result), "State journal replay differs from the recorded receipt");
             state.Sequence++;
+            committedLength += byteCount;
             previous = hash;
             if (op == operation) prior = tx;
-            if (state.Sequence == through) break;
+            if (!write && state.Sequence == through) break;
         }
         Require(through == null || through == state.Sequence, "State journal prefix does not exist");
         if (command == null)
@@ -65,8 +67,11 @@ internal static partial class ReviewBundles
             var entry = new JsonObject { ["schema_version"] = "1", ["sequence"] = sequence, ["previous_hash"] = previous, ["operation_key"] = operation,
                 ["command"] = command, ["result"] = resultNode, ["hash"] = TransactionHash(sequence, previous, operation!, command, resultNode) };
             byte[] bytes = Encoding.UTF8.GetBytes(WireJson(entry) + "\n");
-            Require(file.Length + bytes.Length <= limit, "State journal exceeds the size limit");
-            file.Seek(0, SeekOrigin.End);
+            Require(committedLength + bytes.Length <= limit, "State journal exceeds the size limit");
+            // A write interrupted before its terminating newline leaves an uncommitted suffix.
+            // Replace it only after replay and command validation under the exclusive lock.
+            if (file.Length != committedLength) file.SetLength(committedLength);
+            file.Position = committedLength;
             file.Write(bytes);
         }
         else
@@ -82,7 +87,7 @@ internal static partial class ReviewBundles
         return new() { ["sequence"] = sequence, ["replayed"] = replayed, ["currently_owned"] = state.IsOwned(key, command, resultNode), ["result"] = Copy(resultNode) };
     }
 
-    private static IEnumerable<JsonObject?> Transactions(FileStream file)
+    private static IEnumerable<(JsonObject? Entry, int ByteCount)> Transactions(FileStream file)
     {
         byte[] buffer = new byte[65536];
         var line = new ArrayBufferWriter<byte>();
@@ -95,12 +100,12 @@ internal static partial class ReviewBundles
                 int count = (end < 0 ? length : end) - start;
                 line.Write(buffer.AsSpan(start, count));
                 if (end < 0) break;
-                yield return JsonNode.Parse(line.WrittenSpan, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 128 }) as JsonObject;
+                yield return (JsonNode.Parse(line.WrittenSpan, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 128 }) as JsonObject,
+                    line.WrittenCount + 1);
                 line.ResetWrittenCount();
                 start = end + 1;
             }
         }
-        Require(line.WrittenCount == 0, "Torn state journal transaction");
     }
 
     private static string TransactionHash(ulong sequence, string previous, string operation, JsonObject command, JsonObject result) =>

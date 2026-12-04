@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from queue import Empty, Queue
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
@@ -125,7 +126,7 @@ def check_tools(send, expected):
     assert invalid.get("isError") is True, invalid
 
 
-def review_model(repository, fingerprint, plan_id, path):
+def review_model(repository, fingerprint, plan_id, path, reference):
     return {
         "schema_version": 1, "repository_key": repository, "source_revision": fingerprint,
         "model_id": "example-policy", "revision": "r1", "parent_revision": None,
@@ -140,7 +141,7 @@ def review_model(repository, fingerprint, plan_id, path):
             "expected_control": None, "assumptions": [],
             "members": [{"site_id": "Example.Name", "evidence_ids": ["name-source"], "exception": None}],
             "disposition": "investigate", "reason": "Check the source and deployment separately.",
-            "evidence_ids": ["name-source"], "check_ids": ["name", "deployment"],
+            "evidence_ids": ["name-source", "reference-source"], "check_ids": ["name", "reference", "deployment"],
             "reopen_when": "The name or deployed version changes.",
         }],
         "checks": [
@@ -148,15 +149,110 @@ def review_model(repository, fingerprint, plan_id, path):
              "question": "Does Example return the revised name?", "deployment": None,
              "status": "unstarted", "answer": None, "missing_fact": None,
              "evidence_ids": ["name-source"], "review_ids": []},
+            {"id": "reference", "revision": "ref1", "parent_revision": None, "kind": "review_question",
+             "question": "Does Reference return the default name?", "deployment": None,
+             "status": "satisfied", "answer": "Reference.Name returns the default name.", "missing_fact": None,
+             "evidence_ids": ["reference-source"], "review_ids": []},
             {"id": "deployment", "revision": "d1", "parent_revision": None, "kind": "review_question",
              "question": "Does the deployment use this revision?", "deployment": None,
              "status": "deferred", "answer": None, "missing_fact": "The deployed revision.",
              "evidence_ids": ["name-source"], "review_ids": []},
         ],
-        "evidence": [{"id": "name-source", "statement": "The Example name property.", "artifact": "source",
-                      "path": path.name, "first_line": 1, "last_line": 1,
-                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "deployment": None}],
+        "evidence": [
+            {"id": evidence_id, "statement": f"The {item.stem} name property.", "artifact": "source",
+             "path": item.name, "first_line": 1, "last_line": 1,
+             "sha256": hashlib.sha256(item.read_bytes()).hexdigest(), "deployment": None}
+            for evidence_id, item in [("name-source", path), ("reference-source", reference)]
+        ],
     }
+
+
+def check_handoff(cli, save, root, source, config, project, model):
+    bound = ("--project-run", project)
+    inventory = ("--source-root", source, "--inventory", project.parent)
+    snapshot = cli("memory", "model-delta", *bound)
+    baseline = save("baseline.json", snapshot)
+    fingerprint = snapshot["source_fingerprint"]
+    facts = cli("memory", "knowledge-list", *inventory)
+    sarif = save("external.sarif", {"version": "2.1.0", "runs": [{
+        "tool": {"driver": {"name": "Fixture"}},
+        "versionControlProvenance": [{"revisionId": fingerprint}],
+        "results": [{"ruleId": "name", "message": {"text": "Check the display name source."},
+                     "locations": [{"physicalLocation": {"artifactLocation": {"uri": "Example.cs"},
+                                                        "region": {"startLine": 1}}}]}],
+    }]})
+    imported = cli("memory", "lead-import", *inventory, "--sarif", sarif)
+    artifact = ("--artifact", imported["artifact_sha256"])
+    lead, = imported["leads"]
+    assert lead["source_binding"] == "bound", lead
+    packet = cli("memory", "lead-match", *bound, *artifact)
+    candidate, = packet["candidates"]
+    plan = cli("investigate", "source-review-plan", source, "--inventory", project.parent)
+    assignment = next(row for row in plan["assignments"] if any(
+        window["path"] == "Example.cs" for window in row["windows"]))
+    citation = {"path": "Example.cs", "start_line": 1, "end_line": 1, "quote": 'Name => "after"'}
+    request = save("match.json", {"schema_version": 1, "inventory_fingerprint": packet["inventory_fingerprint"],
+                                  "reviewer": "package-smoke", "matches": [{
+        "origin_id": lead["origin_id"], "claim_id": "display-name", "disposition": "open",
+        "reason": "Check which callers can read the displayed name.",
+        "scope_locator": candidate["scope_locator"],
+        "proposal": {"key": "display-name", "assignment_id": assignment["id"], "capability": "authorization",
+                     "cwes": ["CWE-862"], "question": "Which callers can read the displayed name?",
+                     "mechanism": "Review the callers of the display name property.",
+                     "consequence": "The name may appear outside its intended audience.",
+                     "priority": "value", "anchor": citation, "evidence": [citation]},
+    }]})
+    matched = cli("memory", "lead-match", *bound, *artifact, "--input", request, "--output", root / "matched")
+    question_id, = matched["open_review_ids"]
+    case = root / "case.json"
+    exported = cli("memory", "case-export", "--project-run", matched["project_run"], "--output", case)
+
+    for label, changed in (("same-source", False), ("edited-source", True)):
+        checkout = root / label
+        shutil.copytree(source, checkout)
+        if changed:
+            (checkout / "Example.cs").write_text('class Example { string Name => "updated"; }\n', encoding="utf-8")
+        env = {**os.environ, "MEHSCAN_STATE_HOME": str(root / (label + "-state"))}
+        fresh = root / (label + "-inventory")
+        cli("project", "prepare", checkout, "--config", config, "--output", fresh, env=env)
+        target = ("--project-run", fresh / "project-run.json")
+        target_inventory = ("--source-root", checkout, "--inventory", fresh)
+        restored = cli("memory", "case-restore", *target, "--input", case, env=env)
+        assert restored["archive_id"] == exported["archive_id"]
+        assert restored["source_matches_current_inventory"] is (not changed), restored
+        assert cli("memory", "case-restore", *target, "--input", case, env=env)["replayed"] is True
+
+        history = cli("memory", "case-history", *target, env=env)
+        segment, = history["review_history"]
+        attempt, = segment["attempts"]
+        assert [checkpoint["revision"] for checkpoint in attempt["model_checkpoints"]] == ["r1", "r2"], attempt
+        for revision in ("r1", "r2"):
+            archived = cli("memory", "model-list", *target_inventory, "--model", model["model_id"],
+                           "--revision", revision, env=env)
+            assert archived["model"] == json.loads((root / (revision + ".json")).read_text(encoding="utf-8"))
+
+        work = cli("memory", "model-work", *target, "--model", model["model_id"], env=env)
+        checks = {check["check_id"]: check for check in work["checks"]}
+        assert checks["name"]["status"] == ("reopened" if changed else "satisfied"), checks
+        assert checks["name"]["evidence"][0]["availability"] == ("changed" if changed else "current"), checks
+        assert checks["reference"]["status"] == "satisfied", checks
+        assert checks["deployment"]["status"] == "deferred", checks
+        missing_fact_key = "historical_missing_fact" if changed else "reason"
+        assert checks["deployment"][missing_fact_key] == "The deployed revision.", checks
+        delta = cli("memory", "model-delta", *target, "--baseline", baseline, env=env)
+        pending = {check["check_id"] for check in delta["checks_to_review"]}
+        assert pending == ({"name", "deployment"} if changed else {"deployment"}), delta
+
+        report = cli("memory", "lead-match", *target, *artifact, env=env)
+        current_lead, = report["leads"]
+        assert current_lead["origin_id"] == lead["origin_id"], current_lead
+        assert current_lead["source_binding"] == ("unbound" if changed else "bound"), current_lead
+        if not changed:
+            assert cli("memory", "knowledge-list", *target_inventory, env=env) == facts
+            receipt, = report["match_receipts"]
+            assert receipt["matches"] == matched["matches"]
+            reopened = cli("memory", "case-open", *target, "--output", root / "restored-questions", env=env)
+            assert list(reopened["mapping"].values()) == [question_id], reopened
 
 
 def check(scanner, root):
@@ -164,13 +260,18 @@ def check(scanner, root):
     source.mkdir()
     example = source / "Example.cs"
     example.write_text('class Example { string Name => "before"; }\n', encoding="utf-8")
+    reference = source / "Reference.cs"
+    reference.write_text('class Reference { string Name => "default"; }\n', encoding="utf-8")
 
     def git(*arguments):
         subprocess.run(["git", "-C", str(source), "-c", "commit.gpgsign=false",
                         "-c", "core.hooksPath=", *arguments], check=True, capture_output=True, timeout=20)
 
-    def cli(*arguments):
-        call = subprocess.run([str(scanner), *map(str, arguments)], capture_output=True, timeout=30)
+    def run_cli(*arguments, env=None):
+        return subprocess.run([str(scanner), *map(str, arguments)], capture_output=True, timeout=30, env=env)
+
+    def cli(*arguments, env=None):
+        call = run_cli(*arguments, env=env)
         assert call.returncode == 0, (arguments, call.stderr.decode(errors="replace"))
         return json.loads(call.stdout)
 
@@ -180,7 +281,7 @@ def check(scanner, root):
         return path
 
     git("init", "--quiet")
-    git("add", "Example.cs")
+    git("add", example.name, reference.name)
     git("-c", "user.name=Appsectarium", "-c", "user.email=smoke@example.invalid",
         "commit", "--quiet", "-m", "Source baseline")
     example.write_text('class Example { string Name => "after"; }\n', encoding="utf-8")
@@ -236,7 +337,7 @@ def check(scanner, root):
                        *runtime, "--expected-plan-id", recorded["result"]["plan_id"],
                        "--operation-key", "expanded-plan")
         model = review_model(repository, prepared["memory"]["capture"]["source_fingerprint"],
-                             expanded["result"]["plan_id"], example)
+                             expanded["result"]["plan_id"], example, reference)
         stored = checkpoint(model)
         fact = cli("memory", "knowledge-put", "--source-root", source, "--inventory", inventory,
                    "--input", save("fact.json", {"key": "display-name", "author": "package-smoke",
@@ -290,6 +391,41 @@ def check(scanner, root):
     check_server(server_args, expected, restarted_session)
     assert (journal.read_bytes(), database.read_bytes()) == committed
 
+    original = journal.read_bytes()
+    prefix, last, _ = original.rsplit(b"\n", 2)
+    prefix += b"\n"
+    entry = json.loads(last)
+    assert entry["operation_key"] == "checkpoint-r2", entry
+    retry = ("state", "model-checkpoint", *owned, "--input", root / "r2.json",
+             "--operation-key", "checkpoint-r2")
+
+    def uncommitted_session(send, _):
+        assert call_tool(send, "review_status", {}) == first_status
+
+    for tail in (b"", last[:len(last) // 2], last):
+        interrupted = prefix + tail
+        journal.write_bytes(interrupted)
+        assert cli("state", "status", *bound) == first_status
+        if tail == last:
+            check_server(server_args, expected, uncommitted_session)
+        assert journal.read_bytes() == interrupted
+        recovered = cli(*retry)
+        assert recovered["sequence"] == latest["sequence"] and recovered["replayed"] is False, recovered
+        assert cli(*retry) == {**recovered, "replayed": True}
+        assert cli("state", "status", *bound) == latest
+        assert journal.read_bytes() == original
+        check_archive("r2")
+
+    entry["hash"] = "0" * len(entry["hash"])
+    corrupted = prefix + json.dumps(entry).encode() + b"\n"
+    journal.write_bytes(corrupted)
+    for arguments in (("state", "status", *bound), retry):
+        rejected = run_cli(*arguments)
+        assert rejected.returncode == 2 and b"State journal integrity or ordering check failed" in rejected.stderr
+        assert journal.read_bytes() == corrupted
+    journal.write_bytes(original)
+    check_handoff(cli, save, root, source, config, project, model)
+
 
 def check_server(server_args, tool_names, verify, **options):
     with TemporaryFile() as stderr, subprocess.Popen(
@@ -313,4 +449,4 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         os.environ["MEHSCAN_STATE_HOME"] = str(root / "review-state")
         check(parser.parse_args().scanner.resolve(strict=True), root)
-    print("Installed MCP tools and skills passed. Saved review memory survived clean and interrupted server restarts.")
+    print("Installed MCP tools and skills passed. Review memory survived restarts, a torn write, and a workspace handoff.")

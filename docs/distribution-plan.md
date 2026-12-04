@@ -28,6 +28,8 @@ Done when Linux x64, Windows x64, Intel macOS, and Apple Silicon each install bo
 
 Every matrix build stages the Native AOT payload once. It verifies each file in the ZIP against the NuGet runtime package, then tests both installs. The NuGet checks use a local feed for a pinned tool install, a one-off invocation, and a clean manifest restore. Debug symbols are uploaded separately. [Installation guide](dotnet-preview.md)
 
+The tests for both installs also exercise review persistence. They reconnect after an MCP restart, retry an interrupted write, and restore a review case in fresh checkouts. The restored case carries both threat model revisions, a source fact, and a SARIF lead mapped to a source question. A source edit reopens the affected model check and keeps the answer supported by unchanged evidence. [Review memory](review-memory.md)
+
 For a public release, configure NuGet Trusted Publishing for the `dotnetarium/appsectarium` repository, the `build-and-test.yml` workflow, and the `release` environment. Set the GitHub environment variable `NUGET_USER` to the NuGet profile name. The policy needs permission for `Appsectarium` and its four RID packages, including new package IDs for the first release. [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
 
 Push a version tag matching `appsectarium --version` when the release is ready. The workflow verifies and attests the packages, publishes the four NuGet runtime packages before the pointer, and checks that the files served by NuGet match the tested payload. It then uploads the ZIPs and checksums to a GitHub draft and publishes it. PR builds upload preview artifacts for testing.
