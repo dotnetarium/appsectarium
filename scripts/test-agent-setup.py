@@ -77,9 +77,10 @@ def check(scanner, root, validate_links):
     # With Codex on PATH, also run its real configuration commands on an isolated profile.
     if shutil.which("codex"):
         codex_config = Path(codex["config"])
-        codex_config.parent.mkdir(parents=True)
-        codex_config.write_text('[mcp_servers.existing]\nurl = "https://example.invalid/mcp"\n', encoding="utf-8")
+        assert not codex_config.parent.exists()
         registered = setup("codex")
+        with codex_config.open("a", encoding="utf-8") as stream:
+            stream.write('\n[mcp_servers.existing]\nurl = "https://example.invalid/mcp"\n')
         before = codex_config.read_bytes()
         assert b"[mcp_servers.existing]" in before
         assert registered["registered"] and registered["server_name"] == codex["server_name"]

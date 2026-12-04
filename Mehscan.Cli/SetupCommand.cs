@@ -217,6 +217,7 @@ internal static partial class Program
 
     private static void RegisterCodex(string home, string name, string executable, string[] args)
     {
+        Directory.CreateDirectory(home);
         using var servers = JsonDocument.Parse(Codex("mcp", "list", "--json"));
         foreach (var server in servers.RootElement.EnumerateArray())
         {
