@@ -23,9 +23,9 @@ Start with the repeated calls now in [queries.yml](../rules/database/queries.yml
 
 ## Implementation sequence
 
-1. **Freeze the oracle.** Build the reference in an isolated checkout. Record source, binary, OS/RID, SDK, native grammar, corpus and worker/skill pins. Export the expanded catalog from the reference YAML representation and the subset [RuleCatalog](../Mehscan/Scanning/RuleCatalog.cs) actually projects. Save evidence, paths, inventory, decisions about Value/deferred membership, jobs, bundle request bytes and bindings for each fixture. Keep machine-specific timings in separate files.
-2. **Introduce the build-time catalog model.** Give rule, matcher, role map, relation, question and guidance reference explicit types. Resolve aliases/defaults once, preserve ordinal order and provenance, retain unused historical fields, and fail with file and rule ID on unsupported input. Distinguish definitions, structural support and registered evidence emitters. Enumerate current filename filters and hard-coded rule selections, including [C# catalog operations](../Mehscan/Languages/Dotnet/CsharpCatalogOperations.cs). Assign explicit consumer membership with the same selection and reporting order before moving files.
-3. **Compile and inspect the pack.** Emit a manifest with format version, ordered membership, source provenance and deterministic content digests. Emit compressed JSON resources grouped by language, a sink-indexed relation section and separately loadable guidance. Specify encoding, canonical ordering and deterministic compression settings. Produce an expanded JSON view during the build so authors can diff exactly what a shorthand edit changes. Validate duplicate IDs, ambiguous overrides, missing references and undeclared captures. Distinguish absent optional values from invalid explicit ones. Reject unsupported newer pack versions before scanning. Wire generation to [Mehscan.Core.csproj](../Mehscan/Mehscan.Core.csproj), including incremental rebuilds after edits, deletes and renames.
+1. **Freeze the oracle.** Build the reference in an isolated checkout. Record source, binary, OS/RID, SDK, native grammar, corpus and worker/skill pins. Export the expanded catalog from the reference YAML representation and the subset [RuleCatalog](../Appsectarium.Core/Scanning/RuleCatalog.cs) actually projects. Save evidence, paths, inventory, decisions about Value/deferred membership, jobs, bundle request bytes and bindings for each fixture. Keep machine-specific timings in separate files.
+2. **Introduce the build-time catalog model.** Give rule, matcher, role map, relation, question and guidance reference explicit types. Resolve aliases/defaults once, preserve ordinal order and provenance, retain unused historical fields, and fail with file and rule ID on unsupported input. Distinguish definitions, structural support and registered evidence emitters. Enumerate current filename filters and hard-coded rule selections, including [C# catalog operations](../Appsectarium.Core/Languages/Dotnet/CsharpCatalogOperations.cs). Assign explicit consumer membership with the same selection and reporting order before moving files.
+3. **Compile and inspect the pack.** Emit a manifest with format version, ordered membership, source provenance and deterministic content digests. Emit compressed JSON resources grouped by language, a sink-indexed relation section and separately loadable guidance. Specify encoding, canonical ordering and deterministic compression settings. Produce an expanded JSON view during the build so authors can diff exactly what a shorthand edit changes. Validate duplicate IDs, ambiguous overrides, missing references and undeclared captures. Distinguish absent optional values from invalid explicit ones. Reject unsupported newer pack versions before scanning. Wire generation to [Appsectarium.Core.csproj](../Appsectarium.Core/Appsectarium.Core.csproj), including incremental rebuilds after edits, deletes and renames.
 4. **Integrate behind the current catalog API.** Load only needed sections for filtered scans. Keep AstGrep compilation and validation, native capture handling, coverage order and language-specific tracing in their current owners. Use a test/build switch for paired legacy and pack runs during the pilot. Confirm normal CLI, build and Native AOT publish entry points can locate all resources offline. Keep rollback available by reverting the pack integration commit and rebuilding with the legacy reader.
 5. **Apply the two bounded authoring edits.** Convert only equivalent variants of the extended SQL rule family and intern the three containment questions. Review the expanded diff. Wording improvements, additional API coverage, new control execution, new worker routing and shared verdict admission each require a separately evaluated behavior change.
 6. **Record compatibility and decide on adoption.** Separate physical pack digest from semantic scanner inputs and the skill/runtime identity. Record which inventory inputs changed. Preserve historical evidence and reject incompatible resume attempts. Rebuild full inventory on coverage changes even for identical source. Compare performance and shipped bytes on the same host. Keep the pilot format when parity is established and the author trial is successful. Consider SQLite when a concrete local query or independent installation need justifies a second emitter. Project/audience Turso review memory has its own lifecycle.
@@ -35,12 +35,12 @@ Start with the repeated calls now in [queries.yml](../rules/database/queries.yml
 Use two checkouts and executables, an identical fixture root, and independent output/state directories outside it. The CLI and contract checks use Python 3.9+ and the standard library. The independent pack oracle also uses PyYAML to read the pinned legacy source. Pack mode takes a legacy checkout and a built ZIP. Contracts mode takes checkout roots. CLI mode takes executable paths, runs both scanners against a shared temporary fixture, and compares full parsed JSON including array order. It fails on missing baseline observations. The checked-in response schema is one input to the provider contract. The adapter-level wire test in the matrix covers actual serialized requests.
 
 ```sh
-python3 docs/catalog_pilot_checks.py pack "$BASELINE_ROOT" "$CANDIDATE_ROOT/Mehscan/obj/catalog/Release/net11.0/rule-catalog.zip"
+python3 docs/catalog_pilot_checks.py pack "$BASELINE_ROOT" "$CANDIDATE_ROOT/Appsectarium.Core/obj/catalog/Release/net11.0/rule-catalog.zip"
 python3 docs/catalog_pilot_checks.py contracts "$BASELINE_ROOT" "$CANDIDATE_ROOT"
 python3 docs/catalog_pilot_checks.py cli "$BASELINE_CLI" "$CANDIDATE_CLI"
-dotnet build Mehscan.slnx -c Release
-dotnet test --solution Mehscan.slnx -c Release
-dotnet publish Mehscan.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o publish
+dotnet build Appsectarium.slnx -c Release
+dotnet test --solution Appsectarium.slnx -c Release
+dotnet publish Appsectarium.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o publish
 ```
 
 For both Release and AOT, run the CLI comparison with the corresponding executable pair. For detailed timing use `scan --timings` in a separate invocation. Use the existing [test setup](../tests/README.md) and [scan benchmark procedure](../benchmarks/scan/README.md). The matrix distinguishes future implementation tests from the runner modes supplied here.
@@ -52,7 +52,7 @@ For both Release and AOT, run the CLI comparison with the corresponding executab
 | T01 Full catalog | Read all legacy and generated definitions independently. Regenerate in two clean directories and after an edit/delete. | Compare ordered IDs, metadata, provenance, aliases after expansion, match kind, patterns/selectors, captures, symbols, guidance and every relationship field. Compare pack bytes across identical builds. Stale/deleted entries or ignored fields fail. |
 | T02 Consumer selection | Move a pilot rule between source files. Exercise filtered C# operations, mixed languages, native captures and a language with catalog entries but no evidence pass. | Compare per-pass selected IDs/order and complete coverage before/after. The move preserves behavior. Catalog-only languages retain their coverage status. |
 | T03 Compiler negatives | Duplicate a rule ID, remove a question target, misspell a metavariable, corrupt a shard, and supply a future format version separately. | Each fails at the owning boundary with a diagnostic identifying the bad input. A failed regeneration cannot install a partial pack. |
-| T04 SQL semantics | Reuse [C# SQL tests](../tests/Mehscan.Tests/Languages/Dotnet/CsharpSqlReviewTests.cs) and [JS/TS SQL tests](../tests/Mehscan.Tests/Languages/JavaScript/SqlComprehensiveTests.cs). Exercise raw and variadic forms, fixed text with parameters, an unrelated receiver, and two calls fed by one unresolved producer. | Compare exact capture bytes/spans, rule IDs, protections, closed-operand audit and absence of unrelated evidence. Keep the sourced path in Value and both unresolved observation IDs in Comprehensive with their existing deferral reasons. |
+| T04 SQL semantics | Reuse [C# SQL tests](../tests/Appsectarium.Tests/Languages/Dotnet/CsharpSqlReviewTests.cs) and [JS/TS SQL tests](../tests/Appsectarium.Tests/Languages/JavaScript/SqlComprehensiveTests.cs). Exercise raw and variadic forms, fixed text with parameters, an unrelated receiver, and two calls fed by one unresolved producer. | Compare exact capture bytes/spans, rule IDs, protections, closed-operand audit and absence of unrelated evidence. Keep the sourced path in Value and both unresolved observation IDs in Comprehensive with their existing deferral reasons. |
 | T05 Role-specific relationships | Exercise LDAP filter and distinguished-name rows that share a sink. Compare eligible source set, operand role and protection independently. | Both rows survive. A guard applicable to the other role cannot close the selected role. Compare runtime outcomes in a supporting pass and the full serialized rows independently. |
 | T06 Filesystem wording | Read, write and archive cases share wording. Include a proved contained operation and a separate unresolved operation. | Same rendered question bytes, distinct original IDs, anchors, proof and missing fact. Changing a guide/test answer for one review cannot mark its neighbor reviewed. |
 | T07 CLI and scope | Run the pilot script, existing Core ScanContractTests, ChangedScopeTests and ReviewWorkflowTests. Repeat with one and four workers and inspect selected inventory/bundles. | Compare full reports, exact membership, order, source bytes, deferred reasons and request digests on matching inputs. Changed/Impact retains surrounding resolution and existing report scope. Equal totals alone fail the gate. |
@@ -80,7 +80,7 @@ Implementation commit `35eda922` embeds one ZIP with individually compressed JSO
 ```sh
 python3 - <<'PY'
 import json, zipfile
-with zipfile.ZipFile("Mehscan/obj/catalog/Release/net11.0/rule-catalog.zip") as pack:
+with zipfile.ZipFile("Appsectarium.Core/obj/catalog/Release/net11.0/rule-catalog.zip") as pack:
     def read(path):
         return json.loads(pack.read(path))
     key = "javascript-extended-sql-query"
@@ -191,7 +191,7 @@ A separate unattended run used the pinned reviewer adapter and signed-in Codex C
 Commit `d2835a142b1fa8ba0b656d231c78ab4a6f15c6a9` allows a full-repository manual Value plan to extend from its closed receipt. Run the following with the original close receipt, then use the returned claim and project reference for `state work`. A second extension of the closed Comprehensive report fails with the upstream diagnostic. Runtime-bound plans continue to verify the originating build. Routed plans still require their bound runtime.
 
 ```sh
-(umask 077 && mehscan state claim --close-receipt value-close.json --policy comprehensive \
+(umask 077 && appsectarium state claim --close-receipt value-close.json --policy comprehensive \
   --attempt-id followup --operation-key claim-followup > comprehensive-claim.json)
 ```
 
@@ -241,7 +241,7 @@ Use Release builds of the base and candidate from separate checkouts. Repeat the
 python3 docs/catalog_pilot_checks.py layout "$BASELINE_PACK" "$CANDIDATE_PACK"
 python3 docs/catalog_pilot_checks.py cli "$BASELINE_CLI" "$CANDIDATE_CLI" --php
 python3 docs/catalog_adapter_checks.py "$REVIEWER_CHECKOUT" "$BASELINE_CLI" "$CANDIDATE_CLI"
-dotnet test --solution Mehscan.slnx -c Release
+dotnet test --solution Appsectarium.slnx -c Release
 ```
 
 - Compare every compiled payload byte, ordered ID and semantic revision. The manifest may reflect source moves and discovery metadata. Verify that a file rename with its original timestamp updates source provenance on the next incremental build, and that removing the old path leaves no duplicate definitions.

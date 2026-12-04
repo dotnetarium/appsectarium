@@ -1,6 +1,6 @@
 # Language and framework coverage
 
-Mehscan recognizes syntax and applies evidence checks in each language. A check can identify an input, an operation, a control, or a bounded connection between them. Whether a connection can be traced depends on the language, framework, and code shape. Use the scan's file coverage rows and the review's open checks when explaining what was assessed. [Read scan output](scanning.md#read-or-export-results)
+Appsectarium recognizes syntax and applies evidence checks in each language. A check can identify an input, an operation, a control, or a bounded connection between them. Whether a connection can be traced depends on the language, framework, and code shape. Use the scan's file coverage rows and the review's open checks when explaining what was assessed. [Read scan output](scanning.md#read-or-export-results)
 
 | Source | What to look for |
 | --- | --- |

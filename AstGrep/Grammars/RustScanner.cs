@@ -1,7 +1,7 @@
 // External tokens for the pinned tree-sitter-rust grammar (MIT).
 using System.Text;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class RustScanner : IExternalScanner
 {

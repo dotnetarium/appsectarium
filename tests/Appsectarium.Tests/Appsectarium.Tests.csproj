@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../tools/CatalogPack/CatalogPack.csproj" />
+    <ProjectReference Include="../../Appsectarium.Core/Appsectarium.Core.csproj" />
+  </ItemGroup>
+</Project>

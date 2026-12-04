@@ -2,7 +2,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class PythonScanner : IExternalScanner
 {

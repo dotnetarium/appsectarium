@@ -7,16 +7,16 @@ Install the .NET 11 SDK, CMake 3.20 or later, and a host C toolchain. The first 
 Run these from the repository root.
 
 ```sh
-dotnet build Mehscan.slnx -c Release
-dotnet run --no-build -c Release --project Mehscan.Cli -- scan ./Mehscan --format candidates
-dotnet run --no-build -c Release --project Mehscan.Cli -- investigate structural ./Mehscan --language csharp --pattern 'Console.WriteLine($VALUE)'
-dotnet test --solution Mehscan.slnx -c Release
+dotnet build Appsectarium.slnx -c Release
+dotnet run --no-build -c Release --project Appsectarium.Cli -- scan ./Appsectarium.Core --format candidates
+dotnet run --no-build -c Release --project Appsectarium.Cli -- investigate structural ./Appsectarium.Core --language csharp --pattern 'Console.WriteLine($VALUE)'
+dotnet test --solution Appsectarium.slnx -c Release
 ```
 
 On Linux x64 with GCC and the .NET Native AOT prerequisites, publish and run the standalone scanner.
 
 ```sh
-dotnet publish Mehscan.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o publish
+dotnet publish Appsectarium.Cli -c Release -r linux-x64 -p:PublishAot=true -p:CppCompilerAndLinker=gcc -o publish
 ./publish/appsectarium --version
 ```
 
@@ -28,13 +28,13 @@ Maintainers can regenerate the checked-in grammar archives with `python3 native/
 
 | Location | Responsibility |
 | --- | --- |
-| `Mehscan.Cli` | Command options, dispatch, and terminal output. |
-| `Mehscan/Workspace` | Source discovery, ranges, ignore rules, and changed-file scopes. |
-| `Mehscan/Scanning` and `Mehscan/Languages` | Scan orchestration, language passes, evidence, and bounded paths. |
-| `AstGrep` and `Mehscan/Queries` | Managed parsing and matching, source lookups, and structural queries. |
-| `Mehscan/Review` and `Mehscan.Turso` | Inventories, planning, state, memory, replication, and publication. |
-| `Mehscan/Reporting` and `Mehscan/Contracts` | Output formats, serialization, and persisted schemas. |
-| `Mehscan/Evaluation` | Scan benchmarks and offline review evaluation. |
+| `Appsectarium.Cli` | Command options, dispatch, and terminal output. |
+| `Appsectarium.Core/Workspace` | Source discovery, ranges, ignore rules, and changed-file scopes. |
+| `Appsectarium.Core/Scanning` and `Appsectarium.Core/Languages` | Scan orchestration, language passes, evidence, and bounded paths. |
+| `AstGrep` and `Appsectarium.Core/Queries` | Managed parsing and matching, source lookups, and structural queries. |
+| `Appsectarium.Core/Review` and `Appsectarium.Turso` | Inventories, planning, state, memory, replication, and publication. |
+| `Appsectarium.Core/Reporting` and `Appsectarium.Core/Contracts` | Output formats, serialization, and persisted schemas. |
+| `Appsectarium.Core/Evaluation` | Scan benchmarks and offline review evaluation. |
 
 The .NET port retains the reference rule and outline catalogs and uses the pinned Tree-sitter grammars. The migration record tracks what changed from the standalone scanner and gives parity comparisons at specific versions. [Migration record](https://github.com/dotnetarium/appsectarium/blob/main/MIGRATION.md)
 
@@ -42,14 +42,14 @@ The .NET port retains the reference rule and outline catalogs and uses the pinne
 
 Start with the catalog when an existing pass can recognize the operation or relationship. Inspect the expansion, verify it with fixtures, and check the affected review outcomes. [Rule authoring guide](https://github.com/dotnetarium/appsectarium/blob/main/docs/rule-catalog.md)
 
-For a new language pass, discovery plans the scope once and the scanner calls each pass on its language batch. The pass owns its parser, compiled rules, indexes, and workers. The scanner combines evidence, paths, coverage, and diagnostics in report order. [Pass registry](https://github.com/dotnetarium/appsectarium/blob/main/Mehscan/Scanning/LanguageScan.cs)
+For a new language pass, discovery plans the scope once and the scanner calls each pass on its language batch. The pass owns its parser, compiled rules, indexes, and workers. The scanner combines evidence, paths, coverage, and diagnostics in report order. [Pass registry](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Scanning/LanguageScan.cs)
 
-1. Add the analyzer under `Mehscan/Languages/<family>/` and register the grammar IDs and embedded template extensions. Map any new extension in repository discovery.
+1. Add the analyzer under `Appsectarium.Core/Languages/<family>/` and register the grammar IDs and embedded template extensions. Map any new extension in repository discovery.
 2. Implement `LanguageEvidence Scan(SourceFile[] files, ScanContext context)`. Return coverage for every selected file, including unreadable files and parse failures, plus active rule IDs and any diagnostics. Use `FileEvidence<T>` for project-wide linking. Register new wire records on `EvidenceItem`.
 3. Use `context.Workers` for file-level parallelism. Build cross-file indexes before gathering results. On impact scans, `context.Discovered` gives surrounding files for resolution. Emit results for the input batch.
 4. Keep language-specific review context under the language's `Review/` directory and connect it through the review dispatcher. Put embedded-language readers under `Templates/`.
 
-Check cross-file resolution, coverage, review admission, and Release Native AOT performance. [Language-port checklist](https://github.com/dotnetarium/appsectarium/blob/main/docs/language-port-checklist.md) · [Ruby pass example](https://github.com/dotnetarium/appsectarium/blob/main/Mehscan/Languages/Ruby/RubyScanner.cs)
+Check cross-file resolution, coverage, review admission, and Release Native AOT performance. [Language-port checklist](https://github.com/dotnetarium/appsectarium/blob/main/docs/language-port-checklist.md) · [Ruby pass example](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Languages/Ruby/RubyScanner.cs)
 
 ## Measure performance and check compatibility
 

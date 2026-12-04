@@ -1,7 +1,7 @@
 // External tokens for the pinned tree-sitter-php grammar (MIT).
 using System.Buffers.Binary;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class PhpScanner : IExternalScanner
 {

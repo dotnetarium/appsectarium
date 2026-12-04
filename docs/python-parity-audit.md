@@ -15,7 +15,7 @@ Python structural queries, outlines, declarative rules and the evidence pass use
 | Request reads | Binds Flask's imported request object and recognized typed Django, DRF, FastAPI and Starlette request parameters. Traces matching request reads that appear directly in supported call operands using the shared path relations. |
 | Review | Supplies bounded operand facts to the existing review inventory. Preserves raw observations alongside direct paths. |
 
-[Scan](../Mehscan/Languages/Python/PythonScanner.cs) · [Source tests](../tests/Mehscan.Tests/Languages/Python/PythonBindingTests.cs)
+[Scan](../Appsectarium.Core/Languages/Python/PythonScanner.cs) · [Source tests](../tests/Appsectarium.Tests/Languages/Python/PythonBindingTests.cs)
 
 ## Initial Release Native AOT comparison
 
@@ -35,7 +35,7 @@ All five Flask evidence spans and 95 of 96 Open WebUI evidence spans matched Rus
 - SQL evidence binds raw SQLAlchemy and Django expression constructors and supported DB-API, asyncpg and SQLAlchemy receivers. The receiver analysis can follow typed parameters, locally owned pool fields and return values, and context-manager aliases. SQL text, separate bound parameters, and open local query-value flow retain independent captures.
 - Proven fixed SQL stays in raw evidence and the suppression audit. Unbound dynamic SQL expressions feed Comprehensive producer research. Open query paths remain in Value. Grouping uses exact callable ranges so distinct methods with the same name retain distinct groups.
 
-The remaining Python work includes broader Django and DRF router and settings behavior, deeper framework and ORM resource tracking, and broader cross-file value propagation. [Route index](../Mehscan/Languages/Python/PythonProject.cs) · [SQL analysis](../Mehscan/Languages/Python/PythonSql.cs)
+The remaining Python work includes broader Django and DRF router and settings behavior, deeper framework and ORM resource tracking, and broader cross-file value propagation. [Route index](../Appsectarium.Core/Languages/Python/PythonProject.cs) · [SQL analysis](../Appsectarium.Core/Languages/Python/PythonSql.cs)
 
 ### Release Native AOT validation
 
@@ -56,7 +56,7 @@ The scanner binds SQLAlchemy `connect` listeners on identified engines, includin
 
 SQL retains its exact text and fixed-text proof independently of the connection type. A query composed only of literal text and bound environment lookups remains open for Comprehensive review. The review sweep carries shared callback excerpts and the environment definition for each operand. A query containing other unresolved inputs remains in Value when its executable consumer is bound.
 
-[SQLAlchemy callbacks](../Mehscan/Languages/Python/PythonConnectionCallbacks.cs) · [Instance argument binding](../Mehscan/Languages/Python/PythonMethodInputs.cs) · [Cross-file SQL configuration](../Mehscan/Languages/Python/PythonSqlConfiguration.cs)
+[SQLAlchemy callbacks](../Appsectarium.Core/Languages/Python/PythonConnectionCallbacks.cs) · [Instance argument binding](../Appsectarium.Core/Languages/Python/PythonMethodInputs.cs) · [Cross-file SQL configuration](../Appsectarium.Core/Languages/Python/PythonSqlConfiguration.cs)
 
 Open WebUI now matches all 21 Rust DB-API sites and reports 22 total. The eleven recovered sites include eight SQLite callback operations and three Oracle schema operations reached through an instance method. Five have fixed SQL. The six environment-dependent operations share one Comprehensive implementation group, with each environment declaration cited from `env.py`. The same six producer facts were available when only `internal/db.py` was selected. Reopening the group through the review sweep reused callback excerpts and retained all six review IDs.
 
@@ -71,7 +71,7 @@ Both Release Native AOT builds used the same pinned scopes and parse statuses. T
 
 Request reads can reach an existing sink through source-bound module functions, import aliases, and simple package re-exports. The scanner maps each actual call to its own parameter positions, including positional-only and keyword-only parameters. It follows supported local assignments, SQL string composition, direct calls, and awaited `asyncio.to_thread` handoffs. This checkpoint covered argument flow. The final audit below covers bounded return flow.
 
-File-only scans require the source and sink evidence to be selected. Changed-location scans retain the endpoints of paths that touch a changed hop, even when the endpoint files or lines were untouched. Independent call sites keep their own path and review IDs. The review inventory groups them under the shared sink implementation. [Call binding](../Mehscan/Languages/Python/PythonForwardedInputs.cs) · [Regression tests](../tests/Mehscan.Tests/Languages/Python/PythonHandoffTests.cs)
+File-only scans require the source and sink evidence to be selected. Changed-location scans retain the endpoints of paths that touch a changed hop, even when the endpoint files or lines were untouched. Independent call sites keep their own path and review IDs. The review inventory groups them under the shared sink implementation. [Call binding](../Appsectarium.Core/Languages/Python/PythonForwardedInputs.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Python/PythonHandoffTests.cs)
 
 The Release Native AOT fixture traced an awaited worker handoff and a regular call through a package re-export to the same outbound operation in a sibling module. Its two paths reopened as two reviews in one implementation group. With just the worker call changed, the Git diff scan returned that path and both endpoint records.
 
@@ -88,7 +88,7 @@ Both app scans retained the same coverage and evidence IDs. The current reports 
 - Route aliases and multiple effects share one review per handler. The review bundle preserves the registration, bounded cross-file call sites, and exact effect excerpts. Changed-location scans retain the review when a recorded call site or write changes. Questions enter Comprehensive with the existing marker budget while the reviewer establishes resource scope and caller authority.
 - A removal of a locally owned `NamedTemporaryFile` by its generated name stays out of mutation review. The proof requires the standard-library constructor, default path selection, and a file object whose uses are limited to reading its path and closing it. The filesystem observation remains available.
 
-This checkpoint covered bound Flask and FastAPI handler effects. Later checkpoints cover Django and DRF registration, session providers, owned instance methods and ORM selectors. [Mutation analysis](../Mehscan/Languages/Python/PythonMutations.cs) · [Regression test](../tests/Mehscan.Tests/Languages/Python/PythonMutationTests.cs)
+This checkpoint covered bound Flask and FastAPI handler effects. Later checkpoints cover Django and DRF registration, session providers, owned instance methods and ORM selectors. [Mutation analysis](../Appsectarium.Core/Languages/Python/PythonMutations.cs) · [Regression test](../tests/Appsectarium.Tests/Languages/Python/PythonMutationTests.cs)
 
 The Release Native AOT scan produced identical ordinary reports before and after the change, and across one and four workers. Flask stayed at 5 reviews in 3 groups in both modes. Open WebUI stayed at 74 Value reviews in 69 groups. Comprehensive rose from 87 reviews in 75 groups to 93 reviews in 81 groups. Three new handler reviews cite SQLAlchemy DML and three cite filesystem effects. The bound temporary-file check removed ten plugin-loader cleanup questions from the initial result. The review sweep for `reset_upload_dir` kept both awaited filesystem effects under one review ID. A Flask fixture verified ten reviews across two marker pages, with both continuation IDs reopened through the sweep. All 288 .NET 11 Release tests passed.
 
@@ -154,7 +154,7 @@ On Open WebUI, Native AOT recognized 76 mutation handlers across two pages of 48
 
 ## Final Python behavior audit
 
-The two catalogs contain the same 46 Python rule IDs in 31 YAML files. Twenty-five files have matching Git blob IDs. The six differences add API symbol bindings for filesystem reads, canonicalization, HTML encoding, redirects, redirect validation and URL parsing. The Release Native AOT evidence command advertises all 46 IDs, plus bound HTTP certificate verification and Jinja template evaluation. Structural matching still uses the YAML patterns. The scan additionally emits framework and flow evidence from the managed parser. [Python scan dispatch](../Mehscan/Languages/Python/PythonScanner.cs) · [Rule catalog](../rules/code)
+The two catalogs contain the same 46 Python rule IDs in 31 YAML files. Twenty-five files have matching Git blob IDs. The six differences add API symbol bindings for filesystem reads, canonicalization, HTML encoding, redirects, redirect validation and URL parsing. The Release Native AOT evidence command advertises all 46 IDs, plus bound HTTP certificate verification and Jinja template evaluation. Structural matching still uses the YAML patterns. The scan additionally emits framework and flow evidence from the managed parser. [Python scan dispatch](../Appsectarium.Core/Languages/Python/PythonScanner.cs) · [Rule catalog](../rules/code)
 
 | Area | Verified behavior |
 | --- | --- |
@@ -166,7 +166,7 @@ The two catalogs contain the same 46 Python rule IDs in 31 YAML files. Twenty-fi
 | Identity and deployment | Framework settings, explicit cookie flags, bound TLS settings and PyJWT policy provide review evidence. Flask cookie decoding and authenticated Fernet decryption have separate evidence. Decoding a cookie leaves any identity consumer unresolved. Signing-key captures and review excerpts redact hardcoded key material. |
 | Review and continuation | Fixed SQL and separately bound values stay in inventory. Lookup paths that establish a selector enter Comprehensive until the response, mutation or caller policy is established. Protected operand paths enter Comprehensive with control IDs. A Native AOT sweep reopened two SQLAlchemy selector reviews in one implementation group with zero Value entries. The query sweep cited the provider and calling route, and the protected paths retained the exact control evidence. |
 
-The fixture audit checks 16 reference groups. The Django HTML and template group recovered all five reference paths, including bound HTML encoding. The two OpenAPI groups and the Flask SQL, HTML, file and redirect group each recovered all four paths. The XML fixture recovered the path through decoded request bytes. The port anchors named route inputs to declarations and records the actual use in the path. It keeps scoped URL and authentication declarations as evidence while runtime effects are established. [Python regression tests](../tests/Mehscan.Tests/Languages/Python)
+The fixture audit checks 16 reference groups. The Django HTML and template group recovered all five reference paths, including bound HTML encoding. The two OpenAPI groups and the Flask SQL, HTML, file and redirect group each recovered all four paths. The XML fixture recovered the path through decoded request bytes. The port anchors named route inputs to declarations and records the actual use in the path. It keeps scoped URL and authentication declarations as evidence while runtime effects are established. [Python regression tests](../tests/Appsectarium.Tests/Languages/Python)
 
 Open WebUI's reference-only HTML captures include templates used to build model messages. They have no HTML response or template-output consumer in those calls. Its reference credential-log capture in `main.py` points to an unrelated exception log.
 
@@ -187,7 +187,7 @@ Rust's TLS rules match assignments to `verify` and `check_hostname`. The port no
 - **Runtime Django registries.** Computed model registries, ambiguous inherited handlers and opaque dispatch remain unresolved. NetBox's `get_model_urls` still assembles routes from a runtime registry. Four reference redirect paths depend on `self.get_return_url`; the effective destinations remain review context in both engines. [NetBox registration helper](https://github.com/netbox-community/netbox/blob/d05e1acf407f1d8bfcae05ff60adfdb7cbaf38e3/netbox/netbox/utilities/urls.py)
 - **Flow through unsupported control and storage.** Loops, exception handlers, `finally` overrides, indirect calls and aliasing through mutable state remain outside bounded return and assignment tracing.
 - **Effective runtime HTTP verification.** A bound setting captures a policy input for Comprehensive. Clients supplied by opaque factories and effective deployment overrides remain unresolved.
-- **Source and receiver proof.** Fixtures with untyped `request` or `cursor` parameters and no registration or caller, or with absent Django model declarations, stay unresolved at binding. Focused .NET tests cover those boundaries with declarations, request registration and shadowing cases. [Python regression tests](../tests/Mehscan.Tests/Languages/Python)
+- **Source and receiver proof.** Fixtures with untyped `request` or `cursor` parameters and no registration or caller, or with absent Django model declarations, stay unresolved at binding. Focused .NET tests cover those boundaries with declarations, request registration and shadowing cases. [Python regression tests](../tests/Appsectarium.Tests/Languages/Python)
 
 ### Release Native AOT comparison
 

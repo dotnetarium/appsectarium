@@ -4,7 +4,7 @@ Use a shared Turso database when multiple installations need to publish or read 
 
 ## Read shared assessments
 
-Set `remote` in the project config and add `--pull true` to `project prepare` to read published assessments, file dependencies, and resolutions. To compare a known baseline, also pass `--base SNAPSHOT --base-inventory FINGERPRINT`. HTTPS and `turso://` endpoints accept a token from `MEHSCAN_TURSO_AUTH_TOKEN`. A local Turso server can use HTTP on localhost. [Self-hosted Turso setup](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/turso-sync-server.md)
+Set `remote` in the project config and add `--pull true` to `project prepare` to read published assessments, file dependencies, and resolutions. To compare a known baseline, also pass `--base SNAPSHOT --base-inventory FINGERPRINT`. HTTPS and `turso://` endpoints accept a token from `APPSECTARIUM_TURSO_AUTH_TOKEN`. A local Turso server can use HTTP on localhost. [Self-hosted Turso setup](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/turso-sync-server.md)
 
 The receipt records whether the view was pulled, cached, uninitialized, or unavailable. A busy replica or a failed request can use a previously fetched view for the same repository, snapshot, inventory, stream, and baseline. The .NET reader uses Turso's Hrana SQL API and records request and response sizes. Its read-only session reports zero WAL and pending changes. The revision comes from the server when available. The `changed` flag compares the view with the previous cached view for that scope.
 

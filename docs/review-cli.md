@@ -4,7 +4,7 @@ Use this guide to prepare, inspect, and record review work directly with the CLI
 
 ## Open an inventory or review bundle
 
-Mehscan can open inventories, ledgers, and review requests produced by v0.19.0. Use the project source and matching inventory when preparing new work.
+Appsectarium can open inventories, ledgers, and review requests produced by v0.19.0. Use the project source and matching inventory when preparing new work.
 
 ```sh
 appsectarium investigate review-inventory-list --inventory inventory-dir --ledger ledger.json --selection value

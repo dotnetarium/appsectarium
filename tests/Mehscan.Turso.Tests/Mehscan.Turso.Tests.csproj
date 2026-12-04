@@ -1,5 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <ProjectReference Include="../../Mehscan.Turso/Mehscan.Turso.csproj" />
-  </ItemGroup>
-</Project>

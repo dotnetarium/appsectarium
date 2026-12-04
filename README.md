@@ -6,7 +6,7 @@ The .NET scanner supports C#, ASP.NET templates, C and C++, Go, Java, Kotlin, Ja
 
 ## Get Appsectarium
 
-Download the ZIP for your platform from a successful **Build and test** run. Extract the whole archive and add that directory to your PATH, or call the executable by its full path. The archive includes the scanner, its native libraries, and the matching agent skill. [Build and test downloads](https://github.com/dotnetarium/appsectarium/actions/workflows/build-and-test.yml) · [Installation guide](docs/dotnet-preview.md)
+Download a ZIP for your platform or install the versioned .NET tool through NuGet. Both include the native scanner, local MCP server, and matching agent skill. Preview builds are available from GitHub Actions. [Installation guide](docs/dotnet-preview.md)
 
 ## Scan a repository
 
@@ -21,7 +21,13 @@ The second command includes staged, unstaged, and unignored untracked changes. C
 
 ## Review with a coding agent
 
-Load `skills/mehscan-security/SKILL.md` from the extracted archive in your agent. Give it the repository, the scope, and any questions you already have.
+Install the skill and connect the local scanner from the checkout you want to review.
+
+```sh
+appsectarium setup --agent codex --source-root .
+```
+
+Use `claude` for Claude Code or `vscode` for the Copilot harness in VS Code. The skill loads on demand from the local installation or through Skills over MCP on supported hosts. Give your agent the repository, the review scope, and any questions to check. [Agent setup](docs/local-mcp.md)
 
 > Use the Appsectarium security skill to review this repository in Value mode. Check whether updates to an account require the caller to own it. Cite the deciding source and save the review.
 
