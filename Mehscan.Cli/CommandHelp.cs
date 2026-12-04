@@ -9,6 +9,8 @@ internal static partial class Program
         MEHSCAN_CATALOG=PACK.zip selects the catalog for a series of commands.
 
         appsectarium mcp stdio --source-root DIR [--project-run FILE]
+        appsectarium setup --agent codex|claude|vscode --source-root DIR [--project-run FILE]
+                          [--profile-home DIR] [--install-only]
 
         appsectarium report (--run DIR [--source-root ROOT] | --project-run FILE) [--responses DIR] [--reviewer NAME] [--allow-partial true|false]
                        [--include-dismissed true|false] [--format json|sarif|markdown|json-sarif] [--output FILE]

@@ -7,14 +7,42 @@ namespace Mehscan;
 
 internal static partial class Program
 {
-    private static async Task RunMcp(Dictionary<string, string> options)
+    private const string PackagedSkillName = "mehscan-security";
+
+    private static string PackagedSkillPath => Path.Combine(AppContext.BaseDirectory, "skills", PackagedSkillName);
+
+    private static (string Root, string? Project) ResolveMcpBinding(Dictionary<string, string> options)
     {
         string root = ChangedPaths.Resolve(Path.GetFullPath(RequireOption(options, "--source-root")));
         if (!Directory.Exists(root)) throw new ArgumentException("--source-root must be an existing directory");
+        string? project = options.GetValueOrDefault("--project-run");
+        if (project == null) return (root, null);
+        project = ChangedPaths.Resolve(Path.GetFullPath(project));
+        CheckMcpProject(root, project);
+        return (root, project);
+    }
+
+    private static void CheckMcpProject(string root, string project)
+    {
+        var receipt = ProjectReceipt.Resolve(project);
+        string source = ChangedPaths.Resolve((string)receipt["source_root"]!);
+        if (Path.GetRelativePath(root, source) != ".")
+            throw new ArgumentException("--project-run must refer to the bound source root");
+    }
+
+    private static async Task RunMcp(Dictionary<string, string> options)
+    {
+        var (root, project) = ResolveMcpBinding(options);
+        string instructions = "Use the Appsectarium skill to review the bound checkout. Scan candidates are leads to verify against source.";
+        if (File.Exists(Path.Combine(PackagedSkillPath, "SKILL.md")))
+        {
+            instructions += $" Use this release's skill at {PackagedSkillPath} for review guidance and --skill-root."
+                + $" Its scanner executable is {Environment.ProcessPath}.";
+        }
         var serverOptions = new McpServerOptions
         {
             ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion },
-            ServerInstructions = "Use the Appsectarium skill to review the bound checkout. Scan candidates are leads to verify against source.",
+            ServerInstructions = instructions,
             ToolCollection =
             [
                 new LocalMcpTool("scan_candidates", "Collect source evidence and candidate paths in the bound checkout.",
@@ -58,26 +86,16 @@ internal static partial class Program
                     })
             ]
         };
-        if (options.TryGetValue("--project-run", out string? project))
+        if (project != null)
         {
-            project = ChangedPaths.Resolve(Path.GetFullPath(project));
-            CheckProject();
             serverOptions.ToolCollection.Add(new LocalMcpTool("review_status", "Read the bound review's progress and outstanding checks.",
                 """{"type":"object","properties":{},"additionalProperties":false}""",
                 _ =>
                 {
-                    CheckProject();
+                    CheckMcpProject(root, project);
                     var status = ReviewBundles.StateCommand("state-status", new() { ["--project-run"] = project });
                     return JsonSerializer.SerializeToElement(status, OutputContext.Default.JsonObject);
                 }));
-
-            void CheckProject()
-            {
-                var receipt = ProjectReceipt.Resolve(project);
-                string source = ChangedPaths.Resolve((string)receipt["source_root"]!);
-                if (Path.GetRelativePath(root, source) != ".")
-                    throw new ArgumentException("--project-run must refer to the bound source root");
-            }
         }
 
         await using var server = McpServer.Create(new StdioServerTransport(serverOptions), serverOptions);

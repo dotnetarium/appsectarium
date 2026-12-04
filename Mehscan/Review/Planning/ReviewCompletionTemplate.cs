@@ -116,7 +116,7 @@ internal static partial class ReviewBundles
         return Convert.ToHexStringLower(SHA256.HashData(file));
     }
 
-    private static string SkillBundleId(string skill, bool legacy = false)
+    internal static string SkillBundleId(string skill, bool legacy = false)
     {
         string directory = BoundRoot(skill);
         var rows = new SortedDictionary<string, string>(ChangedSnapshot.PathOrder);

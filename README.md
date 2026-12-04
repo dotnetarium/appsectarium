@@ -21,7 +21,13 @@ The second command includes staged, unstaged, and unignored untracked changes. C
 
 ## Review with a coding agent
 
-Load `skills/mehscan-security/SKILL.md` from the extracted archive in your agent. Give it the repository, the scope, and any questions you already have.
+Install the skill and connect the local scanner from the checkout you want to review.
+
+```sh
+appsectarium setup --agent codex --source-root .
+```
+
+Use `claude` for Claude Code or `vscode` for the Copilot harness in VS Code. Then give your agent the repository, the review scope, and any questions to check. [Agent setup](docs/local-mcp.md)
 
 > Use the Appsectarium security skill to review this repository in Value mode. Check whether updates to an account require the caller to own it. Cite the deciding source and save the review.
 
@@ -30,8 +36,6 @@ Load `skills/mehscan-security/SKILL.md` from the extracted archive in your agent
 - **Fast** and **Full** are optional audits of a saved result. Fast checks specific points of evidence. Full independently reassesses the selected results.
 
 The same workflow covers a repository, local changes, or a PR. It can review named checks even when the scanner finds zero candidates. [Review setup and reports](docs/review.md)
-
-An MCP client can also launch the installed scanner to read candidates, source excerpts, and saved review status. [Connect a local agent](docs/local-mcp.md)
 
 ## Pick up a saved review
 

@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import posixpath
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -21,6 +23,8 @@ TARGETS = {
     "osx-arm64": ("macos", "aarch64", "appsectarium", "libmehscan_syntax.dylib", "libe_sqlite3.dylib"),
 }
 ROOT = Path(__file__).resolve().parents[1]
+SKILL = "skills/mehscan-security"
+LINK_OR_CODE = re.compile(r"(?m)^(?P<fence> {0,3}(?:`{3,}|~{3,})).*\n[\s\S]*?^(?P=fence)[ \t]*$|(`+)[^\n]*?\2|\]\(\s*(?P<link><[^>]+>|[^\s)]+)")
 
 
 def checked_files(names):
@@ -43,6 +47,47 @@ def copy_payload(source, destination, names):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
+
+
+def make_skill_portable(stage, files):
+    """Make the installed skill's relative links work independently of the archive."""
+    included = set(files)
+    targets = {name: name for name in files if name.startswith(SKILL + "/")}
+    pending = sorted(targets)
+    for name in pending:
+        target_name = targets[name]
+        source = stage / name
+        target = stage / target_name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not name.endswith(".md"):
+            if name != target_name:
+                shutil.copy2(source, target)
+            continue
+
+        def rewrite(match):
+            link = match["link"]
+            if link is None:
+                return match[0]
+            url = urlsplit(link.strip("<>"))
+            if url.scheme or url.netloc or not url.path:
+                return match[0]
+            linked = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(url.path)))
+            if linked not in included:
+                raise ValueError(f"Skill document {name} refers to an unpackaged file: {link}")
+            if linked not in targets:
+                companion = linked
+                if PurePosixPath(linked).name == "SKILL.md":
+                    companion = str(PurePosixPath(linked).with_name("guide.md"))
+                targets[linked] = f"{SKILL}/references/package/{companion}"
+                pending.append(linked)
+            path = posixpath.relpath(targets[linked], posixpath.dirname(target_name))
+            relocated = urlunsplit(("", "", path, url.query, url.fragment))
+            if link.startswith("<"):
+                relocated = f"<{relocated}>"
+            return match[0][:-len(link)] + relocated
+
+        target.write_bytes(LINK_OR_CODE.sub(rewrite, source.read_text(encoding="utf-8")).encode("utf-8"))
+    return checked_files([*files, *(target for name, target in targets.items() if name != target)])
 
 
 def invoke(binary, *arguments, env=None):
@@ -78,6 +123,9 @@ def smoke(extracted, binary, reviewer, version, catalog, env):
     subprocess.run([sys.executable, "-B", str(reviewer / "scripts/test-installed-review.py"),
                     "--package", str(extracted)], check=True, timeout=300, env=env)
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-local-mcp.py"), str(executable)],
+                   check=True, timeout=120, env=env)
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-agent-setup.py"), str(executable),
+                    str(reviewer / "scripts/test-installed-review.py")],
                    check=True, timeout=120, env=env)
 
 
@@ -116,7 +164,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
     ]
     contracts = ["threat-model.schema.json", "model-decision.schema.json"]
     manifest = "release-manifest.json"
-    files = checked_files([manifest, *runtime, *reviewer_files, *local_docs, *(f"schemas/{name}" for name in contracts)])
+    files = checked_files([*runtime, *reviewer_files, *local_docs, *(f"schemas/{name}" for name in contracts)])
 
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mehscan-package-") as temporary:
@@ -126,6 +174,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
         copy_payload(reviewer, stage, reviewer_files)
         copy_payload(ROOT, stage, local_docs)
         copy_payload(ROOT / "Mehscan" / "Contracts", stage / "schemas", contracts)
+        files = checked_files([manifest, *make_skill_portable(stage, files)])
         (stage / manifest).write_text(json.dumps({"schema_version": "1.0", "product": "appsectarium",
             "version": version, "platform": system, "architecture": architecture, "files": files}, indent=2) + "\n", encoding="utf-8")
         archive_path = root / name

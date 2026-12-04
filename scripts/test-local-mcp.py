@@ -45,9 +45,9 @@ def exchange(server, expected):
                 return response["result"]
 
     hello = send("initialize", {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": {"name": "appsectarium-package-smoke", "version": "1"},
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "appsectarium-package-smoke", "version": "1"},
     })
     assert hello["serverInfo"]["name"] == "appsectarium", hello
     send("notifications/initialized", notification=True)
