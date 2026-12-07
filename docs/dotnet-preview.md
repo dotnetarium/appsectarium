@@ -26,9 +26,13 @@ dotnet tool restore
 dotnet tool run appsectarium -- scan . --format candidates
 ```
 
-For a one-off run, use `dnx Appsectarium@VERSION --yes -- --version`. Use a permanent install for agent setup. To keep several versions available for saved reviews, install them with `--tool-path` into separate directories outside the checkout. [Set up a local agent](local-mcp.md) · [Install and use .NET local tools](https://learn.microsoft.com/dotnet/core/tools/local-tools-how-to-use)
+For a one-off run, use `dnx Appsectarium@VERSION --yes -- --version`. Use a permanent install for agent setup. [Set up a local agent](local-mcp.md) · [Install and use .NET local tools](https://learn.microsoft.com/dotnet/core/tools/local-tools-how-to-use)
 
 For a preview, put the `Appsectarium.VERSION.nupkg` pointer from the Linux x64 build and the `Appsectarium.RID.VERSION.nupkg` for your platform in one directory. Add `--source DIR --framework net10.0` to install from those files. The framework option lets the Apple Silicon SDK install from just these two packages.
+
+## Update Appsectarium
+
+For a global NuGet installation, run `dotnet tool update --global Appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for each agent profile, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
 
 ## Check the archive
 

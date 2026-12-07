@@ -71,6 +71,21 @@ appsectarium state end --project-run "$(jq -r .project_run ../record.json)" --cl
 
 Use `state status` for the current plan, decisions, open questions, and changed-path accounting. `state history` includes earlier attempts, superseded decisions, and their provenance. Retry an interrupted operation with the same key and arguments to recover its receipt.
 
+### Start a new attempt after an update
+
+If an unfinished plan was bound to an earlier scanner or skill, use `state status` to get the current generation. Claim a fresh attempt with that generation, a unique attempt ID, and `--retry true`. Prepare a new inventory first if the catalog or inventory format changed. Keep the same repository key, stream, and deployment.
+
+```sh
+appsectarium state claim --project-run FILE --attempt-id after-update \
+  --expected-generation N --operation-key claim-after-update --retry true > ../updated-claim.json
+appsectarium state plan-template --project-run FILE --skill-root DIR \
+  --policy value --selection policy > ../updated-plan.json
+appsectarium state plan --project-run FILE --claim ../updated-claim.json --skill-root DIR \
+  --input ../updated-plan.json --operation-key plan-after-update
+```
+
+Use the `skill_root` printed by setup for `DIR`. The new work package loads applicable facts and threat-model checks. Use `state history` to read the earlier attempt and its decisions.
+
 ### Use an explicit journal
 
 For a manual stream that started without a project receipt, use the inventory and repository key from bundle generation and keep the journal outside the source. Substitute the generation and owner from the claim. The .NET and v0.19.0 CLI can update the same manual stream.

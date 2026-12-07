@@ -10,6 +10,8 @@ namespace Appsectarium;
 
 internal static partial class Program
 {
+    private const string SetupServerName = "appsectarium";
+
     private static void RunSetup(ReadOnlySpan<string> args)
     {
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -65,12 +67,8 @@ internal static partial class Program
         if (!installOnly) ProjectReceipt.Outside(root, config);
 
         string skillId = ReviewBundles.SkillBundleId(skill, legacy: true);
-        string snapshot = SkillSnapshot(state, skillId);
         string[] commandArgs = project == null ? ["mcp", "stdio", "--source-root", root]
             : ["mcp", "stdio", "--source-root", root, "--project-run", project];
-        string key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Join('\0', new[] { executable, skillId }.Concat(commandArgs)))));
-        string name = $"appsectarium-{key[..16]}";
         var server = new JsonObject
         {
             ["type"] = "stdio",
@@ -81,22 +79,28 @@ internal static partial class Program
 
         Directory.CreateDirectory(state);
         using var setupLock = new FileStream(Path.Combine(state, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        InstallSetupSkill(skill, skillId, active, state, snapshot);
-        if (!installOnly)
+        string profileKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(active)));
+        string receipt = Path.Combine(state, profileKey + ".skill");
+        Action? removeOldServers = null;
+        InstallSetupSkill(skill, skillId, active, state, receipt, () =>
         {
-            if (agent == "codex") RegisterCodex(codexHome, name, executable, commandArgs);
-            else RegisterJson(config, name, server);
-        }
+            if (installOnly) return;
+            if (agent == "codex") removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
+            else RegisterJson(config, server);
+        });
+        removeOldServers?.Invoke();
+        RemoveLegacySetupSkill(root, active, state);
 
         Console.WriteLine(new JsonObject
         {
             ["agent"] = agent,
-            ["server_name"] = name,
+            ["server_name"] = SetupServerName,
             ["registered"] = !installOnly,
             ["config"] = config,
             ["skill"] = active,
             ["skill_root"] = skill,
-            ["archived_skill"] = snapshot,
+            ["version"] = Scanner.EngineVersion,
+            ["skill_bundle_id"] = ReviewBundles.SkillBundleId(skill),
             ["server"] = server
         }.ToJsonString(OutputContext.Default.Options));
 
@@ -107,30 +111,57 @@ internal static partial class Program
         }
     }
 
-    private static string SkillSnapshot(string state, string skillId) =>
-        Path.Combine(state, "skills", skillId[(skillId.IndexOf(':') + 1)..], PackagedSkillName);
+    private static bool WasArchivedBySetup(string state, string skillId, string name)
+    {
+        string snapshot = Path.Combine(state, "skills", skillId[(skillId.IndexOf(':') + 1)..], name);
+        return ChangedPaths.Kind(snapshot) == PathKind.Directory && ReviewBundles.SkillBundleId(snapshot, legacy: true) == skillId;
+    }
 
-    private static void InstallSetupSkill(string source, string skillId, string active, string state, string snapshot)
+    private static void RemoveLegacySetupSkill(string root, string active, string state)
+    {
+        const string name = "mehscan-security";
+        string legacy = Path.Combine(Path.GetDirectoryName(active)!, name);
+        if (ChangedPaths.Kind(legacy) != PathKind.Directory || ChangedPaths.Kind(Path.Combine(legacy, "SKILL.md")) != PathKind.File)
+            return;
+        string id;
+        try { id = ReviewBundles.SkillBundleId(legacy, legacy: true); }
+        catch (InvalidDataException) { return; }
+        if (!WasArchivedBySetup(state, id, name)) return;
+        ProjectReceipt.Outside(root, legacy);
+        Directory.Delete(legacy, recursive: true);
+    }
+
+    private static void InstallSetupSkill(string source, string skillId, string active, string state, string receipt, Action register)
     {
         var activeKind = ChangedPaths.Kind(active);
         if (activeKind is not (PathKind.Missing or PathKind.Directory))
             throw new IOException($"Skill install path is not a regular directory: {active}");
+        var receiptKind = ChangedPaths.Kind(receipt);
+        if (receiptKind is not (PathKind.Missing or PathKind.File))
+            throw new IOException($"Expected a regular setup receipt at {receipt}");
+        string? managedId = receiptKind == PathKind.File ? File.ReadAllText(receipt) : null;
         string? installedId = activeKind == PathKind.Directory ? ReviewBundles.SkillBundleId(active, legacy: true) : null;
-        if (installedId != null && installedId != skillId)
+        if (installedId != null && installedId != skillId && installedId != managedId &&
+            !WasArchivedBySetup(state, installedId, PackagedSkillName))
+            throw new IOException($"Found an unmanaged or edited skill at {active}. Move it aside to install the packaged skill.");
+
+        if (installedId == skillId) register();
+        else PublishSkill();
+        if (managedId != skillId)
         {
-            string previous = SkillSnapshot(state, installedId);
-            if (ChangedPaths.Kind(previous) != PathKind.Directory || ReviewBundles.SkillBundleId(previous, legacy: true) != installedId)
-                throw new IOException($"Found an unmanaged or edited skill at {active}. Move it aside to install the packaged skill.");
+            string stagedReceipt = receipt + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(stagedReceipt, skillId);
+                File.Move(stagedReceipt, receipt, overwrite: true);
+            }
+            finally { File.Delete(stagedReceipt); }
         }
 
-        if (ChangedPaths.Kind(snapshot) == PathKind.Missing) PublishSkill(snapshot, replace: false);
-        else if (ChangedPaths.Kind(snapshot) != PathKind.Directory || ReviewBundles.SkillBundleId(snapshot, legacy: true) != skillId)
-            throw new IOException($"The saved skill at {snapshot} differs from the package");
-        if (installedId != skillId) PublishSkill(active, replace: installedId != null);
-
-        void PublishSkill(string destination, bool replace)
+        void PublishSkill()
         {
-            string parent = Path.GetDirectoryName(destination)!;
+            bool replace = installedId != null;
+            string parent = Path.GetDirectoryName(active)!;
             Directory.CreateDirectory(parent);
             // Stage on the destination filesystem so directory moves can publish a complete tree.
             string stage = Path.Combine(parent, ".appsectarium-" + Guid.NewGuid().ToString("N"));
@@ -143,15 +174,22 @@ internal static partial class Program
                     throw new IOException("The packaged skill changed during installation");
                 if (replace)
                 {
-                    if (ChangedPaths.Kind(destination) != PathKind.Directory ||
-                        ReviewBundles.SkillBundleId(destination, legacy: true) != installedId)
-                        throw new IOException($"The installed skill changed during setup: {destination}");
-                    Directory.Move(destination, previous);
+                    if (ChangedPaths.Kind(active) != PathKind.Directory ||
+                        ReviewBundles.SkillBundleId(active, legacy: true) != installedId)
+                        throw new IOException($"The installed skill changed during setup: {active}");
+                    Directory.Move(active, previous);
                 }
-                try { Directory.Move(payload, destination); }
+                try { Directory.Move(payload, active); }
                 catch
                 {
-                    if (replace) Directory.Move(previous, destination);
+                    if (replace) Directory.Move(previous, active);
+                    throw;
+                }
+                try { register(); }
+                catch
+                {
+                    Directory.Move(active, payload);
+                    if (replace) Directory.Move(previous, active);
                     throw;
                 }
                 if (replace) Directory.Delete(previous, recursive: true);
@@ -180,7 +218,32 @@ internal static partial class Program
         }
     }
 
-    private static void RegisterJson(string path, string name, JsonObject server)
+    private static bool IsSetupServer(JsonNode? entry)
+    {
+        if (entry is not JsonObject server || server["type"] is not JsonValue type ||
+            !type.TryGetValue<string>(out var transport) || transport != "stdio" ||
+            server["command"] is not JsonValue commandValue || !commandValue.TryGetValue<string>(out var command) ||
+            !Path.IsPathFullyQualified(command) ||
+            Path.GetFileName(command) is not ("appsectarium" or "appsectarium.exe") ||
+            server["args"] is not JsonArray args || args.Any(item => item is not JsonValue value || !value.TryGetValue<string>(out _)))
+            return false;
+        return args.Select(item => item!.GetValue<string>()).ToArray() switch
+        {
+            ["mcp", "stdio", "--source-root", var root] => Path.IsPathFullyQualified(root),
+            ["mcp", "stdio", "--source-root", var root, "--project-run", var project] =>
+                Path.IsPathFullyQualified(root) && Path.IsPathFullyQualified(project),
+            _ => false
+        };
+    }
+
+    private static bool IsLegacySetupServer(string name, JsonNode? entry)
+    {
+        const string prefix = "appsectarium-";
+        return name.StartsWith(prefix, StringComparison.Ordinal) && name.Length == prefix.Length + 16 &&
+            !name.AsSpan(prefix.Length).ContainsAnyExcept("0123456789abcdef") && IsSetupServer(entry);
+    }
+
+    private static void RegisterJson(string path, JsonObject server)
     {
         var kind = ChangedPaths.Kind(path);
         if (kind is not (PathKind.Missing or PathKind.File))
@@ -190,14 +253,27 @@ internal static partial class Program
             : JsonNode.Parse(previous) as JsonObject ?? throw new InvalidDataException($"Expected a JSON object in {path}");
         if (config["mcpServers"] == null) config["mcpServers"] = new JsonObject();
         var servers = config["mcpServers"] as JsonObject ?? throw new InvalidDataException($"Expected a mcpServers object in {path}");
-        if (servers.TryGetPropertyValue(name, out var current))
+        bool changed = false;
+        if (servers.TryGetPropertyValue(SetupServerName, out var current))
         {
-            if (current is not JsonObject entry || !JsonNode.DeepEquals(entry["command"], server["command"]) ||
-                !JsonNode.DeepEquals(entry["type"], server["type"]) || !JsonNode.DeepEquals(entry["args"], server["args"]))
-                throw new IOException($"MCP entry {name} differs from the requested configuration in {path}");
-            return;
+            if (!IsSetupServer(current))
+                throw new IOException($"An unrelated MCP entry uses the name {SetupServerName} in {path}");
+            foreach (string field in new[] { "type", "command", "args" })
+            {
+                var value = server[field];
+                if (JsonNode.DeepEquals(current![field], value)) continue;
+                current[field] = value?.DeepClone();
+                changed = true;
+            }
         }
-        servers.Add(name, server.DeepClone());
+        else
+        {
+            servers.Add(SetupServerName, server.DeepClone());
+            changed = true;
+        }
+        foreach (var (name, _) in servers.Where(entry => IsLegacySetupServer(entry.Key, entry.Value)).ToArray())
+            changed |= servers.Remove(name);
+        if (!changed) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -215,22 +291,26 @@ internal static partial class Program
         finally { File.Delete(stage); }
     }
 
-    private static void RegisterCodex(string home, string name, string executable, string[] args)
+    private static Action RegisterCodex(string home, string executable, string[] args)
     {
         Directory.CreateDirectory(home);
-        using var servers = JsonDocument.Parse(Codex("mcp", "list", "--json"));
-        foreach (var server in servers.RootElement.EnumerateArray())
+        var servers = JsonNode.Parse(Codex("mcp", "list", "--json"))!.AsArray();
+        var existing = servers.FirstOrDefault(entry => entry?["name"]?.GetValue<string>() == SetupServerName);
+        var current = existing?["transport"];
+        if (existing != null && !IsSetupServer(current))
+            throw new IOException($"An unrelated MCP entry uses the name {SetupServerName} in {home}");
+        var expectedArgs = new JsonArray(args.Select(arg => (JsonNode)arg).ToArray());
+        if (current?["command"]?.GetValue<string>() != executable || !JsonNode.DeepEquals(current?["args"], expectedArgs))
+            _ = Codex(["mcp", "add", SetupServerName, "--", executable, ..args]);
+
+        return () =>
         {
-            if (server.GetProperty("name").GetString() != name) continue;
-            var transport = server.GetProperty("transport");
-            if (transport.GetProperty("type").GetString() == "stdio" &&
-                transport.GetProperty("command").GetString() == executable &&
-                transport.TryGetProperty("args", out var currentArgs) && currentArgs.ValueKind == JsonValueKind.Array &&
-                currentArgs.EnumerateArray().Select(x => x.GetString()).SequenceEqual(args))
-                return;
-            throw new IOException($"MCP entry {name} differs from the requested configuration in {home}");
-        }
-        _ = Codex(["mcp", "add", name, "--", executable, ..args]);
+            foreach (var entry in servers)
+            {
+                if (entry?["name"]?.GetValue<string>() is { } name && IsLegacySetupServer(name, entry["transport"]))
+                    _ = Codex("mcp", "remove", name);
+            }
+        };
 
         string Codex(params string[] arguments)
         {

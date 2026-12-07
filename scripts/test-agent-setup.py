@@ -10,9 +10,9 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-def invoke(*command, check=True):
+def invoke(*command, check=True, env=None):
     result = subprocess.run([str(arg) for arg in command], capture_output=True,
-                            text=True, encoding="utf-8", timeout=30)
+                            text=True, encoding="utf-8", timeout=30, env=env)
     if check and result.returncode != 0:
         raise RuntimeError(f"{command!r} failed with exit code {result.returncode}: {result.stderr.strip()}")
     return result
@@ -39,27 +39,34 @@ def check(scanner, root, validate_links):
 
     def verify_skill(installed):
         active = Path(installed["skill"])
-        snapshot = Path(installed["archived_skill"])
-        for copy in [active, snapshot]:
-            assert sorted(file.relative_to(copy).as_posix()
-                          for file in copy.rglob("*") if file.is_file()) == contents
-            validate_links(copy, contents)
-            for name in contents:
-                assert (copy / name).read_bytes() == (packaged_skill / name).read_bytes(), name
-            assert skill_id(scanner, copy) == skill_id(scanner, packaged_skill)
+        assert sorted(file.relative_to(active).as_posix()
+                      for file in active.rglob("*") if file.is_file()) == contents
+        validate_links(active, contents)
+        for name in contents:
+            assert (active / name).read_bytes() == (packaged_skill / name).read_bytes(), name
+        assert installed["skill_bundle_id"] == skill_id(scanner, active)
+        assert installed["version"] == invoke(scanner, "--version").stdout.strip().split()[1]
+        assert installed["server_name"] == "appsectarium"
         assert installed["server"]["args"] == ["mcp", "stdio", "--source-root", str(source.resolve())]
         assert Path(installed["server"]["command"]) == scanner
 
     profile = root / "agent profiles"
-    foreign = {"mcpServers": {"existing": {"type": "http", "url": "https://example.invalid/mcp"}},
+    foreign = {"mcpServers": {"existing": {"type": "http", "url": "https://example.invalid/mcp"},
+                              "appsectarium-0123456789abcdef": {"type": "http", "url": "https://example.invalid/app"}},
                "otherSetting": {"keep": True}}
+    legacy = "appsectarium-123456789abcdef0"
+    legacy_server = {"type": "stdio", "command": str(scanner),
+                     "args": ["mcp", "stdio", "--source-root", str(source)]}
+    registrations = {}
     for agent, location in [("claude", ".claude.json"), ("vscode", ".copilot/mcp-config.json")]:
         config = profile / location
         config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text(json.dumps(foreign), encoding="utf-8")
+        config.write_text(json.dumps({**foreign, "mcpServers": {**foreign["mcpServers"], legacy: legacy_server}}),
+                          encoding="utf-8")
         if os.name != "nt":
             config.chmod(0o600)
         installed = setup(agent)
+        registrations[agent] = installed
         assert installed["registered"] and Path(installed["config"]) == config
         verify_skill(installed)
         data = json.loads(config.read_text(encoding="utf-8"))
@@ -81,7 +88,11 @@ def check(scanner, root, validate_links):
     if shutil.which("codex"):
         codex_config = Path(codex["config"])
         assert not codex_config.parent.exists()
+        codex_config.parent.mkdir(parents=True)
+        codex_env = {**os.environ, "CODEX_HOME": str(codex_config.parent)}
+        invoke("codex", "mcp", "add", legacy, "--", scanner, *legacy_server["args"], env=codex_env)
         registered = setup("codex")
+        assert [entry["name"] for entry in json.loads(invoke("codex", "mcp", "list", "--json", env=codex_env).stdout)] == ["appsectarium"]
         with codex_config.open("a", encoding="utf-8") as stream:
             stream.write('\n[mcp_servers.existing]\nurl = "https://example.invalid/mcp"\n')
         before = codex_config.read_bytes()
@@ -96,7 +107,13 @@ def check(scanner, root, validate_links):
     project_config.write_text('{"repository_key":"fixture:setup","stream":"local"}\n', encoding="utf-8")
     inventory = root / "inventory"
     invoke(scanner, "project", "prepare", source, "--config", project_config,
-           "--output", inventory, "--memory-mode", "temporary")
+           "--output", inventory)
+    fact = root / "fact.json"
+    fact.write_text(json.dumps({"key": "name", "author": "setup-smoke", "origin": "source_observation",
+                                "source_paths": [example.name], "statement": "Example declares the display name."}),
+                    encoding="utf-8")
+    saved_fact = json.loads(invoke(scanner, "memory", "knowledge-put", "--source-root", source,
+                                   "--inventory", inventory, "--input", fact).stdout)["revision"]
     receipt = inventory / "project-run.json"
     bound = ["--project-run", receipt]
     claim = root / "claim.json"
@@ -109,28 +126,73 @@ def check(scanner, root, validate_links):
     bound += ["--claim", claim]
     invoke(scanner, "state", "plan", *bound, *old_skill, "--input", plan, "--operation-key", "plan")
 
-    # Keep a second package path with a changed skill, leaving the original pair readable.
+    # Simulate installing the next release and rerunning setup in the same profiles.
     newer = root / "second release"
     shutil.copytree(scanner.parent, newer)
     new_scanner = newer / scanner.name
     new_skill = newer / "skills/appsectarium"
     with (new_skill / "SKILL.md").open("ab") as stream:
         stream.write(b"\n<!-- changed skill for upgrade fixture -->\n")
-    upgraded = setup("codex", new_scanner, install_only=True)
-    assert upgraded["server_name"] != codex["server_name"]
+    claude_config = Path(registrations["claude"]["config"])
+    original_config = claude_config.read_bytes()
+    collision = json.loads(original_config)
+    collision["mcpServers"]["appsectarium"] = foreign["mcpServers"]["existing"]
+    claude_config.write_text(json.dumps(collision), encoding="utf-8")
+    refused = setup("claude", new_scanner, check=False)
+    assert refused.returncode == 2 and "unrelated MCP entry" in refused.stderr, refused
+    assert Path(registrations["claude"]["skill"], "SKILL.md").read_bytes() == (packaged_skill / "SKILL.md").read_bytes()
+    assert json.loads(claude_config.read_text(encoding="utf-8")) == collision
+    claude_config.write_bytes(original_config)
+
+    upgraded = setup("codex", new_scanner, install_only=not shutil.which("codex"))
+    assert upgraded["server_name"] == codex["server_name"]
     assert upgraded["skill"] == codex["skill"]
     assert skill_id(new_scanner, upgraded["skill"]) == skill_id(new_scanner, new_skill)
-    assert skill_id(scanner, codex["archived_skill"]) == skill_id(scanner, packaged_skill)
-    copilot_upgrade = setup("vscode", new_scanner)
-    copilot_config = json.loads(Path(copilot_upgrade["config"]).read_text(encoding="utf-8"))
-    assert copilot_config["mcpServers"][installed["server_name"]] == installed["server"]
-    assert copilot_config["mcpServers"][copilot_upgrade["server_name"]] == copilot_upgrade["server"]
-    resumed = invoke(scanner, "state", "work", *bound, "--resume-only", "true",
-                     "--skill-root", codex["archived_skill"])
-    assert json.loads(resumed.stdout)["payload"]["runtime"]["skill_bundle_id"] == skill_id(scanner, packaged_skill)
-    mismatched = invoke(scanner, "state", "work", *bound, "--resume-only", "true",
+    if shutil.which("codex"):
+        entries = {entry["name"]: entry for entry in json.loads(invoke("codex", "mcp", "list", "--json", env=codex_env).stdout)}
+        assert set(entries) == {"appsectarium", "existing"}, entries
+        assert entries["appsectarium"]["transport"]["command"] == str(new_scanner)
+
+    for agent, installed in registrations.items():
+        replacement = setup(agent, new_scanner)
+        config = json.loads(Path(replacement["config"]).read_text(encoding="utf-8"))
+        assert replacement["server_name"] == installed["server_name"]
+        assert replacement["skill_bundle_id"] == upgraded["skill_bundle_id"]
+        assert config == {**foreign, "mcpServers": {**foreign["mcpServers"], "appsectarium": replacement["server"]}}
+        assert setup(agent, new_scanner) == replacement
+    assert not (profile / ".appsectarium/setup/skills").exists()
+
+    mcp = runpy.run_path(str(Path(__file__).with_name("test-local-mcp.py")))
+    server = replacement["server"]
+    server_args = [server["command"], *server["args"]]
+
+    def check_current_skill(send, hello):
+        assert hello["serverInfo"]["version"] == replacement["version"]
+        assert replacement["skill_bundle_id"] in hello["instructions"]
+        mcp["check_skill"](send, hello, new_skill)
+
+    mcp["check_server"](server_args, {"scan_candidates", "source_excerpt"}, check_current_skill, skills=True)
+
+    mismatched = invoke(new_scanner, "state", "work", *bound, "--resume-only", "true",
                         "--skill-root", upgraded["skill"], check=False)
     assert mismatched.returncode == 2 and "Review skill differs from the plan" in mismatched.stderr, mismatched
+    bound = ["--project-run", receipt]
+    next_claim = root / "updated-claim.json"
+    next_claim.write_text(invoke(new_scanner, "state", "claim", *bound, "--attempt-id", "after-update",
+                                "--expected-generation", "1", "--operation-key", "claim-update",
+                                "--retry", "true").stdout, encoding="utf-8")
+    current_skill = ["--skill-root", upgraded["skill"]]
+    new_plan = root / "updated-plan.json"
+    new_plan.write_text(invoke(new_scanner, "state", "plan-template", *bound, *current_skill,
+                               "--policy", "value").stdout, encoding="utf-8")
+    owned = [*bound, "--claim", next_claim]
+    invoke(new_scanner, "state", "plan", *owned, *current_skill, "--input", new_plan,
+           "--operation-key", "plan-update")
+    work = json.loads(invoke(new_scanner, "state", "work", *owned, *current_skill).stdout)["payload"]
+    assert work["runtime"]["skill_bundle_id"] == upgraded["skill_bundle_id"], work
+    assert saved_fact in work["knowledge"]["items"], work
+    history = json.loads(invoke(new_scanner, "state", "history", *bound).stdout)
+    assert [attempt["attempt_id"] for attempt in history["attempts"]] == ["setup-smoke", "after-update"], history
 
     active = Path(upgraded["skill"]) / "SKILL.md"
     active.write_bytes(active.read_bytes() + b"\n<!-- user edit -->\n")

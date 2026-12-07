@@ -92,11 +92,12 @@ internal static partial class Program
                 }));
         }
 
+        string skillBundleId = ReviewBundles.SkillBundleId(PackagedSkillPath);
         var builder = new ServiceCollection().AddMcpServer(options =>
         {
             options.ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion };
             options.ServerInstructions = "Use the appsectarium skill for Appsectarium reviews. "
-                + $"This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
+                + $"Skill bundle {skillBundleId}. This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
             options.ToolCollection = tools;
         }).WithStdioServerTransport();
 
