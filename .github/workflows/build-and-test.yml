@@ -199,7 +199,7 @@ jobs:
     if: github.repository == 'dotnetarium/appsectarium' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: attest
     runs-on: ubuntu-24.04
-    environment: release
+    environment: nuget-publish
     permissions:
       contents: read
       id-token: write
@@ -214,10 +214,11 @@ jobs:
           merge-multiple: true
           path: packages
 
-      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+      - name: NuGet login
         id: nuget
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
-          user: ${{ vars.NUGET_USER }}
+          user: dbalikhin
 
       - name: Push the native packages before the pointer
         working-directory: packages

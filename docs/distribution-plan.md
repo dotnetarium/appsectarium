@@ -30,7 +30,16 @@ Every matrix build stages the Native AOT payload once. It verifies each file in 
 
 The tests for both installs also exercise review persistence. They reconnect after an MCP restart, retry an interrupted write, and restore a review case in fresh checkouts. The restored case carries both threat model revisions, a source fact, and a SARIF lead mapped to a source question. A source edit reopens the affected model check and keeps the answer supported by unchanged evidence. [Review memory](review-memory.md)
 
-For a public release, configure NuGet Trusted Publishing for the `dotnetarium/appsectarium` repository, the `build-and-test.yml` workflow, and the `release` environment. Set the GitHub environment variable `NUGET_USER` to the NuGet profile name. The policy needs permission for `Appsectarium` and its four RID packages, including new package IDs for the first release. [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+Appsectarium uses the same NuGet publishing account as Dotnetarium. Create the `nuget-publish` environment in `dotnetarium/appsectarium`, then add a trusted publishing policy on NuGet.org using the settings below. The login action exchanges the GitHub Actions OIDC token for a short-lived NuGet API key. [Dotnetarium publishing workflow](https://github.com/dotnetarium/dotnetarium/blob/main/.github/workflows/publish.yml) · [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+
+| Policy field | Value |
+| --- | --- |
+| NuGet login | `dbalikhin` |
+| Repository owner and name | `dotnetarium/appsectarium` |
+| Workflow file | `build-and-test.yml` |
+| Environment | `nuget-publish` |
+
+Allow publishing new packages and new versions for `Appsectarium`, `Appsectarium.linux-x64`, `Appsectarium.win-x64`, `Appsectarium.osx-x64`, and `Appsectarium.osx-arm64`.
 
 Push a version tag matching `appsectarium --version` when the release is ready. The workflow verifies and attests the packages, publishes the four NuGet runtime packages before the pointer, and checks that the files served by NuGet match the tested payload. It then uploads the ZIPs and checksums to a GitHub draft and publishes it. PR builds upload preview artifacts for testing.
 ## Milestone 4. CI and hosted PR reviews
