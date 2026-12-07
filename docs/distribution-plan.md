@@ -41,7 +41,10 @@ Appsectarium uses the same NuGet publishing account as Dotnetarium. Create the `
 
 Allow publishing new packages and new versions for `Appsectarium`, `Appsectarium.linux-x64`, `Appsectarium.win-x64`, `Appsectarium.osx-x64`, and `Appsectarium.osx-arm64`.
 
-Push a version tag matching `appsectarium --version` when the release is ready. The workflow verifies and attests the packages, publishes the four NuGet runtime packages before the pointer, and checks that the files served by NuGet match the tested payload. It then uploads the ZIPs and checksums to a GitHub draft and publishes it. PR builds upload preview artifacts for testing.
+PR builds, branch pushes, and manual runs can produce preview artifacts. Publishing starts only when a version tag is pushed to `dotnetarium/appsectarium`. The first release uses `v1.0.0`, which matches `appsectarium --version`.
+
+Push the tag from the merged release commit when it is ready. The workflow checks that the artifact versions match the tag, verifies their checksums, and attests the packages. It publishes the four NuGet runtime packages before the pointer, then compares the packages served by NuGet with the tested payload. The final job creates the GitHub release with the ZIPs and checksums.
+
 ## Milestone 4. CI and hosted PR reviews
 
 Use the Linux release payload in a digest-pinned worker image. Add a reusable workflow that scans a pinned PR base and head and publishes the review against its head commit. A GitHub App webhook and remote MCP can submit work to that same worker and retrieve its saved results.
