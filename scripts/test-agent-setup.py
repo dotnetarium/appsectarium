@@ -45,6 +45,7 @@ def check(scanner, root, validate_links):
         for name in contents:
             assert (active / name).read_bytes() == (packaged_skill / name).read_bytes(), name
         assert installed["skill_bundle_id"] == skill_id(scanner, active)
+        assert len(bytes.fromhex(installed["skill_package_sha256"])) == 32
         assert installed["version"] == invoke(scanner, "--version").stdout.strip().split()[1]
         assert installed["server_name"] == "appsectarium"
         assert installed["server"]["args"] == ["mcp", "stdio", "--source-root", str(source.resolve())]
@@ -158,6 +159,7 @@ def check(scanner, root, validate_links):
         config = json.loads(Path(replacement["config"]).read_text(encoding="utf-8"))
         assert replacement["server_name"] == installed["server_name"]
         assert replacement["skill_bundle_id"] == upgraded["skill_bundle_id"]
+        assert replacement["skill_package_sha256"] == upgraded["skill_package_sha256"]
         assert config == {**foreign, "mcpServers": {**foreign["mcpServers"], "appsectarium": replacement["server"]}}
         assert setup(agent, new_scanner) == replacement
     assert not (profile / ".appsectarium/setup/skills").exists()
@@ -166,12 +168,29 @@ def check(scanner, root, validate_links):
     server = replacement["server"]
     server_args = [server["command"], *server["args"]]
 
-    def check_current_skill(send, hello):
-        assert hello["serverInfo"]["version"] == replacement["version"]
-        assert replacement["skill_bundle_id"] in hello["instructions"]
-        mcp["check_skill"](send, hello, new_skill)
+    def verify_mcp_skill(send, hello, expected):
+        assert hello["serverInfo"]["version"] == expected["version"]
+        assert expected["skill_bundle_id"] in hello["instructions"]
+        assert f'Skill package SHA-256 {expected["skill_package_sha256"]}.' in hello["instructions"]
+        mcp["check_skill"](send, hello, Path(expected["skill"]))
 
-    mcp["check_server"](server_args, {"scan_candidates", "source_excerpt"}, check_current_skill, skills=True)
+    def update_with_server_running(send, hello):
+        verify_mcp_skill(send, hello, replacement)
+        prior = send("skills/list")
+        helper = new_skill / "scripts/release-pins.json"
+        with helper.open("ab") as stream:
+            stream.write(b"\n")
+        updated = setup("vscode", new_scanner)
+        assert updated["server"] == replacement["server"]
+        assert updated["skill_package_sha256"] != replacement["skill_package_sha256"]
+        assert updated["skill_bundle_id"] == replacement["skill_bundle_id"]
+        assert send("skills/list") == prior
+        return updated
+
+    tool_names = {"scan_candidates", "source_excerpt"}
+    refreshed = mcp["check_server"](server_args, tool_names, update_with_server_running, skills=True)
+    mcp["check_server"](server_args, tool_names,
+                        lambda send, hello: verify_mcp_skill(send, hello, refreshed), skills=True)
 
     mismatched = invoke(new_scanner, "state", "work", *bound, "--resume-only", "true",
                         "--skill-root", upgraded["skill"], check=False)

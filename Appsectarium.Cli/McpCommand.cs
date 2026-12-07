@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Appsectarium.Reporting;
 using Microsoft.Extensions.DependencyInjection;
@@ -92,21 +93,24 @@ internal static partial class Program
                 }));
         }
 
-        string skillBundleId = ReviewBundles.SkillBundleId(PackagedSkillPath);
-        var builder = new ServiceCollection().AddMcpServer(options =>
-        {
-            options.ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion };
-            options.ServerInstructions = "Use the appsectarium skill for Appsectarium reviews. "
-                + $"Skill bundle {skillBundleId}. This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
-            options.ToolCollection = tools;
-        }).WithStdioServerTransport();
-
 #pragma warning disable MCPEXP005 // The SDK marks its SEP-2640 API experimental.
         var files = ReviewBundles.SkillFiles(PackagedSkillPath).Select(file => new McpServerSkillFile
         {
             Path = file.Relative,
             Content = File.ReadAllBytes(file.Path)
-        });
+        }).ToArray();
+        var digests = files.Select(file => (file.Path, Convert.ToHexStringLower(SHA256.HashData(file.Content.Span)))).ToArray();
+        string skillBundleId = ReviewBundles.SkillBundleId(digests);
+        string packageId = ReviewBundles.SkillBundleId(digests, legacy: true);
+        string packageSha256 = packageId[(packageId.IndexOf(':') + 1)..];
+        var builder = new ServiceCollection().AddMcpServer(options =>
+        {
+            options.ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion };
+            options.ServerInstructions = "Use the appsectarium skill for Appsectarium reviews. "
+                + $"Skill bundle {skillBundleId}. Skill package SHA-256 {packageSha256}. "
+                + $"This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
+            options.ToolCollection = tools;
+        }).WithStdioServerTransport();
         builder.WithSkillPackages([McpServerSkillPackage.Create(files)]);
 #pragma warning restore MCPEXP005
         await using var services = builder.Services.BuildServiceProvider();

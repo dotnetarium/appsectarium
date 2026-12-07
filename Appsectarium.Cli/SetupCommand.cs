@@ -101,6 +101,7 @@ internal static partial class Program
             ["skill_root"] = skill,
             ["version"] = Scanner.EngineVersion,
             ["skill_bundle_id"] = ReviewBundles.SkillBundleId(skill),
+            ["skill_package_sha256"] = skillId[(skillId.IndexOf(':') + 1)..],
             ["server"] = server
         }.ToJsonString(OutputContext.Default.Options));
 

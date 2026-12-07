@@ -116,20 +116,27 @@ internal static partial class ReviewBundles
         return Convert.ToHexStringLower(SHA256.HashData(file));
     }
 
-    internal static string SkillBundleId(string skill, bool legacy = false)
+    internal static string SkillBundleId(string skill, bool legacy = false) =>
+        SkillBundleId(SkillFiles(skill).Where(file => legacy || IsReviewSkillFile(file.Relative))
+            .Select(file => (file.Relative, FileSha256(file.Path))), legacy);
+
+    internal static string SkillBundleId(IEnumerable<(string Relative, string Sha256)> digests, bool legacy = false)
     {
         var rows = new SortedDictionary<string, string>(ChangedSnapshot.PathOrder);
-        foreach (var (relative, path) in SkillFiles(skill))
+        foreach (var (relative, sha256) in digests)
         {
-            if (!legacy && relative is ("scripts/install-mehscan.ps1" or "scripts/install-mehscan.py" or "scripts/install-mehscan.sh"
-                or "scripts/public-download.ps1" or "scripts/release-pins.json")) continue;
-            rows.Add(relative, FileSha256(path));
+            if (!legacy && !IsReviewSkillFile(relative)) continue;
+            rows.Add(relative, sha256);
         }
         Require(rows.ContainsKey("SKILL.md"), "Skill package requires SKILL.md");
         var files = new JsonArray();
         foreach (var (path, hash) in rows) files.Add((JsonNode)new JsonArray((JsonNode)path, (JsonNode)hash));
         return IdentityHash(legacy ? "mehscanSkillBundle/v1" : "mehscanSkillBundle/v2", files);
     }
+
+    private static bool IsReviewSkillFile(string relative) => relative is not (
+        "scripts/install-mehscan.ps1" or "scripts/install-mehscan.py" or "scripts/install-mehscan.sh"
+        or "scripts/public-download.ps1" or "scripts/release-pins.json");
 
     internal static IEnumerable<(string Relative, string Path)> SkillFiles(string skill)
     {
