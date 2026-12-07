@@ -29,3 +29,15 @@ The solution uses xUnit v3 on Microsoft.Testing.Platform. The coverage command w
 For a new language pass, add a folder under `Appsectarium.Tests/Languages` and use the namespace `Appsectarium.<Language>.Tests` for focused runs. Put cross-language behavior in `Appsectarium.Tests/Core`.
 
 Use `TestRepository` in `Appsectarium.Tests/Support` for scanner and review tests that need multiple files, manifests or a changed-file scope. It creates an isolated temporary directory and removes it after the test. Assert the observable contract that matters, such as an exact capture range, the source and sink IDs on a path, or the absence of evidence for an unrelated call.
+
+## Codex skill activation
+
+Use Python 3.11 or later, Git, Codex on PATH, and the complete extracted Appsectarium package.
+
+```sh
+python3 scripts/test-codex-skill-activation.py /path/to/extracted/appsectarium
+```
+
+The probe runs Codex and Appsectarium with a temporary checkout and agent profile. A loopback Responses API fixture captures the assembled model requests. Distinct markers identify the installed, workspace, and MCP copies. The probe needs no sign-in or API key.
+
+Codex CLI 0.172.0-alpha.2 loaded the installed body when both delivery paths were configured and `$appsectarium` was selected. With no selection, the request carried the installed skill description. With MCP alone, the named invocation loaded no body. An explicit MCP resource read added the MCP body to the turn. A same-name workspace copy made the named invocation ambiguous, and exact file selection loaded each requested copy. [Activation probe](../scripts/test-codex-skill-activation.py)

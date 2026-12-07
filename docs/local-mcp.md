@@ -8,7 +8,9 @@ Clients that support Skills over MCP can discover the bundled `appsectarium` ski
 
 In VS Code, use the Copilot harness and follow its Skills over MCP setup to select the server's skill. The host handles approval and activation. To use MCP as the skill source, register the server with the stdio command below. Codex and Claude Code can use the local skill installed by setup. Their hosts also load the skill on demand. [Skills from MCP servers in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills#_use-skills-from-an-mcp-server)
 
-Use one skill source in each host. Setup installs a user-level filesystem copy and configures the server, which can also expose the skill over MCP. A workspace skill can appear alongside the installed one. Clean up duplicate entries in the host or explicitly select the intended copy. MCP tools can still provide source evidence and review status when the host loads the skill from disk.
+Setup installs a user-level filesystem copy and configures the server, which can also expose the skill over MCP. In Codex CLI 0.172.0-alpha.2, invoking `$appsectarium` with both available loaded the installed skill and left the MCP tools available. An explicit MCP resource read added the MCP copy as a tool result. With MCP alone, the named invocation loaded no skill body.
+
+A same-name workspace skill can make the named invocation ambiguous. In the Codex test, selecting an exact skill file loaded that copy. The activation probe uses an isolated profile and a local test model endpoint to verify the actual requests Codex sends. [Run the activation test](https://github.com/dotnetarium/appsectarium/blob/main/tests/README.md#codex-skill-activation)
 
 ## Install the skill and connect the scanner
 
