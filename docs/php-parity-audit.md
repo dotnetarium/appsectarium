@@ -15,7 +15,7 @@ The rebuild starts from .NET commit `a94a62b`. The reference is Rust v0.19.0 at 
 | Templates and configuration | PHP short echoes and raw Blade echoes retain original byte spans, local markup context, and explicit Blade caller data arrays where they can be resolved. Matching `php.ini` directives appear as checkout configuration facts. |
 | Review admission | Fixed SQL stays in scan evidence. Existing code-relative source includes are deferred with an explicit trust assumption. Numeric output and finite literal-only output alternatives close the exact CWE-79 question. A bound encoder retains its source path with the rendering contract open. Structured selectors, validated attribute writes, unresolved inclusion, stream and TLS questions can enter Comprehensive. |
 
-[PHP scanner](../Mehscan/Languages/Php/PhpScanner.cs) · [Evidence and paths](../Mehscan/Languages/Php/PhpEvidence.cs) · [Regression tests](../tests/Mehscan.Tests/Languages/Php/PhpScanTests.cs)
+[PHP scanner](../Appsectarium.Core/Languages/Php/PhpScanner.cs) · [Evidence and paths](../Appsectarium.Core/Languages/Php/PhpEvidence.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Php/PhpScanTests.cs)
 
 ## Reference fixture checks
 

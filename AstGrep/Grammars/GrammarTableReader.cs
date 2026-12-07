@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class GrammarTableReader(string name) : IDisposable
 {

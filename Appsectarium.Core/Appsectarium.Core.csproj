@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <CatalogOutput>$(BaseIntermediateOutputPath)catalog/$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)</CatalogOutput>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NativeDir>$(MSBuildProjectDirectory)/obj/native</NativeDir>
+    <SyntaxLibrary Condition="$([MSBuild]::IsOSPlatform('Windows'))">appsectarium_syntax.dll</SyntaxLibrary>
+    <SyntaxLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libappsectarium_syntax.so</SyntaxLibrary>
+    <SyntaxLibrary Condition="$([MSBuild]::IsOSPlatform('OSX'))">libappsectarium_syntax.dylib</SyntaxLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="Tomlyn" Version="2.11.1" />
+    <ProjectReference Include="../tools/CatalogPack/CatalogPack.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="CatalogCompiler" Private="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed" />
+    <CatalogSource Include="../rules/legacy-rule-order.txt;../rules/legacy-relation-order.txt;../rules/**/*.yml;Contracts/review-questions.json" />
+    <EmbeddedResource Include="$(CatalogOutput)/rule-catalog.zip" LogicalName="rule-catalog.zip" />
+    <EmbeddedResource Include="Contracts/memory-*.sql" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Contracts/triage-contract.json" LogicalName="triage-contract.json" />
+    <EmbeddedResource Include="Contracts/review-response.schema.json" LogicalName="review-response.schema.json" />
+    <EmbeddedResource Include="Contracts/finding-report.schema.json" LogicalName="finding-report.schema.json" />
+    <EmbeddedResource Include="Contracts/review-inventory.schema.json" LogicalName="review-inventory.schema.json" />
+    <EmbeddedResource Include="Contracts/review-bundle.schema.json" LogicalName="review-bundle.schema.json" />
+    <ProjectReference Include="../AstGrep/AstGrep.csproj" />
+    <ProjectReference Include="../Appsectarium.Turso/Appsectarium.Turso.csproj" />
+    <InternalsVisibleTo Include="appsectarium" />
+    <InternalsVisibleTo Include="Appsectarium.Tests" />
+    <None Include="../LICENSE;../THIRD-PARTY-NOTICES.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NativeDir)/install/$(SyntaxLibrary)" Link="$(SyntaxLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="ListRuleCatalogInputs">
+    <MakeDir Directories="$(CatalogOutput)" />
+    <WriteLinesToFile File="$(CatalogOutput)/inputs.txt" Lines="@(CatalogSource)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target Name="BuildRuleCatalog" BeforeTargets="PrepareResourceNames" DependsOnTargets="ResolveProjectReferences;ListRuleCatalogInputs"
+          Inputs="@(CatalogCompiler);@(CatalogSource);$(CatalogOutput)/inputs.txt" Outputs="$(CatalogOutput)/rule-catalog.zip">
+    <Exec Command="dotnet &quot;@(CatalogCompiler)&quot; &quot;../rules&quot; &quot;Contracts/review-questions.json&quot; &quot;$(CatalogOutput)/rule-catalog.zip&quot;" />
+  </Target>
+  <Target Name="BuildSyntaxLibrary" BeforeTargets="PrepareForBuild">
+    <Exec Command="cmake -S &quot;$(MSBuildProjectDirectory)/../native&quot; -B &quot;$(NativeDir)&quot; -DCMAKE_BUILD_TYPE=Release" />
+    <Exec Command="cmake --build &quot;$(NativeDir)&quot; --config Release --parallel 3" />
+    <Exec Command="cmake --install &quot;$(NativeDir)&quot; --config Release --prefix &quot;$(NativeDir)/install&quot;" />
+  </Target>
+</Project>

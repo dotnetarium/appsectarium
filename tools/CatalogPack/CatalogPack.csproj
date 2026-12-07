@@ -4,8 +4,8 @@
     <IsPublishable>false</IsPublishable>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Mehscan.Tests" />
-    <Compile Include="../../Mehscan/Languages/Dotnet/CsharpPatternPass.cs" Link="CsharpPatternPass.cs" />
+    <InternalsVisibleTo Include="Appsectarium.Tests" />
+    <Compile Include="../../Appsectarium.Core/Languages/Dotnet/CsharpPatternPass.cs" Link="CsharpPatternPass.cs" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
 </Project>

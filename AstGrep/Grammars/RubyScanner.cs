@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using static TreeSitter.Grammars.Mehscan.ScannerCharacters;
+using static TreeSitter.Grammars.Appsectarium.ScannerCharacters;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 // Port of scanner.c from the tree-sitter-ruby pin in native/vendor/packages.lock.
 internal sealed class RubyScanner : IExternalScanner

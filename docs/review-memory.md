@@ -1,10 +1,12 @@
 # Reuse review memory
 
-Mehscan keeps the evidence behind a review together with the reviewer's answer. A later reviewer can reuse applicable decisions, see which supporting facts changed, and pick up questions that were left open. You can start with a scanner candidate, a source question, a threat model, or a lead from another tool.
+Appsectarium keeps the evidence behind a review together with the reviewer's answer. A later reviewer can reuse applicable decisions, see which supporting facts changed, and pick up questions that were left open. You can start with a scanner candidate, a source question, a threat model, or a lead from another tool.
 
 ## Keep the review context
 
 Use a stable repository key, stream, and persistent memory store. Keep the attempt directory, project run, close receipt, journal, and local database. Reuse the same deployment ID when the review is about a named environment.
+
+Set `APPSECTARIUM_STATE_HOME` to an absolute directory to choose where local state lives. Appsectarium still accepts the earlier `MEHSCAN_STATE_HOME` setting and finds existing projects in their earlier default directory. The rename preserves review IDs, evidence fingerprints, and archive formats.
 
 `appsectarium memory location --source-root ROOT --inventory DIR` shows the journal and database paths. `appsectarium memory snapshot --source-root ROOT --inventory DIR` records file hashes and a source fingerprint. Add `--base ID` to list added, modified, and removed files relative to an earlier snapshot.
 
@@ -37,7 +39,7 @@ appsectarium memory model-list --source-root . --inventory ../inventory --model 
 appsectarium memory model-list --source-root . --inventory ../inventory --model MODEL_ID --revision REV
 ```
 
-Use source-relative paths for citations. Put deployment artifacts beside the input model and reference them by relative path and SHA-256. Appsectarium checks citations and deployment scopes and retains the original model and artifact bytes. An update names the current head as its parent. Retrying the same import returns the stored revision. The archive also carries the schema under `schemas/`. [Threat-model schema](https://github.com/dotnetarium/appsectarium/blob/main/Mehscan/Contracts/threat-model.schema.json)
+Use source-relative paths for citations. Put deployment artifacts beside the input model and reference them by relative path and SHA-256. Appsectarium checks citations and deployment scopes and retains the original model and artifact bytes. An update names the current head as its parent. Retrying the same import returns the stored revision. The archive also carries the schema under `schemas/`. [Threat-model schema](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Contracts/threat-model.schema.json)
 
 Bind the project with `project bind --deployment ID` or set `deployment` in the project configuration. A work package includes source-only checks and checks for the bound deployment. Projects without a deployment receive source-only checks. Model checks can appear even with zero native review IDs. The work package puts open model checks first and counts overflow in `omitted_model_checks`.
 
@@ -48,7 +50,7 @@ appsectarium memory model-work --project-run ../inventory/project-run.json --mod
 appsectarium memory model-decide --project-run ../inventory/project-run.json --input ../decision.json
 ```
 
-Use `model-work` to read the check revision, available evidence, and pending reason. Include its `basis_id` and copy `last_decision_id` to `parent_decision_id` in an attributed decision. A deployment check requires current evidence for that deployment. Changes to a requirement, its deciding source ranges, or an artifact can reopen the check. A deferred check with changed evidence exposes its earlier question under `historical_missing_fact`. Use `--history true` with `model-work` to read earlier decisions and their evidence. [Model decision schema](https://github.com/dotnetarium/appsectarium/blob/main/Mehscan/Contracts/model-decision.schema.json)
+Use `model-work` to read the check revision, available evidence, and pending reason. Include its `basis_id` and copy `last_decision_id` to `parent_decision_id` in an attributed decision. A deployment check requires current evidence for that deployment. Changes to a requirement, its deciding source ranges, or an artifact can reopen the check. A deferred check with changed evidence exposes its earlier question under `historical_missing_fact`. Use `--history true` with `model-work` to read earlier decisions and their evidence. [Model decision schema](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Contracts/model-decision.schema.json)
 
 Save the model baseline before changing source, models, evidence, or catalogs. Compare against the same repository, stream, and deployment.
 
@@ -69,7 +71,7 @@ appsectarium memory lead-list --source-root . --inventory ../inventory --artifac
 appsectarium memory lead-match --project-run ../inventory/project-run.json --artifact SHA256
 ```
 
-Use the match suggestions and the source to decide what each claim needs. A candidate at the same line can describe a different operation. Match to a uniquely scoped existing review with an applicable decision, open a source question, request reassessment, or keep the claim unresolved. For an open question, get the assignment ID and citations with `investigate source-review-plan`. Submit the attributed request and choose an output directory when opening source work. [Lead match request schema](https://github.com/dotnetarium/appsectarium/blob/main/Mehscan/Contracts/lead-match.schema.json)
+Use the match suggestions and the source to decide what each claim needs. A candidate at the same line can describe a different operation. Match to a uniquely scoped existing review with an applicable decision, open a source question, request reassessment, or keep the claim unresolved. For an open question, get the assignment ID and citations with `investigate source-review-plan`. Submit the attributed request and choose an output directory when opening source work. [Lead match request schema](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Contracts/lead-match.schema.json)
 
 ```sh
 appsectarium memory lead-match --project-run ../inventory/project-run.json --artifact SHA256 \

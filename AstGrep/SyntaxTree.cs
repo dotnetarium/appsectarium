@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using TreeSitter.Grammars.Mehscan;
+using TreeSitter.Grammars.Appsectarium;
 
 namespace AstGrep;
 

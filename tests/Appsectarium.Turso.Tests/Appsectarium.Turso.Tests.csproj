@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../Appsectarium.Turso/Appsectarium.Turso.csproj" />
+  </ItemGroup>
+</Project>

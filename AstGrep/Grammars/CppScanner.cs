@@ -1,7 +1,7 @@
 // External tokens for tree-sitter-cpp 0.23.4.
 using System.Runtime.InteropServices;
 
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 internal sealed class CppScanner : IExternalScanner
 {

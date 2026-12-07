@@ -1,4 +1,4 @@
-namespace TreeSitter.Grammars.Mehscan;
+namespace TreeSitter.Grammars.Appsectarium;
 
 // The pinned C scanners use the native C locale for wide-character classification.
 internal static class ScannerCharacters
