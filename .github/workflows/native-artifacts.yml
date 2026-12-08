@@ -1,0 +1,215 @@
+name: Native artifacts
+
+on:
+  workflow_call:
+    inputs:
+      catalog_only:
+        type: boolean
+        default: false
+      release_tag:
+        type: string
+        default: ''
+    outputs:
+      package_name:
+        value: ${{ jobs.bundle.outputs.package_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: Build standalone rule catalog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Compile the YAML catalog
+        run: |
+          dotnet build tools/CatalogPack --configuration Release
+          dotnet tools/CatalogPack/bin/Release/net11.0/CatalogPack.dll \
+            rules Appsectarium.Core/Contracts/review-questions.json "$RUNNER_TEMP/catalog/rule-catalog.zip"
+          cd "$RUNNER_TEMP/catalog"
+          sha256sum rule-catalog.zip > rule-catalog.zip.sha256
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: appsectarium-rule-catalog
+          path: ${{ runner.temp }}/catalog/
+          if-no-files-found: error
+
+  build-and-test:
+    name: ${{ matrix.name }}
+    if: ${{ !inputs.catalog_only }}
+    needs: catalog
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: &platforms
+        include:
+          - { name: Linux x64, runner: ubuntu-24.04, rid: linux-x64 }
+          - { name: Windows x64, runner: windows-2025, rid: win-x64 }
+          - { name: macOS Intel, runner: macos-15-intel, rid: osx-x64 }
+          - { name: macOS Apple Silicon, runner: macos-15, rid: osx-arm64 }
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.100
+
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Check out the pinned v0.20.0 reviewer
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: meh-security/mehscan
+          ref: 30d03c5009e2292c4fb750dd1fe66a2b3935927f
+          path: reviewer
+          persist-credentials: false
+
+      - name: Restore dependencies
+        run: dotnet restore Appsectarium.slnx
+
+      - name: Build solution
+        run: dotnet build Appsectarium.slnx --configuration Release --no-restore
+
+      - name: Run solution tests
+        run: dotnet test --solution Appsectarium.slnx --configuration Release --no-build
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-rule-catalog
+          path: ${{ runner.temp }}/catalog
+
+      - name: Publish Native AOT
+        shell: pwsh
+        env:
+          TARGET_RID: ${{ matrix.rid }}
+        run: |
+          $nativeOptions = @()
+          if ($IsLinux) { $nativeOptions += "-p:CppCompilerAndLinker=gcc" }
+          dotnet publish Appsectarium.Cli --configuration Release --runtime $env:TARGET_RID `
+            -p:PublishAot=true @nativeOptions --output (Join-Path $env:RUNNER_TEMP "appsectarium-publish")
+
+      - name: Package and test the release ZIP
+        shell: pwsh
+        env:
+          TARGET_RID: ${{ matrix.rid }}
+        run: |
+          git -C reviewer apply (Join-Path $env:GITHUB_WORKSPACE "scripts/installed-review-dotnet.patch")
+          python scripts/build-package.py --rid $env:TARGET_RID --reviewer reviewer `
+            --publish (Join-Path $env:RUNNER_TEMP "appsectarium-publish") `
+            --catalog (Join-Path $env:RUNNER_TEMP "catalog/rule-catalog.zip") `
+            --output (Join-Path $env:RUNNER_TEMP "appsectarium-artifacts")
+
+      - name: Verify catalog and advisory Action compatibility
+        if: matrix.rid == 'linux-x64'
+        working-directory: reviewer
+        env:
+          MEHSCAN_TEST_SCANNER: ${{ runner.temp }}/appsectarium-publish/appsectarium
+          MEHSCAN_REQUIRE_NATIVE_TESTS: 'true'
+        run: |
+          python -m pip install -r scripts/requirements-ci.txt
+          catalog="$RUNNER_TEMP/catalog/rule-catalog.zip"
+          compiler="../tools/CatalogPack/bin/Release/net11.0/CatalogPack.dll"
+          python -B ../docs/catalog_pilot_checks.py external "$MEHSCAN_TEST_SCANNER" "$catalog" --compiler "$compiler"
+          python -B ../docs/catalog_pilot_checks.py corpus "$MEHSCAN_TEST_SCANNER" "$catalog" --fixtures tests/fixtures
+          python -B ../docs/catalog_pilot_checks.py inventory "$MEHSCAN_TEST_SCANNER"
+          APPSECTARIUM_CATALOG="$catalog" python -B ../docs/catalog_adapter_checks.py . "$MEHSCAN_TEST_SCANNER"
+          python -B -m unittest discover -s tests/github_action
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: appsectarium-preview-${{ matrix.rid }}
+          path: ${{ runner.temp }}/appsectarium-artifacts/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: appsectarium-symbols-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/appsectarium-publish/*.pdb
+            ${{ runner.temp }}/appsectarium-publish/*.dbg
+            ${{ runner.temp }}/appsectarium-publish/*.dSYM/
+
+  bundle:
+    name: Assemble the .NET tool
+    needs: build-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      package_name: ${{ steps.pack.outputs.package_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.100
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: appsectarium-preview-*
+          merge-multiple: true
+          path: archives
+
+      - name: Assemble and compare the packaged payloads
+        id: pack
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          package="$(python3 scripts/dotnet_tool_package.py pack --archives archives --output bundle --tag "$RELEASE_TAG")"
+          echo "package_name=$(basename "$package")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: appsectarium-dotnet-tool
+          path: bundle/
+          if-no-files-found: error
+
+  test-bundle:
+    name: Test .NET tool on ${{ matrix.name }}
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix: *platforms
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.100
+
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.13'
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-dotnet-tool
+          path: bundle
+
+      - name: Install the same bundle and start its local MCP server
+        shell: pwsh
+        env:
+          TOOL_PACKAGE: ${{ needs.bundle.outputs.package_name }}
+          TARGET_RID: ${{ matrix.rid }}
+        run: python scripts/dotnet_tool_package.py smoke (Join-Path bundle $env:TOOL_PACKAGE) --rid $env:TARGET_RID

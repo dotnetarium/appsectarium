@@ -1,0 +1,144 @@
+name: Publish Appsectarium
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appsectarium-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-release:
+    name: Validate the release tag
+    if: github.repository == 'dotnetarium/appsectarium' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF" != "refs/tags/$RELEASE_TAG" ]]; then
+            echo "::error::Publish from a version tag in the form vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+
+  artifacts:
+    needs: validate-release
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      release_tag: ${{ github.event.release.tag_name }}
+
+  github-assets:
+    name: Attest and attach the GitHub release assets
+    needs: artifacts
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: appsectarium-preview-*
+          merge-multiple: true
+          path: packages
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-rule-catalog
+          path: packages
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-dotnet-tool
+          path: packages
+
+      - name: Verify release checksums
+        working-directory: packages
+        env:
+          TOOL_PACKAGE: ${{ needs.artifacts.outputs.package_name }}
+        run: |
+          test "$TOOL_PACKAGE" = "appsectarium.${GITHUB_REF_NAME#v}.nupkg"
+          sha256sum --check appsectarium-v*.zip.sha256 rule-catalog.zip.sha256 "$TOOL_PACKAGE.sha256"
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            packages/*.zip
+            packages/*.nupkg
+
+      - name: Attach ZIPs, NuGet bundle, and checksums
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TOOL_PACKAGE: ${{ needs.artifacts.outputs.package_name }}
+        run: |
+          existing="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          downloaded="$(mktemp -d)"
+          missing=()
+          for package in appsectarium-v*.zip rule-catalog.zip "$TOOL_PACKAGE"; do
+            for asset in "$package" "$package.sha256"; do
+              if grep -Fxq -- "$asset" <<< "$existing"; then
+                gh release download "$GITHUB_REF_NAME" --pattern "$asset" --dir "$downloaded"
+                cmp "$asset" "$downloaded/$asset"
+              else
+                missing+=("$asset")
+              fi
+            done
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
+          fi
+
+  nuget:
+    name: Publish appsectarium to NuGet
+    needs: [artifacts, github-assets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    environment: nuget-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 11.0.100
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-dotnet-tool
+          path: packages
+
+      - name: NuGet login
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: dbalikhin
+
+      - name: Push and verify the single NuGet package
+        working-directory: packages
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          TOOL_PACKAGE: ${{ needs.artifacts.outputs.package_name }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$TOOL_PACKAGE" = "appsectarium.$version.nupkg"
+          sha256sum --check "$TOOL_PACKAGE.sha256"
+          dotnet nuget push "$TOOL_PACKAGE" \
+            --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          downloaded="$(mktemp -d)"
+          curl --fail --silent --show-error --retry 240 --retry-delay 15 \
+            --retry-all-errors --retry-max-time 3600 --connect-timeout 10 --max-time 90 \
+            "https://api.nuget.org/v3-flatcontainer/appsectarium/$version/$TOOL_PACKAGE" \
+            --output "$downloaded/$TOOL_PACKAGE"
+          python3 ../scripts/dotnet_tool_package.py verify "$TOOL_PACKAGE" "$downloaded/$TOOL_PACKAGE"

@@ -13,7 +13,7 @@ Install Git for Git-based scans. Python 3.11 or later is needed for the optional
 Use the .NET 10 SDK or later on a supported platform. Substitute the released version for `VERSION`.
 
 ```sh
-dotnet tool install --global Appsectarium --version VERSION
+dotnet tool install --global appsectarium --version VERSION
 appsectarium --version
 ```
 
@@ -21,18 +21,20 @@ Use a local tool manifest to pin the version for a repository or CI job. Create 
 
 ```sh
 dotnet new tool-manifest
-dotnet tool install Appsectarium --version VERSION
+dotnet tool install appsectarium --version VERSION
 dotnet tool restore
 dotnet tool run appsectarium -- scan . --format candidates
 ```
 
-For a one-off run, use `dnx Appsectarium@VERSION --yes -- --version`. Use a permanent install for agent setup. [Set up a local agent](local-mcp.md) · [Install and use .NET local tools](https://learn.microsoft.com/dotnet/core/tools/local-tools-how-to-use)
+For a one-off run, use `dnx appsectarium@VERSION --yes -- --version`. Use a permanent install for agent setup. [Set up a local agent](local-mcp.md) · [Install and use .NET local tools](https://learn.microsoft.com/dotnet/core/tools/local-tools-how-to-use)
 
-For a preview, put the `Appsectarium.VERSION.nupkg` pointer from the Linux x64 build and the `Appsectarium.RID.VERSION.nupkg` for your platform in one directory. Add `--source DIR --framework net10.0` to install from those files. The framework option lets the Apple Silicon SDK install from just these two packages.
+The single tool package contains all four native builds. The .NET installer selects the executable for your platform. Use the per-platform ZIP for a smaller download.
+
+To install from the GitHub release bundle or a preview, put `appsectarium.VERSION.nupkg` in a directory and add `--source DIR` to the install command. CI uploads the preview as the `appsectarium-dotnet-tool` artifact.
 
 ## Update Appsectarium
 
-For a global NuGet installation, run `dotnet tool update --global Appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for each agent profile, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
+For a global NuGet installation, run `dotnet tool update --global appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for each agent profile, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
 
 ## Check the archive
 
@@ -42,9 +44,11 @@ For a tagged ZIP with an attestation, verify the tag and signing workflow with G
 
 ```sh
 gh attestation verify FILE.zip --repo dotnetarium/appsectarium \
-  --signer-workflow dotnetarium/appsectarium/.github/workflows/build-and-test.yml \
+  --signer-workflow dotnetarium/appsectarium/.github/workflows/publish.yml \
   --source-ref refs/tags/vVERSION --deny-self-hosted-runners
 ```
+
+For `v1.0.0`, replace `publish.yml` with `build-and-test.yml` in the signer workflow.
 
 ## Use a separate rule catalog
 

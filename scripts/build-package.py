@@ -1,7 +1,6 @@
-"""Package and test one published Appsectarium runtime for both channels."""
+"""Build and test one Appsectarium release ZIP."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -15,15 +14,9 @@ import tempfile
 from urllib.parse import unquote, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
-import dotnet_tool_package
+from dotnet_tool_package import TARGETS, archive_name, checked_files, publish_artifact
 
 
-TARGETS = {
-    "linux-x64": ("linux", "x86_64", "appsectarium", "libappsectarium_syntax.so", "libe_sqlite3.so"),
-    "win-x64": ("windows", "x86_64", "appsectarium.exe", "appsectarium_syntax.dll", "e_sqlite3.dll"),
-    "osx-x64": ("macos", "x86_64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
-    "osx-arm64": ("macos", "aarch64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
-}
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = "skills/appsectarium"
 UPSTREAM_SKILLS = {
@@ -34,18 +27,6 @@ UPSTREAM_SKILLS = {
 REVIEWER_BRAND = re.compile(r"https?://[^\s<>`\])]+|(?P<name>mehscan-security|mehscan-report-quality|mehscan-revalidation)")
 SKILL_BRAND = re.compile(r"https?://[^\s<>`\])]+|(?P<name>(?<![\w/-])[Mm]ehscan\b)(?![/:_-]|\.\w|\s+v?\d+\.\d+)")
 LINK_OR_CODE = re.compile(r"(?m)^(?P<fence> {0,3}(?:`{3,}|~{3,})).*\n[\s\S]*?^(?P=fence)[ \t]*$|(`+)[^\n]*?\2|\]\(\s*(?P<link><[^>]+>|[^\s)]+)")
-
-
-def checked_files(names):
-    seen = set()
-    for name in names:
-        path = PurePosixPath(name)
-        if path.as_posix() != name or not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
-            raise ValueError(f"Invalid package path {name!r}")
-        if name.casefold() in seen:
-            raise ValueError(f"Duplicate package path {name!r}")
-        seen.add(name.casefold())
-    return sorted(names)
 
 
 def copy_payload(source, destination, names):
@@ -174,13 +155,6 @@ def smoke_agents(executable, reviewer, env):
                    check=True, timeout=120, env=env)
 
 
-def publish_artifact(path, output):
-    with path.open("rb") as artifact:
-        digest = hashlib.file_digest(artifact, "sha256").hexdigest()
-    (output / (path.name + ".sha256")).write_text(f"{digest}  {path.name}\n", encoding="ascii")
-    shutil.copyfile(path, output / path.name)
-
-
 def create_package(publish, reviewer, output, rid, catalog=None):
     system, architecture, binary, filesystem, sqlite = TARGETS[rid]
     host = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
@@ -197,7 +171,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
     if match is None:
         raise ValueError(f"Unexpected .NET scanner version {full_version!r}")
     version = match[1]
-    name = f"appsectarium-v{version}-{system}-{architecture}.zip"
+    name = archive_name(rid, version)
     runtime = [binary, filesystem, sqlite, "LICENSE", "THIRD-PARTY-NOTICES.txt"]
     reviewer_files = [path for path in json.loads((reviewer / "scripts/release-files.json").read_text(encoding="utf-8-sig"))
                       if path not in {"LICENSE", "README.md"}]
@@ -240,20 +214,7 @@ def create_package(publish, reviewer, output, rid, catalog=None):
                 raise ValueError("Archive members differ from the package manifest")
             archive.extractall(extracted)
         smoke(extracted, binary, reviewer, full_version, catalog, env)
-        tool_work = root / "dotnet-tool"
-        tool_work.mkdir()
-        project = ROOT / "tools/PackAppsectarium/PackAppsectarium.csproj"
-        pointer, runtime = dotnet_tool_package.pack(project, stage, tool_work, rid, version, TARGETS, archive_path, binary)
-        installed = dotnet_tool_package.smoke_install(runtime.parent, tool_work, version, rid, binary)
-        if invoke(installed, "catalog", "info", env=env) != invoke(extracted / binary, "catalog", "info", env=env):
-            raise ValueError("The installed .NET tool and extracted archive report different catalogs")
-        smoke_agents(installed, reviewer, env)
-        print(f"Verified ZIP and .NET tool payload parity and installation for {rid}.")
         publish_artifact(archive_path, output)
-        publish_artifact(runtime, output)
-        # All pointer packages describe the same four RIDs. Publish one from the matrix.
-        if rid == "linux-x64":
-            publish_artifact(pointer, output)
     return output / name
 
 
