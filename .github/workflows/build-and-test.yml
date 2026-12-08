@@ -199,6 +199,7 @@ jobs:
     if: github.repository == 'dotnetarium/appsectarium' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: attest
     runs-on: ubuntu-24.04
+    timeout-minutes: 55
     environment: nuget-publish
     permissions:
       contents: read
@@ -224,28 +225,54 @@ jobs:
         with:
           user: dbalikhin
 
-      - name: Push the native packages before the pointer
+      - name: Publish and verify the native packages before the main tool
         working-directory: packages
         env:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           downloaded="$(mktemp -d)"
+          native_tools=(Appsectarium.linux-x64 Appsectarium.win-x64 Appsectarium.osx-x64 Appsectarium.osx-arm64)
+
           push_tool() {
+            dotnet nuget push "$1.$version.nupkg" \
+              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          }
+
+          verify_tool() {
             local id="$1"
             local package="$id.$version.nupkg"
             local feed_id="${id,,}"
-            dotnet nuget push "$package" \
-              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-            curl --fail --silent --show-error --retry 8 --retry-delay 10 --retry-all-errors --max-time 90 \
+            echo "Waiting for $package on NuGet.org"
+            if ! curl --fail --silent --show-error --retry 80 --retry-delay 15 \
+              --retry-all-errors --retry-max-time 1200 --connect-timeout 10 --max-time 90 \
               "https://api.nuget.org/v3-flatcontainer/$feed_id/$version/$feed_id.$version.nupkg" \
-              --output "$downloaded/$package"
+              --output "$downloaded/$package"; then
+              echo "::error::Could not download $package from NuGet.org after retries."
+              return 1
+            fi
             python3 ../scripts/dotnet_tool_package.py "$package" "$downloaded/$package"
           }
-          for rid in linux-x64 win-x64 osx-x64 osx-arm64; do
-            push_tool "Appsectarium.$rid"
+
+          # Submit every native package before waiting for NuGet's validation and indexing.
+          for id in "${native_tools[@]}"; do
+            push_tool "$id"
           done
+          verification_pids=()
+          for id in "${native_tools[@]}"; do
+            verify_tool "$id" &
+            verification_pids+=("$!")
+          done
+          verification_failed=0
+          for pid in "${verification_pids[@]}"; do
+            wait "$pid" || verification_failed=1
+          done
+          if (( verification_failed )); then
+            exit 1
+          fi
+
           push_tool Appsectarium
+          verify_tool Appsectarium
 
   publish-github:
     name: Publish tagged GitHub release
