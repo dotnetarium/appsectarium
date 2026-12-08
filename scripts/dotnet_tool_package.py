@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ID = "appsectarium"
 TOOL_FRAMEWORK = "net10.0"
 SETTINGS = "DotnetToolSettings.xml"
+NUGET_SOURCE = "https://api.nuget.org/v3/index.json"
+SDK_SIGNATURE_NOTICE = "Skipping NuGet package signature verification."
 VERSION = r"\d+\.\d+\.\d+"
 TARGETS = {
     "linux-x64": ("linux", "x86_64", "appsectarium", "libappsectarium_syntax.so", "libe_sqlite3.so"),
@@ -64,7 +66,7 @@ def nuget_config(path, feed=None):
     sources = ElementTree.SubElement(settings, "packageSources")
     ElementTree.SubElement(sources, "clear")
     if feed is not None:
-        ElementTree.SubElement(sources, "add", key="local", value=str(feed))
+        ElementTree.SubElement(sources, "add", key="package-feed", value=str(feed))
     ElementTree.ElementTree(settings).write(path, encoding="utf-8", xml_declaration=True)
     return path
 
@@ -190,20 +192,28 @@ def check_published_package(local, published):
             check_file(expected, name, actual, name)
 
 
+def check_version_output(output, version, label, *, sdk_command=False):
+    lines = output.strip().splitlines()
+    if sdk_command:
+        # A cold SDK invocation can print this notice on macOS before running the tool.
+        lines = [line for line in lines if line.strip() and line != SDK_SIGNATURE_NOTICE]
+    if lines != [f"appsectarium {version}"]:
+        raise ValueError(f"{label} reported unexpected version output: {output!r}")
+
+
 def smoke_install(feed, work, version, rid, binary):
     config = nuget_config(work / "install.config", feed)
     checkout = work / "source checkout"
     checkout.mkdir()
     tool_path = work / "tools"
     env = dict(os.environ, DOTNET_CLI_HOME=str(work / "dotnet-home"),
-               NUGET_PACKAGES=str(work / "packages"), DOTNET_NOLOGO="1")
+               NUGET_PACKAGES=str(work / "packages"), NUGET_HTTP_CACHE_PATH=str(work / "http-cache"),
+               DOTNET_NOLOGO="1")
     package = f"{PACKAGE_ID}@{version}"
-    expected = f"appsectarium {version}"
 
-    def require_version(command, cwd, label):
+    def require_version(command, cwd, label, *, sdk_command=False):
         output = run(command, cwd, env)
-        if expected not in output.splitlines():
-            raise ValueError(f"{label} did not report {expected!r}. Output: {output!r}")
+        check_version_output(output, version, label, sdk_command=sdk_command)
 
     run(["dotnet", "tool", "install", package, "--tool-path", tool_path,
          "--configfile", config], work, env)
@@ -215,17 +225,25 @@ def smoke_install(feed, work, version, rid, binary):
     executable = Path(result["server"]["command"]).resolve(strict=True)
     if not executable.is_relative_to(tool_path.resolve()) or executable.parts[-4:] != ("tools", TOOL_FRAMEWORK, rid, binary):
         raise ValueError("Setup must register the installed native executable")
-    require_version(["dotnet", "tool", "exec", package, "--yes", "--configfile", config, "--", "--version"],
-                    work, "Pinned dnx invocation")
+    dnx_path = shutil.which("dnx", path=env.get("PATH"))
+    if dnx_path is None:
+        raise ValueError("The .NET SDK dnx command is missing from PATH.")
+    dnx = Path(dnx_path).resolve()
+    dnx_is_batch = dnx.suffix.lower() == ".cmd"
+    dnx_command = ["cmd.exe", "/d", "/c", ".\\" + dnx.name] if dnx_is_batch else [dnx]
+    require_version([*dnx_command, package, "--yes", "--configfile", config, "--", "--version"],
+                    dnx.parent if dnx_is_batch else work, "Pinned dnx invocation", sdk_command=True)
 
     # A committed tool manifest should restore without a pre-warmed NuGet cache.
     manifest = work / ".config" / "dotnet-tools.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"version": 1, "isRoot": True,
         "tools": {PACKAGE_ID: {"version": version, "commands": [PACKAGE_ID]}}}), encoding="utf-8")
-    env = dict(env, NUGET_PACKAGES=str(work / "manifest-packages"))
+    env = dict(env, NUGET_PACKAGES=str(work / "manifest-packages"),
+               NUGET_HTTP_CACHE_PATH=str(work / "manifest-http-cache"))
     run(["dotnet", "tool", "restore", "--configfile", config], work, env)
-    require_version(["dotnet", "tool", "run", "appsectarium", "--", "--version"], work, "Restored manifest")
+    require_version(["dotnet", "tool", "run", "appsectarium", "--", "--version"],
+                    work, "Restored manifest", sdk_command=True)
     return executable
 
 
@@ -233,9 +251,13 @@ def smoke_package(package, rid):
     match = re.fullmatch(rf"{PACKAGE_ID}\.({VERSION})\.nupkg", package.name)
     if match is None:
         raise ValueError(f"Unexpected .NET tool filename: {package.name}")
+    smoke_feed(package.parent, match[1], rid)
+
+
+def smoke_feed(feed, version, rid):
     with tempfile.TemporaryDirectory(prefix="appsectarium-tool-test-") as temporary:
         work = Path(temporary)
-        executable = smoke_install(package.parent, work, match[1], rid, TARGETS[rid][2])
+        executable = smoke_install(feed, work, version, rid, TARGETS[rid][2])
         run([sys.executable, "-B", ROOT / "scripts/test-local-mcp.py", executable], work)
     print(f"Verified the single .NET tool package on {rid}.")
 
@@ -250,6 +272,9 @@ if __name__ == "__main__":
     smoke_parser = subcommands.add_parser("smoke")
     smoke_parser.add_argument("package", type=Path)
     smoke_parser.add_argument("--rid", choices=TARGETS, required=True)
+    published_parser = subcommands.add_parser("smoke-published", help="Install and test a version from NuGet.org")
+    published_parser.add_argument("version")
+    published_parser.add_argument("--rid", choices=TARGETS, required=True)
     verify_parser = subcommands.add_parser("verify")
     verify_parser.add_argument("local", type=Path)
     verify_parser.add_argument("published", type=Path)
@@ -260,6 +285,10 @@ if __name__ == "__main__":
                 print(pack(args.archives.resolve(), args.output.resolve(), args.tag))
             case "smoke":
                 smoke_package(args.package.resolve(), args.rid)
+            case "smoke-published":
+                if re.fullmatch(VERSION, args.version) is None:
+                    raise ValueError(f"Expected a published version in MAJOR.MINOR.PATCH format: {args.version}")
+                smoke_feed(NUGET_SOURCE, args.version, args.rid)
             case "verify":
                 check_published_package(args.local, args.published)
     except subprocess.CalledProcessError as error:
