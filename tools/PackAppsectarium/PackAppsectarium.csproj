@@ -1,9 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <AssemblyName>appsectarium</AssemblyName>
-    <PackAsTool>true</PackAsTool>
-    <PackageId>Appsectarium</PackageId>
+    <PackageId>appsectarium</PackageId>
+    <PackageType>DotnetTool</PackageType>
     <Authors>dotnetarium</Authors>
     <Description>Scan source code and keep the evidence behind application security reviews.</Description>
     <PackageTags>appsec;sast;mcp</PackageTags>
@@ -13,29 +11,21 @@
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
 
-    <ToolCommandName>appsectarium</ToolCommandName>
-    <ToolCommandRunner>executable</ToolCommandRunner>
-    <ToolEntryPoint>appsectarium</ToolEntryPoint>
-    <ToolEntryPoint Condition="'$(RuntimeIdentifier)' == 'win-x64'">appsectarium.exe</ToolEntryPoint>
-    <ToolPackageRuntimeIdentifiers>linux-x64;win-x64;osx-x64;osx-arm64</ToolPackageRuntimeIdentifiers>
-    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
-
-    <!-- The SDK packages the already published native payload. -->
-    <IsPublishable>false</IsPublishable>
+    <!-- The SDK installer selects a tools/net10.0/RID entry point from this package. -->
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <EnableDefaultItems>false</EnableDefaultItems>
-    <PublishDir>$(AppsectariumPayloadDir)/</PublishDir>
     <!-- The bundled PowerShell skill scripts are reference files, not NuGet install hooks. -->
     <NoWarn>$(NoWarn);NU5111</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="$(AppsectariumPayloadDir)/**/*" Pack="true"
+          PackagePath="tools/net10.0/" Condition="'$(AppsectariumPayloadDir)' != ''" />
   </ItemGroup>
-  <Target Name="SelectPublishedRuntime" BeforeTargets="ComputeToolPackageRuntimeIdentifiersToPack">
-    <Error Condition="'$(AppsectariumPackageRuntime)' == '' or '$(AppsectariumPayloadDir)' == ''"
-           Text="Use scripts/build-package.py to pack a published Appsectarium payload." />
-    <ItemGroup>
-      <ToolPackageRuntimeIdentifiersToPack Include="$(AppsectariumPackageRuntime)" />
-    </ItemGroup>
+  <Target Name="RequireNativePayloads" BeforeTargets="Pack">
+    <Error Condition="'$(AppsectariumPayloadDir)' == ''"
+           Text="Use scripts/dotnet_tool_package.py pack to assemble the platform archives." />
   </Target>
 </Project>

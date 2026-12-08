@@ -22,11 +22,11 @@ Done when setup works on clean profiles for the three agents and an upgrade leav
 
 ## Milestone 3. Publish ZIP and NuGet releases
 
-Build each Native AOT runtime identifier once and package the same executable, native libraries, catalog, and skill for both channels. Publish the GitHub assets and checksums for SDK-free installs. Publish the NuGet RID packages and their matching pointer package for pinned .NET tool use. Include Appsectarium's Apache license and upstream notices in both channels. Keep debug symbols in a separate build artifact.
+Build each Native AOT runtime identifier once. Use the same executable, native libraries, catalog, and skill for the per-platform ZIPs and the single `appsectarium` NuGet tool. The .NET installer selects the native entry point for its platform. Include Appsectarium's Apache license and upstream notices in both channels. Keep debug symbols in separate Actions artifacts.
 
 Done when Linux x64, Windows x64, Intel macOS, and Apple Silicon each install both ways and pass the MCP and skill checks. Compare the executable and skill digests and catalog revision per platform. Verify NuGet installation from a clean cache and restore from a pinned tool manifest. Test archives from the release tag before publishing them.
 
-Every matrix build stages the Native AOT payload once. It verifies each file in the ZIP against the NuGet runtime package, then tests both installs. The NuGet checks use a local feed for a pinned tool install, a one-off invocation, and a clean manifest restore. Debug symbols are uploaded separately. [Installation guide](dotnet-preview.md)
+The build tests each ZIP on its own platform. The bundle job verifies the archive checksums and compares every packaged file with the corresponding ZIP. All four runners then install that same bundle from a local feed and check a pinned tool install, a one-off invocation, a clean manifest restore, and local MCP. [Installation guide](dotnet-preview.md)
 
 The tests for both installs also exercise review persistence. They reconnect after an MCP restart, retry an interrupted write, and restore a review case in fresh checkouts. The restored case carries both threat model revisions, a source fact, and a SARIF lead mapped to a source question. A source edit reopens the affected model check and keeps the answer supported by unchanged evidence. [Review memory](review-memory.md)
 
@@ -36,14 +36,14 @@ Appsectarium uses the same NuGet publishing account as Dotnetarium. Create the `
 | --- | --- |
 | NuGet login | `dbalikhin` |
 | Repository owner and name | `dotnetarium/appsectarium` |
-| Workflow file | `build-and-test.yml` |
+| Workflow file | `publish.yml` |
 | Environment | `nuget-publish` |
 
-Allow publishing new packages and new versions for `Appsectarium`, `Appsectarium.linux-x64`, `Appsectarium.win-x64`, `Appsectarium.osx-x64`, and `Appsectarium.osx-arm64`.
+Allow publishing new versions of `appsectarium`. A policy with the `appsectarium*` pattern also covers it. The `nuget-publish` environment allows deployments from version tags.
 
-PR builds, branch pushes, and manual runs can produce preview artifacts. Publishing starts only when a version tag is pushed to `dotnetarium/appsectarium`. The first release uses `v1.0.0`, which matches `appsectarium --version`.
+PR builds, branch pushes, and manual runs of **Build and test** produce preview artifacts. To publish, create a version tag from the merged release commit and publish a GitHub release for that tag. The version must match `appsectarium --version`.
 
-Push the tag from the merged release commit when it is ready. The workflow checks that the artifact versions match the tag, verifies their checksums, and attests the packages. It publishes the four NuGet runtime packages before the pointer, then compares the packages served by NuGet with the tested payload. The final job creates the GitHub release with the ZIPs and checksums.
+**Publish Appsectarium** builds from the release tag and attaches the tested platform ZIPs, rule catalog, and single NuGet bundle with SHA-256 checksums. It attests those artifacts and pushes the bundle to NuGet. The job gives NuGet an hour to serve the package, then compares the published payload with the tested bundle.
 
 ## Milestone 4. CI and hosted PR reviews
 

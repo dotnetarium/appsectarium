@@ -1,17 +1,57 @@
-"""Pack the published Appsectarium payload and verify .NET tool installation."""
+"""Assemble the platform release ZIPs into one .NET tool and verify it."""
 
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import shutil
 import subprocess
+import sys
+import tempfile
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 
-PACKAGE_ID = "Appsectarium"
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_ID = "appsectarium"
+TOOL_FRAMEWORK = "net10.0"
 SETTINGS = "DotnetToolSettings.xml"
+VERSION = r"\d+\.\d+\.\d+"
+TARGETS = {
+    "linux-x64": ("linux", "x86_64", "appsectarium", "libappsectarium_syntax.so", "libe_sqlite3.so"),
+    "win-x64": ("windows", "x86_64", "appsectarium.exe", "appsectarium_syntax.dll", "e_sqlite3.dll"),
+    "osx-x64": ("macos", "x86_64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
+    "osx-arm64": ("macos", "aarch64", "appsectarium", "libappsectarium_syntax.dylib", "libe_sqlite3.dylib"),
+}
+
+
+def checked_files(names):
+    seen = set()
+    for name in names:
+        path = PurePosixPath(name)
+        if path.as_posix() != name or not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
+            raise ValueError(f"Invalid package path {name!r}")
+        if name.casefold() in seen:
+            raise ValueError(f"Duplicate package path {name!r}")
+        seen.add(name.casefold())
+    return sorted(names)
+
+
+def archive_name(rid, version):
+    system, architecture, *_ = TARGETS[rid]
+    return f"appsectarium-v{version}-{system}-{architecture}.zip"
+
+
+def checksum(path):
+    with path.open("rb") as artifact:
+        return f"{hashlib.file_digest(artifact, 'sha256').hexdigest()}  {path.name}"
+
+
+def publish_artifact(path, output):
+    shutil.copyfile(path, output / path.name)
+    (output / (path.name + ".sha256")).write_text(checksum(path) + "\n", encoding="ascii")
 
 
 def run(command, cwd, env=None):
@@ -29,51 +69,105 @@ def nuget_config(path, feed=None):
     return path
 
 
-def pack(project, stage, work, rid, version, rids, archive, binary):
+def command_settings(binary):
+    return {"Name": PACKAGE_ID, "Runner": "executable", "EntryPoint": binary}
+
+
+def stage_archive(archive, stage, rid, version):
+    if archive.with_name(archive.name + ".sha256").read_text(encoding="ascii").strip() != checksum(archive):
+        raise ValueError(f"Checksum mismatch for {archive.name}")
+    system, architecture, binary, syntax, sqlite = TARGETS[rid]
+    required = {binary, syntax, sqlite, "LICENSE", "THIRD-PARTY-NOTICES.txt", "skills/appsectarium/SKILL.md"}
+    with ZipFile(archive) as release:
+        files = checked_files(release.namelist())
+        manifest = json.loads(release.read("release-manifest.json"))
+        if (manifest["product"], manifest["version"], manifest["platform"], manifest["architecture"]) != (
+            PACKAGE_ID, version, system, architecture
+        ):
+            raise ValueError(f"Unexpected platform or version in {archive.name}")
+        if files != checked_files(manifest["files"]) or not required.issubset(files):
+            raise ValueError(f"Release manifest does not match the payload in {archive.name}")
+        if SETTINGS.casefold() in {name.casefold() for name in files}:
+            raise ValueError(f"{archive.name} contains the reserved tool settings file")
+        release.extractall(stage)
+    settings = ElementTree.Element("DotNetCliTool", {"Version": "2"})
+    ElementTree.SubElement(ElementTree.SubElement(settings, "Commands"), "Command", command_settings(binary))
+    ElementTree.ElementTree(settings).write(stage / SETTINGS, encoding="utf-8", xml_declaration=True)
+
+
+def pack(archives, output, expected_tag):
+    versions = {name.group(1) for path in archives.glob("appsectarium-v*-*.zip")
+                if (name := re.fullmatch(rf"appsectarium-v({VERSION})-.+\.zip", path.name))}
+    if len(versions) != 1:
+        raise ValueError("Expected platform archives for exactly one release version")
+    version = versions.pop()
+    if expected_tag and expected_tag != f"v{version}":
+        raise ValueError(f"Release tag {expected_tag!r} does not match the archived version {version}")
+    inputs = {rid: archives / archive_name(rid, version) for rid in TARGETS}
+    if set(archives.glob("appsectarium-v*-*.zip")) != set(inputs.values()):
+        raise ValueError("Expected one ZIP for each supported platform")
+
+    with tempfile.TemporaryDirectory(prefix="appsectarium-tool-pack-") as temporary:
+        work = Path(temporary)
+        stage = work / "payload"
+        for rid, archive in inputs.items():
+            stage_archive(archive, stage / rid, rid, version)
+        package = pack_payloads(work, stage, version)
+        check_bundle(inputs, package, version)
+        output.mkdir(parents=True, exist_ok=True)
+        publish_artifact(package, output)
+    return output / package.name
+
+
+def pack_payloads(work, stage, version):
+    project = ROOT / "tools/PackAppsectarium/PackAppsectarium.csproj"
     project_version = f"-p:Version={version}"
     intermediate = f"-p:BaseIntermediateOutputPath={(work / 'obj').as_posix()}/"
     config = nuget_config(work / "pack.config")
-    run(["dotnet", "restore", project, "--configfile", config, project_version, intermediate,
-         f"-p:RuntimeIdentifiers={rid}"], work)
+    run(["dotnet", "restore", project, "--configfile", config, project_version, intermediate], work)
     feed = work / "feed"
-    properties = [project_version, intermediate, f"-p:AppsectariumPackageRuntime={rid}",
-                  f"-p:AppsectariumPayloadDir={stage.as_posix()}"]
+    properties = [project_version, intermediate, f"-p:AppsectariumPayloadDir={stage.as_posix()}"]
     if commit := os.environ.get("GITHUB_SHA"):
         properties.append(f"-p:RepositoryCommit={commit}")
     run(["dotnet", "pack", project, "--configuration", "Release", "--no-build",
          "--output", feed, *properties], work)
 
-    pointer = feed / f"{PACKAGE_ID}.{version}.nupkg"
-    runtime = feed / f"{PACKAGE_ID}.{rid}.{version}.nupkg"
-    if set(feed.glob("*.nupkg")) != {pointer, runtime}:
-        raise ValueError("Expected a .NET tool pointer and one platform package")
-    check_packages(archive, pointer, runtime, rids, rid, binary)
-    return pointer, runtime
+    package = feed / f"{PACKAGE_ID}.{version}.nupkg"
+    if set(feed.glob("*.nupkg")) != {package}:
+        raise ValueError("Expected one lowercase appsectarium tool package")
+    return package
 
 
-def check_packages(archive, pointer, runtime, rids, rid, binary):
-    pointer_settings = f"tools/any/any/{SETTINGS}"
-    with ZipFile(pointer) as package:
-        if [name for name in package.namelist() if name.startswith("tools/")] != [pointer_settings]:
-            raise ValueError("The .NET tool pointer must contain only tool settings under tools/")
-        settings = ElementTree.fromstring(package.read(pointer_settings))
-        expected = {name: f"{PACKAGE_ID}.{name}" for name in rids}
-        actual = {item.attrib["RuntimeIdentifier"]: item.attrib["Id"]
-                  for item in settings.findall("./RuntimeIdentifierPackages/RuntimeIdentifierPackage")}
-        if actual != expected:
-            raise ValueError(f"Unexpected .NET tool platform map: {actual}")
-    prefix = f"tools/any/{rid}/"
-    with ZipFile(archive) as release, ZipFile(runtime) as package:
-        settings = ElementTree.fromstring(package.read(prefix + SETTINGS))
-        command = settings.find("./Commands/Command")
-        if command is None or command.attrib != {"Name": "appsectarium", "Runner": "executable", "EntryPoint": binary}:
-            raise ValueError(f"Expected a native appsectarium entry point for {rid}")
-        names = [name.removeprefix(prefix) for name in package.namelist()
-                 if name.startswith("tools/") and name != prefix + SETTINGS]
-        if sorted(names) != sorted(release.namelist()):
-            raise ValueError("The ZIP and .NET tool contain different payload files")
-        for name in names:
-            check_file(release, name, package, prefix + name)
+def check_bundle(inputs, bundled, version):
+    with ZipFile(bundled) as package:
+        names = checked_files(package.namelist())
+        metadata = ElementTree.fromstring(package.read(f"{PACKAGE_ID}.nuspec"))
+        if (
+            metadata.findtext(".//{*}id") != PACKAGE_ID
+            or metadata.findtext(".//{*}version") != version
+            or metadata.find(".//{*}packageType[@name='DotnetTool']") is None
+            or metadata.find(".//{*}dependency") is not None
+        ):
+            raise ValueError("Expected a lowercase appsectarium .NET tool package")
+        expected = set()
+        for rid, archive in inputs.items():
+            prefix = f"tools/{TOOL_FRAMEWORK}/{rid}/"
+            settings_name = prefix + SETTINGS
+            settings = ElementTree.fromstring(package.read(settings_name))
+            commands = settings.findall("./Commands/Command")
+            if (
+                len(commands) != 1
+                or commands[0].attrib != command_settings(TARGETS[rid][2])
+                or settings.find("RuntimeIdentifierPackages") is not None
+            ):
+                raise ValueError(f"Expected a direct native appsectarium entry point for {rid}")
+            expected.add(settings_name)
+            with ZipFile(archive) as release:
+                for name in release.namelist():
+                    check_file(release, name, package, prefix + name)
+                    expected.add(prefix + name)
+        if {name for name in names if name.startswith("tools/")} != expected:
+            raise ValueError("The .NET bundle contains unexpected tool files")
 
 
 def check_file(expected, name, actual, actual_name):
@@ -111,18 +205,15 @@ def smoke_install(feed, work, version, rid, binary):
         if expected not in output.splitlines():
             raise ValueError(f"{label} did not report {expected!r}. Output: {output!r}")
 
-    # The SDK otherwise looks for an Intel AppHost when a native tool targets "any"
-    # on Apple Silicon, even though it creates a symlink for the native command.
-    framework = ["--framework", "net10.0"] if rid == "osx-arm64" else []
     run(["dotnet", "tool", "install", package, "--tool-path", tool_path,
-         "--configfile", config, *framework], work, env)
+         "--configfile", config], work, env)
     # The SDK creates a command script for native Windows tools.
     shim = ["cmd.exe", "/d", "/c", r".\appsectarium.cmd"] if os.name == "nt" else [tool_path / binary]
     require_version([*shim, "--version"], tool_path, "Installed .NET tool")
     result = json.loads(run([*shim, "setup", "--agent", "codex", "--source-root", "../source checkout",
                              "--profile-home", "../profile", "--install-only"], tool_path, env))
     executable = Path(result["server"]["command"]).resolve(strict=True)
-    if not executable.is_relative_to(tool_path.resolve()) or executable.name != binary:
+    if not executable.is_relative_to(tool_path.resolve()) or executable.parts[-4:] != ("tools", TOOL_FRAMEWORK, rid, binary):
         raise ValueError("Setup must register the installed native executable")
     require_version(["dotnet", "tool", "exec", package, "--yes", "--configfile", config, "--", "--version"],
                     work, "Pinned dnx invocation")
@@ -131,16 +222,47 @@ def smoke_install(feed, work, version, rid, binary):
     manifest = work / ".config" / "dotnet-tools.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"version": 1, "isRoot": True,
-        "tools": {PACKAGE_ID.lower(): {"version": version, "commands": ["appsectarium"]}}}), encoding="utf-8")
+        "tools": {PACKAGE_ID: {"version": version, "commands": [PACKAGE_ID]}}}), encoding="utf-8")
     env = dict(env, NUGET_PACKAGES=str(work / "manifest-packages"))
     run(["dotnet", "tool", "restore", "--configfile", config], work, env)
     require_version(["dotnet", "tool", "run", "appsectarium", "--", "--version"], work, "Restored manifest")
     return executable
 
 
+def smoke_package(package, rid):
+    match = re.fullmatch(rf"{PACKAGE_ID}\.({VERSION})\.nupkg", package.name)
+    if match is None:
+        raise ValueError(f"Unexpected .NET tool filename: {package.name}")
+    with tempfile.TemporaryDirectory(prefix="appsectarium-tool-test-") as temporary:
+        work = Path(temporary)
+        executable = smoke_install(package.parent, work, match[1], rid, TARGETS[rid][2])
+        run([sys.executable, "-B", ROOT / "scripts/test-local-mcp.py", executable], work)
+    print(f"Verified the single .NET tool package on {rid}.")
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Verify the tool payload returned by a NuGet feed.")
-    parser.add_argument("local", type=Path)
-    parser.add_argument("published", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__)
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    pack_parser = subcommands.add_parser("pack")
+    pack_parser.add_argument("--archives", type=Path, required=True)
+    pack_parser.add_argument("--output", type=Path, required=True)
+    pack_parser.add_argument("--tag", default="")
+    smoke_parser = subcommands.add_parser("smoke")
+    smoke_parser.add_argument("package", type=Path)
+    smoke_parser.add_argument("--rid", choices=TARGETS, required=True)
+    verify_parser = subcommands.add_parser("verify")
+    verify_parser.add_argument("local", type=Path)
+    verify_parser.add_argument("published", type=Path)
     args = parser.parse_args()
-    check_published_package(args.local, args.published)
+    try:
+        match args.command:
+            case "pack":
+                print(pack(args.archives.resolve(), args.output.resolve(), args.tag))
+            case "smoke":
+                smoke_package(args.package.resolve(), args.rid)
+            case "verify":
+                check_published_package(args.local, args.published)
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.stderr or error.stdout or str(error))
+    except ValueError as error:
+        sys.exit(str(error))
