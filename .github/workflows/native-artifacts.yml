@@ -213,3 +213,7 @@ jobs:
           TOOL_PACKAGE: ${{ needs.bundle.outputs.package_name }}
           TARGET_RID: ${{ matrix.rid }}
         run: python scripts/dotnet_tool_package.py smoke (Join-Path bundle $env:TOOL_PACKAGE) --rid $env:TARGET_RID
+
+      - name: Check SDK version output handling
+        if: matrix.rid == 'linux-x64'
+        run: python scripts/test-dotnet-tool-package.py
