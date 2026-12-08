@@ -199,6 +199,7 @@ jobs:
     if: github.repository == 'dotnetarium/appsectarium' && github.event_name == 'push' && github.ref_type == 'tag'
     needs: attest
     runs-on: ubuntu-24.04
+    timeout-minutes: 150
     environment: nuget-publish
     permissions:
       contents: read
@@ -218,34 +219,30 @@ jobs:
           merge-multiple: true
           path: packages
 
-      - name: NuGet login
-        id: nuget
+      - name: NuGet login for the native packages
+        id: native-login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: dbalikhin
 
-      - name: Push the native packages before the pointer
+      - name: Publish and verify all native packages
         working-directory: packages
         env:
-          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          downloaded="$(mktemp -d)"
-          push_tool() {
-            local id="$1"
-            local package="$id.$version.nupkg"
-            local feed_id="${id,,}"
-            dotnet nuget push "$package" \
-              --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-            curl --fail --silent --show-error --retry 8 --retry-delay 10 --retry-all-errors --max-time 90 \
-              "https://api.nuget.org/v3-flatcontainer/$feed_id/$version/$feed_id.$version.nupkg" \
-              --output "$downloaded/$package"
-            python3 ../scripts/dotnet_tool_package.py "$package" "$downloaded/$package"
-          }
-          for rid in linux-x64 win-x64 osx-x64 osx-arm64; do
-            push_tool "Appsectarium.$rid"
-          done
-          push_tool Appsectarium
+          NUGET_API_KEY: ${{ steps.native-login.outputs.NUGET_API_KEY }}
+        run: bash ../scripts/publish-nuget-tools.sh native
+
+      # The first API key can expire while the native packages are being indexed.
+      - name: NuGet login for the main tool
+        id: tool-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: dbalikhin
+
+      - name: Publish and verify the main tool
+        working-directory: packages
+        env:
+          NUGET_API_KEY: ${{ steps.tool-login.outputs.NUGET_API_KEY }}
+        run: bash ../scripts/publish-nuget-tools.sh main
 
   publish-github:
     name: Publish tagged GitHub release
