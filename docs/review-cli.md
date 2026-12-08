@@ -108,6 +108,20 @@ appsectarium state claim --close-receipt FILE --attempt-id ID --operation-key KE
 
 The claim checks the report, source snapshot, and journal sequence. Add `--policy comprehensive` to extend a full-repository Value plan created with `--skill-root`. Use the same scanner build for the continuation. The expanded plan can save a modeled checkpoint even if it contains zero native assessments. [Threat-model checks](review-memory.md#keep-a-threat-model)
 
+For an invoking-session Fast audit of a manual close, nominate the exact
+current review IDs admitted in the saved report.
+
+```sh
+appsectarium state claim --close-receipt FILE --fast-review-ids ID,ID \
+  --attempt-id fast-1 --operation-key claim-fast-1
+```
+
+The returned claim fixes the work and completion scope to those IDs. `state
+status` identifies the scope as `audit_mode: fast`. A recorded `needs_review`
+answer completes its review work and leaves verification open. The original
+receipt and its broader plan are available for subsequent review. Report an
+empty audit queue whenever there are no eligible nominations.
+
 ## Export a standalone or partial report
 
 Pass `--run DIR --source-root ROOT` or an admitted `--project-run FILE` to build findings from saved requests and validated responses. Use `--allow-partial true` to export completed bundles and account for outstanding reviews.

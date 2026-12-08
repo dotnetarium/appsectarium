@@ -23,7 +23,7 @@ internal static partial class ReviewBundles
             Require(!readCompleted, "Reading a completed assignment requires its ID");
             var reserved = Reserved(stream);
             if (reserved.Count == 0) return requested;
-            if (requested == null) return Words(stream.Current.Plans[^1]!["plan"]!, "selected_review_ids").Where(id => !reserved.Contains(id)).ToArray();
+            if (requested == null) return stream.Current.SelectedReviews.Where(id => !reserved.Contains(id)).ToArray();
             Require(!reserved.Overlaps(requested), "Requested review belongs to an active assignment");
             return requested;
         }

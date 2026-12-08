@@ -14,6 +14,7 @@ internal static partial class ReviewBundles
         bool Switch(string name) => options.GetValueOrDefault(name) switch { null or "false" => false, "true" => true, _ => throw new ArgumentException($"Invalid {name}") };
         var close = options.TryGetValue("--close-receipt", out var closePath) ? AuditClose.ReadReceipt(closePath, options) : null;
         Require(close != null || !options.ContainsKey("--policy"), "A continuation policy requires --close-receipt");
+        Require(close != null || !options.ContainsKey("--fast-review-ids"), "A Fast audit requires --close-receipt");
         string? projectPath = close?.Project ?? options.GetValueOrDefault("--project-run");
         var project = projectPath == null ? null : SupplyProjectOptions(command, options, projectPath);
         string? memory = options.GetValueOrDefault("--memory-store"), mode = options.GetValueOrDefault("--memory-mode");
@@ -110,6 +111,7 @@ internal static partial class ReviewBundles
             if (close != null)
             {
                 action["audit_parent"] = Copy(close.Parent);
+                if (close.FastReviewIds != null) action["fast_review_ids"] = JsonStrings(close.FastReviewIds);
                 if (options.TryGetValue("--policy", out var policy))
                 {
                     action["continuation_policy"] = policy;

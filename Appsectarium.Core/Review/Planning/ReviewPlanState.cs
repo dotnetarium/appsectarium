@@ -11,6 +11,7 @@ internal static partial class ReviewBundles
             Require(Reserved(stream).Count == 0, "Release active assignments before replacing the plan");
             if (cmd["work_package"] != null) ValidatePackage(stream, cmd);
             var attempt = stream.Current;
+            Require(attempt.FastReviewIds == null || attempt.Plans.Count == 0, "Fast nominations are fixed by the receipt claim");
             var plan = Object(cmd, "plan");
             ValidatePlan(attempt.Binding, plan);
             string? parent = attempt.Plans.Count == 0 ? null : Str(attempt.Plans[^1]!["plan_id"]);
@@ -26,20 +27,27 @@ internal static partial class ReviewBundles
             return new() { ["status"] = "planned", ["generation"] = attempt.Generation, ["plan_id"] = id };
         }
 
-        private static JsonObject CompletionView(JsonNode saved, JsonObject binding, SortedDictionary<string,JsonObject> subjects)
+        private static JsonObject CompletionView(Attempt attempt, SortedDictionary<string,JsonObject> subjects)
         {
+            var saved = attempt.Plans[^1]!;
             var plan = saved["plan"]!;
+            var binding = attempt.Binding;
+            bool fast = attempt.FastReviewIds != null;
+            var selected = attempt.SelectedReviews.ToArray();
+            var deferred = fast ? new JsonObject() : Copy(plan["deferred_review_ids"])!;
+            var excluded = fast ? new JsonObject() : Copy(plan["excluded_review_ids"]) ?? new JsonObject();
+            var coverageLimits = fast ? new JsonArray() : Copy(plan["native_coverage_limits"])!;
             List<string> missing = [], pending = [], issues = [], unassessed = [], limited = [];
             var changes = new JsonArray();
             var pendingChanges = new JsonArray();
-            foreach (string id in Words(plan, "selected_review_ids"))
+            foreach (string id in selected)
             {
                 var state = subjects[Subject(binding["subjects"]![id]!, binding["assessment_context"], binding["deployment"])];
                 if (Str(state["state"]) != "recorded") missing.Add(id);
                 else if (Str(state["decision"]) == "needs_review") pending.Add(id);
                 else if (Str(state["decision"]) == "issue") issues.Add(id);
             }
-            foreach (var change in Objects(plan["change_pass"]))
+            foreach (var change in Objects(fast ? null : plan["change_pass"]))
             {
                 string path = Str(change["path"])!;
                 switch (Str(change["status"]))
@@ -53,13 +61,15 @@ internal static partial class ReviewBundles
                 changes.Add((JsonNode)entry);
             }
             bool complete = missing.Count + unassessed.Count + limited.Count == 0;
-            bool limits = limited.Count > 0 || plan["native_coverage_limits"]!.AsArray().Count > 0 || plan["deferred_review_ids"]!.AsObject().Count > 0;
-            return new() { ["plan_id"] = Copy(saved["plan_id"]), ["policy"] = Copy(plan["policy"]), ["status"] = !complete ? "incomplete" : limits ? "complete_with_limits" : "complete",
-                ["accounting_complete"] = unassessed.Count == 0, ["review_work_complete"] = complete, ["selected_review_count"] = plan["selected_review_ids"]!.AsArray().Count,
-                ["deferred_review_ids"] = Copy(plan["deferred_review_ids"]), ["excluded_review_ids"] = Copy(plan["excluded_review_ids"]) ?? new JsonObject(),
+            bool limits = limited.Count > 0 || coverageLimits.AsArray().Count > 0 || deferred.AsObject().Count > 0;
+            var completion = new JsonObject { ["plan_id"] = Copy(saved["plan_id"]), ["policy"] = Copy(plan["policy"]), ["status"] = !complete ? "incomplete" : limits ? "complete_with_limits" : "complete",
+                ["accounting_complete"] = unassessed.Count == 0, ["review_work_complete"] = complete, ["selected_review_count"] = selected.Length,
+                ["deferred_review_ids"] = deferred, ["excluded_review_ids"] = excluded,
                 ["missing_or_conflicting_review_ids"] = JsonStrings(missing), ["pending_review_ids"] = JsonStrings(pending), ["issue_review_ids"] = JsonStrings(issues),
                 ["unassessed_changed_paths"] = JsonStrings(unassessed), ["limited_changed_paths"] = JsonStrings(limited), ["pending_changed_effects"] = pendingChanges,
-                ["changed_paths"] = changes, ["native_coverage_limits"] = Copy(plan["native_coverage_limits"]), ["security_resolution"] = "not_established" };
+                ["changed_paths"] = changes, ["native_coverage_limits"] = coverageLimits, ["security_resolution"] = "not_established" };
+            if (fast) completion["audit_mode"] = "fast";
+            return completion;
         }
     }
 }

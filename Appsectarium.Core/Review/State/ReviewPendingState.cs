@@ -100,7 +100,8 @@ internal static partial class ReviewBundles
             {
                 var updates = facts[id].ToArray();
                 string? review = Str(question["origin"]!["decision_id"]) is {} origin ? Str(stream.Decisions[origin]!["response"]!["review_id"]) : null;
-                yield return (question, review, updates, updates.Any(f => !stream.FactReviews.ContainsKey(String(f, "fact_id"))));
+                if (stream.Current.InFastScope(review))
+                    yield return (question, review, updates, updates.Any(f => !stream.FactReviews.ContainsKey(String(f, "fact_id"))));
             }
         }
 
