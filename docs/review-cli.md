@@ -37,6 +37,8 @@ For a branch-dependent claim, `enclosing_if_branch` gives separate source locati
 
 Pass `--claim-proof FILE` when bundling selected inventory IDs that have known proof requirements. Name each additional condition or deciding operation in the file using its repository path and inclusive source lines. Appsectarium adds the selected operation and any condition from the branch cue. Supply a governing condition explicitly when the cue is unavailable.
 
+Use `review-bundles --project-run FILE --review-ids ID,ID --output DIR` to reopen selected requests from a matching restored case. The project supplies the source root and inventory, and the archive supplies any retained claim proof for those IDs.
+
 ```json
 {
   "reviews": [

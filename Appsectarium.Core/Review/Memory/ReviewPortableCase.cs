@@ -64,6 +64,7 @@ internal static partial class ReviewBundles
                     PrepareCaseQuestions(root, cache, fingerprint, sourceInputs);
                 InstallSchema(cmd!);
                 RestoreCaseRecords(cmd!, snapshot.RepositoryId, archive["records"]!.AsObject());
+                RestoreCaseBatches(cmd!, snapshot, archive, stream, deployment);
                 InstallMemorySql(cmd!, "portable");
                 var history = Pick(archive, "archive_id", "source", "review_history", "source_inputs");
                 Execute(cmd!, "INSERT INTO review_portable_cases VALUES ($p0,$p1,$p2,$p3,$p4)", snapshot.RepositoryId, stream, deployment ?? "", id, WireJson(history));
@@ -104,6 +105,7 @@ internal static partial class ReviewBundles
                 ["schema_version"] = 1, ["repository"] = Copy(snapshot.Repository), ["stream"] = stream, ["deployment"] = deployment,
                 ["source"] = source, ["sharing"] = Copy(sharing), ["records"] = records, ["review_history"] = historyRows, ["source_inputs"] = Copy(inputs)
             };
+            if (cmd != null && ReadCaseBatches(cmd, snapshot, stream, deployment) is {} nativeDelta) data["native_delta"] = nativeDelta;
             string manifest = CaseArchiveId(data);
             data["archive_id"] = manifest;
             WriteCaseFile(file!, data);
@@ -149,7 +151,8 @@ internal static partial class ReviewBundles
         var bytes = ReadIntakeBytes(file, "Portable case", MaxCaseBytes);
         using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 128 });
         var root = json.RootElement;
-        ContractFields(root, "schema_version", "repository", "stream", "deployment", "source", "sharing", "records", "review_history", "source_inputs", "archive_id");
+        ContractFields(root, "schema_version", "repository", "stream", "deployment", "source", "sharing", "records", "review_history", "source_inputs", "archive_id", "native_delta");
+        if (root.TryGetProperty("native_delta", out var native)) Require(native.ValueKind == JsonValueKind.Object, "Invalid portable native delta");
         Require(Number(root, "schema_version") == 1 && Text(root, "stream") == stream && ModelNullableText(root, "deployment") == deployment,
             "Portable case belongs to a different stream or deployment");
         var data = JsonObject.Create(root.Clone())!;

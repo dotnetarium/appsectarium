@@ -162,10 +162,12 @@ internal static partial class ReviewBundles
         Dictionary<string, string?> signals, Dictionary<string, JsonObject> observations, WorkKnowledge knowledge)
     {
         var oldSubjects = previous.ToLookup(r => Str(r["subject_key"])!, StringComparer.Ordinal);
-        var oldIds = previous.Select(r => Str(r["review_id"])!).ToHashSet(StringComparer.Ordinal);
+        var oldIds = previous.ToDictionary(r => Str(r["review_id"])!, StringComparer.Ordinal);
         var currentSubjects = subjects.GroupBy(p => Str(p.Value!["subject_key"])!).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         bool catalogChanged = Str(baseline["catalog_revision"]) != Str(head["catalog_revision"]);
         bool limitedCoverage = Str(baseline["inventory_scope"]) != "full" || Str(head["inventory_scope"]) != "full";
+        bool sameInventory = !catalogChanged && Str(baseline["source_fingerprint"]) == Str(head["source_fingerprint"]) &&
+            Str(baseline["inventory_fingerprint"]) == Str(head["inventory_fingerprint"]);
         var matched = new HashSet<string>(StringComparer.Ordinal);
         var work = new List<string>();
         var results = new JsonArray();
@@ -175,11 +177,13 @@ internal static partial class ReviewBundles
             var candidates = oldSubjects[key].ToArray();
             var reasons = new List<string>();
             JsonObject? prior = null, observed = null;
-            if (Str(subject["continuity"]) == "ambiguous" || currentSubjects[key] > 1 || candidates.Length > 1 ||
+            var exact = sameInventory ? oldIds.GetValueOrDefault(id) : null;
+            if (Str(exact?["subject_key"]) == key) candidates = [exact!];
+            else if (Str(subject["continuity"]) == "ambiguous" || currentSubjects[key] > 1 || candidates.Length > 1 ||
                 candidates.Any(r => Str(r["continuity"]) == "ambiguous"))
                 reasons.Add("subject_binding_ambiguous");
-            else if (candidates.Length == 0) reasons.Add(oldIds.Contains(id) ? "subject_binding_changed" : "new_or_unmatched_review");
-            else
+            else if (candidates.Length == 0) reasons.Add(oldIds.ContainsKey(id) ? "subject_binding_changed" : "new_or_unmatched_review");
+            if (reasons.Count == 0)
             {
                 var candidate = candidates[0];
                 if (Str(baseline["source_fingerprint"]) != Str(head["source_fingerprint"]) &&

@@ -135,6 +135,15 @@ Restore into a fresh persistent project with the same repository identity, repos
 
 On the matching snapshot, `case-open` builds an inventory from archived source questions. Use its returned project run for subsequent work. Changed checkouts retain history and flag stale references for reassessment.
 
+New case exports include retained dependency observations for finished batches on the exported source snapshot. After restore, the original `review-delta` baseline file works with the restored store. The baseline file supplies the original review inventory and review premises, and the case supplies the retained comparison evidence. An older archive without those observations can still restore review history and threat models.
+
+Build selected bundles from the restored project run to recover archived claim-proof requirements. Reusing these requirements needs the original source and matching review identity. Supply `--claim-proof` for a newly established proof selection when the source, inventory, or archived proof availability changes.
+
+```bash
+appsectarium investigate review-bundles --project-run ../restored-questions/project-run.json \
+  --review-ids ID --output ../restored-bundles
+```
+
 ## Record a source fact or share review context
 
 Use `memory knowledge-put --source-root ROOT --inventory DIR --input FILE` to record an attributed assertion, inference, or source observation. The input includes `key`, `author`, `origin`, and `statement`. Cite inventory paths in `source_paths` for a source observation. The receipt identifies the new revision and affected reviews. Supply `parent_revision` when updating an item. Read its history with `memory knowledge-list --history true`, or withdraw a revision with `memory knowledge-withdraw --item ID --author NAME --expected-revision ID`. Use the same source root and inventory for each command. All accept `--store FILE`.

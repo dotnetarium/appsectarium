@@ -8,7 +8,7 @@ namespace Appsectarium;
 internal readonly record struct BundleOptions(
     string? Inventory = null, string[]? ReviewIds = null, string? Ledger = null,
     string? RepositoryKey = null, string? SourceRepositoryKey = null,
-    string? ScopeLabel = null, string? Project = null, string? Revision = null, string? ClaimProof = null);
+    string? ScopeLabel = null, string? Project = null, string? Revision = null, string? ClaimProof = null, string? ProjectRun = null);
 
 internal static partial class ReviewBundles
 {
@@ -44,14 +44,24 @@ internal static partial class ReviewBundles
     public static JsonObject BuildRun(string root, string output, int context, bool material, int bytes, int count, int? total, BundleOptions options, TextWriter? timings)
     {
         Require(bytes is >= 16384 and <= 4194304 && count is >= 1 and <= 100 && total is null or >= 1 and <= 10000, "Invalid review bundle byte, item or run limit");
+        JsonObject? boundProject = null;
+        if (options.ProjectRun is {} projectRun)
+        {
+            Require(root == "." && options.Inventory == null, "--project-run supplies the review bundle source root and inventory");
+            boundProject = ProjectReceipt.Resolve(projectRun);
+            root = Str(boundProject["source_root"])!;
+            options = options with { Inventory = Str(boundProject["inventory"])! };
+        }
         var profile = timings == null ? null : new ReviewBuildProfile();
         var selection = SelectJobReviews(root, options, total);
+        if (boundProject != null) Require(selection!.Fingerprint == Str(boundProject["inventory_fingerprint"]), "Review bundle inventory differs from its project receipt");
         if (selection != null) profile?.Finish("inventory_validation");
         var job = BuildJobs(root, null, 0, context, material, options.RepositoryKey,
             options.SourceRepositoryKey, false, out string source, selection, profile);
         long jobsMs = profile?.ElapsedMilliseconds ?? 0;
         var items = Objects(job["reviews"]).Concat(Objects(job["observation_reviews"])).Select(BundleReview).ToArray();
         if (options.ClaimProof != null) AttachClaimProof(root, options.ClaimProof, items);
+        if (boundProject != null) AttachRestoredClaimProof(root, boundProject, selection!, items);
         var deferred = new HashSet<string>();
         if (total is int cap && cap < items.Length)
         {

@@ -647,6 +647,24 @@
     },
     "ReviewConfidence": {"enum": ["high", "medium", "low"]},
     "ReviewDecision": {"enum": ["issue", "not_issue", "needs_review"]},
+    "ClaimProof": {
+      "type": "object",
+      "properties": {
+        "governing_conditions": {"type": "array", "items": {"$ref": "#/$defs/ClaimProofRange"}},
+        "deciding_operations": {"type": "array", "items": {"$ref": "#/$defs/ClaimProofRange"}}
+      },
+      "required": ["governing_conditions", "deciding_operations"],
+      "additionalProperties": false
+    },
+    "ClaimProofRange": {
+      "type": "object",
+      "properties": {
+        "location": {"$ref": "#/$defs/Location"},
+        "source_sha256": {"type": "string"}
+      },
+      "required": ["location", "source_sha256"],
+      "additionalProperties": false
+    },
     "ReviewDecisionRecord": {
       "type": "object",
       "properties": {
@@ -662,6 +680,8 @@
         "response_fingerprint": {"type": "string"},
         "native_evidence": {"type": "array", "items": {"$ref": "#/$defs/CandidateEvidence"}},
         "native_flows": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/SecurityPathStep"}}},
+        "claim_proof": {"anyOf": [{"$ref": "#/$defs/ClaimProof"}, {"type": "null"}], "default": null, "x-omit-default": true},
+        "claim_proof_not_requested": {"type": "boolean", "default": false, "x-omit-default": true},
         "response": {"$ref": "#/$defs/PathReviewTriageResult"}
       },
       "required": [

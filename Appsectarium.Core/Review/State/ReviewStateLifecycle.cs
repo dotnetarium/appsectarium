@@ -55,12 +55,23 @@ internal static partial class ReviewBundles
         private static string String(JsonNode node, string field) => Str(node[field]) ?? throw new InvalidDataException($"Missing journal field {field}");
         private static ulong Number(JsonNode node, string field) => Num(node[field]) ?? throw new InvalidDataException($"Missing journal count {field}");
         private static JsonObject Object(JsonNode node, string field) => node[field] as JsonObject ?? throw new InvalidDataException($"Missing journal object {field}");
-        private static string Subject(JsonNode identity, JsonNode? context, JsonNode? deployment) => deployment == null
+        internal static string Subject(JsonNode identity, JsonNode? context, JsonNode? deployment) => deployment == null
             ? IdentityHash("mehscanStateSubject/v1", new JsonArray(Copy(identity["subject_key"]), Copy(context)))
             : IdentityHash("mehscanStateSubject/v2", new JsonArray(Copy(identity["subject_key"]), Copy(context), Copy(deployment)));
 
         private static string ScopedDecision(string id, JsonNode? deployment) => deployment == null ? id :
             IdentityHash("mehscanScopedDecision/v1", new JsonArray((JsonNode)id, Copy(deployment)));
+
+        private static bool SameDecision(JsonNode existing, JsonObject incoming)
+        {
+            if (JsonNode.DeepEquals(existing, incoming)) return true;
+            bool hasExistingProof = HasRecordedClaimProof(existing), hasIncomingProof = HasRecordedClaimProof(incoming);
+            if (hasExistingProof == hasIncomingProof) return false;
+            var withProof = (hasExistingProof ? existing : incoming).DeepClone().AsObject();
+            withProof.Remove("claim_proof");
+            withProof.Remove("claim_proof_not_requested");
+            return JsonNode.DeepEquals(withProof, hasExistingProof ? incoming : existing);
+        }
 
         internal bool IsOwned(string key, JsonObject command, JsonObject result)
         {
@@ -184,7 +195,7 @@ internal static partial class ReviewBundles
                 Require(attempt.InFastScope(review), "Response includes reviews outside the Fast nominations");
                 Require(new[] { "repository", "assessment_context", "source_fingerprint", "inventory_input_fingerprint" }.All(k => JsonNode.DeepEquals(record[k], binding[k])) &&
                     record["identity"] != null && JsonNode.DeepEquals(record["identity"], binding["subjects"]?[review]), "Decision differs from the active source or inventory");
-                Require(incoming.TryAdd(id, record) && (stream.Decisions[id] == null || JsonNode.DeepEquals(stream.Decisions[id], record)), "Conflicting or duplicate immutable decision");
+                Require(incoming.TryAdd(id, record) && (stream.Decisions[id] is not {} existing || SameDecision(existing, record)), "Conflicting or duplicate immutable decision");
             }
             var assignment = CompleteAssignment(stream, cmd);
             var replaced = new HashSet<string>(StringComparer.Ordinal);
@@ -213,7 +224,8 @@ internal static partial class ReviewBundles
                     heads.Add(id);
                 }
                 stream.DecisionScopes.Add(scoped);
-                if (!stream.Decisions.ContainsKey(id)) stream.Decisions.Add(id, Copy(record));
+                if (stream.Decisions[id] is not {} previous || HasRecordedClaimProof(record) && !HasRecordedClaimProof(previous))
+                    stream.Decisions[id] = Copy(record);
                 attempt.Admissions.Add(id);
             }
             string generation = attempt.Generation.ToString(CultureInfo.InvariantCulture);

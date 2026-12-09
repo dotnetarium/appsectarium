@@ -10,6 +10,8 @@ internal static partial class ReviewBundles
     private const string ClaimProofBundlePrefix = "review-bundle-proof-";
     private static readonly string[] ClaimProofRoles = ["governing_conditions", "deciding_operations"];
 
+    private static bool HasRecordedClaimProof(JsonNode record) => record["claim_proof"] != null || Flag(record["claim_proof_not_requested"]);
+
     private sealed class ClaimProofSources(string root)
     {
         private readonly Dictionary<string, (SourceText Source, string Digest)> files = new(StringComparer.Ordinal);
@@ -73,6 +75,58 @@ internal static partial class ReviewBundles
             var (source, digest) = sources.Read(location.Path);
             CheckProofLocation(source, location);
             return new() { ["location"] = JsonSerializer.SerializeToNode(location, OutputContext.Default.Location), ["source_sha256"] = digest };
+        }
+    }
+
+    private static void AttachRestoredClaimProof(string root, JsonObject project, JobSelection selection, BundleItem[] items)
+    {
+        if (Str(project["memory"]?["reason"]) == "temporary_mode") return;
+        var snapshot = CaptureSources(root, selection.Cache, selection.Fingerprint);
+        using var memory = new MemoryReadScope();
+        string? store = Str(project["memory_store"]);
+        memory.Guard = LockKnowledgeStore(root, snapshot.Repository, ref store);
+        if (!File.Exists(store)) return;
+        memory.Open(store!);
+        string? deployment = Str(project["deployment"]);
+        var history = ReadCaseHistory(memory.Command!, snapshot.RepositoryId, Str(project["stream"])!, deployment);
+        if (history == null) return;
+
+        var saved = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+        foreach (var segment in Objects(history["review_history"]))
+            foreach (var attempt in Objects(segment["attempts"]).Where(a => Str(a["binding"]?["deployment"]) == deployment))
+                foreach (string id in Words(attempt, "admissions"))
+                {
+                    var decision = segment["decisions"]![id]!;
+                    if (Str(decision["bundle_fingerprint"])?.StartsWith(ClaimProofBundlePrefix, StringComparison.Ordinal) == true &&
+                        !Flag(decision["claim_proof_not_requested"]))
+                        saved[Str(decision["response"]!["review_id"])!] = decision;
+                }
+
+        var sources = new ClaimProofSources(root);
+        foreach (var item in items)
+        {
+            if (item.Review["claim_proof"] != null || !saved.TryGetValue(item.Id, out var decision)) continue;
+            Require(decision["claim_proof"] is JsonObject, $"Restored proof requirements unavailable for {item.Id}. Supply --claim-proof for this review");
+            var subject = selection.Cache["identity_catalog"]!["subjects"]![item.Id];
+            Require(Str(decision["source_fingerprint"]) == snapshot.Source &&
+                Str(decision["inventory_input_fingerprint"]) == snapshot.Inventory && JsonNode.DeepEquals(subject, decision["identity"]),
+                $"Restored claim proof has a different source or inventory for {item.Id}. Supply --claim-proof for this review");
+            var proof = decision["claim_proof"]!;
+            foreach (string role in ClaimProofRoles)
+            {
+                var ranges = Objects(proof[role]).ToArray();
+                Require(ranges.Length is > 0 and <= 33, $"Invalid restored claim proof for {item.Id}");
+                foreach (var range in ranges)
+                {
+                    var location = ReadProofLocation(range["location"]!);
+                    var (source, digest) = sources.Read(location.Path);
+                    Require(digest == Str(range["source_sha256"]), $"Restored claim proof source changed for {item.Id}: {location.Path}");
+                    CheckProofLocation(source, location);
+                }
+            }
+            Require(Objects(proof["deciding_operations"]).Any(r => JsonNode.DeepEquals(r["location"], item.Anchor["location"])),
+                $"Restored claim proof does not bind the selected operation for {item.Id}");
+            item.Review["claim_proof"] = Copy(proof);
         }
     }
 
