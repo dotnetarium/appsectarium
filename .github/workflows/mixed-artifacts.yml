@@ -1,0 +1,19 @@
+name: Build mixed Appsectarium artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_apple_silicon:
+        description: Run the native Apple Silicon tests when a runner is available
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      macos_jit: true
+      verify_apple_silicon: ${{ inputs.verify_apple_silicon }}

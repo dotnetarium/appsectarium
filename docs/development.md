@@ -24,6 +24,14 @@ Keep the native filesystem and SQLite libraries beside the executable. The CMake
 
 Maintainers can regenerate the checked-in grammar archives with `python3 native/vendor/refresh.py`. It downloads C files and headers from the pinned upstream revisions and verifies them against `native/vendor/packages.lock`. [Build workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/build-and-test.yml) · [Test projects](https://github.com/dotnetarium/appsectarium/blob/main/tests/README.md)
 
+## Build release candidates with macOS JIT
+
+The standard release builds Native AOT for Linux, Windows, Intel macOS, and Apple Silicon. Both Mac binaries compile on Intel macOS. The release runs Apple Silicon tests on an Apple Silicon runner before attaching assets and submitting the single `appsectarium` package to NuGet. [Publish workflow](../.github/workflows/publish.yml)
+
+When Apple Silicon runners are unavailable, run **Build mixed Appsectarium artifacts** from the Actions tab. This manual workflow uses Native AOT on Linux and Windows and fully trimmed, self-contained JIT on both Mac architectures. Both Mac builds still need Intel macOS runners. Download the combined Mac ZIP from `appsectarium-macos-jit`, the other standalone ZIPs from `appsectarium-preview-<rid>`, or the single NuGet bundle from `appsectarium-dotnet-tool`. These are CI artifacts for local install and testing. [Mixed artifacts workflow](../.github/workflows/mixed-artifacts.yml)
+
+The fallback checks the cross-built ARM64 libraries and runs the ZIP and tool smoke tests on Intel macOS. Enable **Run the native Apple Silicon tests when a runner is available** to run the ARM64 solution, standalone ZIP, and tool tests on Apple Silicon.
+
 ## Find the implementation
 
 | Location | Responsibility |

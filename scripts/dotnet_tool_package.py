@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +124,44 @@ def pack(archives, output, expected_tag):
         output.mkdir(parents=True, exist_ok=True)
         publish_artifact(package, output)
     return output / package.name
+
+
+def combine_macos_archives(archives, output, version):
+    if re.fullmatch(VERSION, version) is None:
+        raise ValueError("Expected a version in MAJOR.MINOR.PATCH format")
+    name = f"appsectarium-v{version}-macos-jit.zip"
+    with tempfile.TemporaryDirectory(prefix="appsectarium-macos-zip-") as temporary:
+        work = Path(temporary)
+        stage = work / "payload"
+        for rid in ("osx-x64", "osx-arm64"):
+            target = stage / rid
+            extract_archive(archives / archive_name(rid, version), target, rid, version)
+            if not (target / "libcoreclr.dylib").is_file():
+                raise ValueError(f"Expected a self-contained JIT archive for {rid}")
+            (target / "appsectarium").chmod(0o755)
+
+        launcher = stage / "appsectarium"
+        launcher.write_text(
+            """#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$(uname -m)" in
+  x86_64) rid=osx-x64 ;;
+  arm64) rid=osx-arm64 ;;
+  *) printf '%s\\n' 'Unsupported macOS architecture' >&2; exit 1 ;;
+esac
+exec "$root/$rid/appsectarium" "$@"
+""",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        with ZipFile(work / name, "w", compression=ZIP_DEFLATED) as archive:
+            for path in sorted(stage.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(stage))
+        output.mkdir(parents=True, exist_ok=True)
+        publish_artifact(work / name, output)
+    return output / name
 
 
 def pack_payloads(work, stage, version):
@@ -274,6 +312,10 @@ if __name__ == "__main__":
     pack_parser.add_argument("--archives", type=Path, required=True)
     pack_parser.add_argument("--output", type=Path, required=True)
     pack_parser.add_argument("--tag", default="")
+    macos_zip_parser = subcommands.add_parser("macos-zip")
+    macos_zip_parser.add_argument("--archives", type=Path, required=True)
+    macos_zip_parser.add_argument("--output", type=Path, required=True)
+    macos_zip_parser.add_argument("--version", required=True)
     smoke_parser = subcommands.add_parser("smoke")
     smoke_parser.add_argument("package", type=Path)
     smoke_parser.add_argument("--rid", choices=TARGETS, required=True)
@@ -288,6 +330,8 @@ if __name__ == "__main__":
         match args.command:
             case "pack":
                 print(pack(args.archives.resolve(), args.output.resolve(), args.tag))
+            case "macos-zip":
+                print(combine_macos_archives(args.archives.resolve(), args.output.resolve(), args.version))
             case "smoke":
                 smoke_package(args.package.resolve(), args.rid)
             case "smoke-published":
