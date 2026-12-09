@@ -29,7 +29,22 @@ JavaScript, TypeScript, and TSX direct arguments of a uniquely identified call c
 
 Use the model to record who can cross a trust boundary, what they can reach, and which checks establish the controls. A useful check names a specific flow and asks one question a reviewer can settle. For an account update, you might record the authenticated caller, the route, the account record, and the write. A check asks whether every handler verifies ownership before it writes. Cite the deciding condition and the operation it controls. If managed gateway policy matters, bind the check to that deployment and attach the relevant configuration evidence.
 
-A named Comprehensive continuation can create or update the model as it works. Give the packaged reviewer the expanded `--work-plan` and `--threat-model MODEL.json`. Keep the work-plan ID and question on each investigated flow and check. Cite exclusions and name the missing facts for deferred checks. A checkpoint carries forward earlier flows and checks. Its close receipt pins the exact model ID and revision under `result.threat_model`, even when the review has zero native assessments. [Continue a review](review-cli.md#continue-from-a-saved-close)
+### Checkpoint a Comprehensive review
+
+Use a persistent project. Expand an open Value plan for upfront Comprehensive or continue from the latest eligible Value close. Use the current `state work` package to bind the first model checkpoint. This workflow also applies when there are zero native assessments. [Expand an open plan](review-cli.md#expand-an-open-value-plan) · [Continue from a saved close](review-cli.md#continue-from-a-saved-close)
+
+Prepare a model using the [threat-model schema](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Contracts/threat-model.schema.json). Get the repository key from `payload.repository.repository_key` in the work package and set `source_revision` to the `source_fingerprint` from `memory snapshot` on that inventory. Set `origin.kind` to `comprehensive_follow_up`, `origin.run_id` to the current attempt ID, and `origin.plan_id` to `payload.plan_id`. For in-place expansion, `origin.parent_attempt_id` is the same attempt. For a closed review continuation, use the parent attempt ID from `state history`, including the Fast attempt if its close supplied the handoff.
+
+```sh
+appsectarium state model-checkpoint --project-run "$PROJECT" --claim "$CLAIM" \
+  --input "$RUN/model.json" --operation-key "$CHECKPOINT_KEY"
+```
+
+Start with `scope.state` set to `planned` and a null `parent_revision`. Add checkpoints as checks are settled. Keep previous flows and check IDs, and link each new revision to its predecessor with a new `origin.checkpoint_id`. Cite applicable evidence for answers and exclusions. Before the `finished` checkpoint, give unfinished checks a disposition with the specific missing fact or reason for deferral. Resume with `state status` and retry the same write with its original key and input.
+
+The close receipt pins the exact model ID and revision under `result.threat_model`. Read that original model through the Comprehensive receipt or with `memory model-list --model ID --revision REV`. A later Fast close describes its own selected decisions. Keep the Comprehensive receipt to report the model and its pending checks after the audit.
+
+For an explicitly requested worker continuation, supply the expanded `--work-plan` and `--threat-model MODEL.json`. Keep the work-plan ID and question on each investigated flow and check. The modeled worker continuation uses a separate invocation from an audit.
 
 ### Import or update a model
 

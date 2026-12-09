@@ -46,6 +46,36 @@ internal sealed class ReviewOperationIdentity
 
     public string? LineFingerprint(int line) => lineHashes.Value.GetValueOrDefault(line);
 
+    internal (string Side, int Start, int End)? EnclosingIfBranch(Location location, bool lineCitation)
+    {
+        if (language != Language.Csharp && !JavaScriptAnalysis.Supports(language)) return null;
+        int start = location.Start.ByteOffset, end = location.End.ByteOffset;
+        if (start < 0 || end > source.Length || start >= end) return null;
+        if (lineCitation)
+        {
+            while (start < end && SourceWhitespace(source[start])) start++;
+            while (end > start && SourceWhitespace(source[end - 1])) end--;
+        }
+        if (start == end || syntax.Value is not {} tree || !nodes.TryGetValue((start, end), out int node) ||
+            !tree[node].Named || tree[node].Extra) return null;
+
+        for (int parent = node; parent >= 0; parent = tree[parent].Parent)
+        {
+            string kind = tree.KindName(parent);
+            if (Owns(kind) || kind is "constructor_declaration" or "accessor_declaration" or "class_body") return null;
+            if (kind != "if_statement") continue;
+            bool then = Contains(tree.Field(parent, "consequence"));
+            if (!then && !Contains(tree.Field(parent, "alternative"))) return null;
+            int condition = tree.Field(parent, "condition");
+            return condition >= 0 && tree[condition].Named && tree[condition].Start < tree[condition].End
+                ? (then ? "then" : "else", tree[condition].Start, tree[condition].End) : null;
+        }
+        return null;
+
+        bool Contains(int child) => child >= 0 && tree[child].Start <= start && tree[child].End >= end;
+        static bool SourceWhitespace(byte value) => value is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n';
+    }
+
     internal int? CallArgumentPosition(Location argument, Location sink)
     {
         if (language is not (Language.Javascript or Language.Typescript or Language.Tsx) ||

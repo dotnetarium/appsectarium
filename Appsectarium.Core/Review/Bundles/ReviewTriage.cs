@@ -28,7 +28,9 @@ internal static partial class ReviewBundles
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 128, AllowDuplicateProperties = false });
         var raw = document.RootElement;
         bool isPath = Text(raw, "review_kind") == "security_path";
-        return FindingContract.ReadReview(raw, isPath ? "PathBundle" : "ObservationBundle");
+        var bundle = FindingContract.ReadReview(raw, isPath ? "PathBundle" : "ObservationBundle");
+        ValidateClaimProofFingerprint(bundle);
+        return bundle;
     }
 
     private static BoundRequest BindRequest(JsonObject bundle)
@@ -229,6 +231,7 @@ internal static partial class ReviewBundles
             "Response schema or bundle fingerprint mismatch");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         int issues = 0, dismissed = 0, open = 0;
+        ClaimProofSources? proofSources = null;
         var results = Objects(responses["results"]).ToArray();
         foreach (var result in results)
         {
@@ -238,6 +241,11 @@ internal static partial class ReviewBundles
             string decision = Str(result["decision"])!;
             ValidateVerdict(result, decision);
             ValidateTrace(result, request.Reviews[id], decision);
+            if (decision != "needs_review" && request.Reviews[id]["claim_proof"] is {} proof)
+            {
+                if (root != null) proofSources ??= new(BoundRoot(root));
+                CheckClaimProof(result, proof, proofSources);
+            }
             switch (decision) { case "issue": issues++; break; case "not_issue": dismissed++; break; default: open++; break; }
         }
         Require(seen.Count == request.Anchors.Count, "Incomplete review bundle response");

@@ -48,6 +48,42 @@
       "required": ["path", "start_line", "end_line"],
       "additionalProperties": false
     },
+    "ClaimProofSelection": {
+      "type": "object",
+      "properties": {
+        "reviews": {"type": "array", "items": {"$ref": "#/$defs/ClaimProofSelectionEntry"}}
+      },
+      "required": ["reviews"],
+      "additionalProperties": false
+    },
+    "ClaimProofSelectionEntry": {
+      "type": "object",
+      "properties": {
+        "review_id": {"type": "string"},
+        "governing_conditions": {"type": "array", "items": {"$ref": "#/$defs/BriefSourceRef"}, "default": []},
+        "deciding_operations": {"type": "array", "items": {"$ref": "#/$defs/BriefSourceRef"}, "default": []}
+      },
+      "required": ["review_id"],
+      "additionalProperties": false
+    },
+    "ClaimProof": {
+      "type": "object",
+      "properties": {
+        "governing_conditions": {"type": "array", "items": {"$ref": "#/$defs/ClaimProofRange"}},
+        "deciding_operations": {"type": "array", "items": {"$ref": "#/$defs/ClaimProofRange"}}
+      },
+      "required": ["governing_conditions", "deciding_operations"],
+      "additionalProperties": false
+    },
+    "ClaimProofRange": {
+      "type": "object",
+      "properties": {
+        "location": {"$ref": "finding-report.schema.json#/$defs/Location"},
+        "source_sha256": {"type": "string"}
+      },
+      "required": ["location", "source_sha256"],
+      "additionalProperties": false
+    },
     "Candidate": {
       "type": "object",
       "properties": {
@@ -135,6 +171,7 @@
         "decision_facts": {"$ref": "#/$defs/ReviewDecisionFacts", "default": {}},
         "investigation": {"$ref": "#/$defs/ReviewInvestigationPlan", "default": {"readiness": "assessment"}},
         "facts": {"type": "array", "items": {"$ref": "#/$defs/ReviewNeighborhoodFact"}},
+        "claim_proof": {"anyOf": [{"$ref": "#/$defs/ClaimProof"}, {"type": "null"}], "default": null, "x-omit-default": true},
         "open_questions": {"type": "array", "items": {"type": "string"}},
         "context_truncated": {"type": "boolean", "default": false},
         "truncation": {"$ref": "#/$defs/ReviewContextTruncation", "default": {"occurred": false, "decision_critical": false}}
@@ -199,6 +236,7 @@
         "decision_facts": {"$ref": "#/$defs/ReviewDecisionFacts", "default": {}},
         "investigation": {"$ref": "#/$defs/ReviewInvestigationPlan", "default": {"readiness": "assessment"}},
         "facts": {"type": "array", "items": {"$ref": "#/$defs/ReviewNeighborhoodFact"}},
+        "claim_proof": {"anyOf": [{"$ref": "#/$defs/ClaimProof"}, {"type": "null"}], "default": null, "x-omit-default": true},
         "open_questions": {"type": "array", "items": {"type": "string"}, "default": [], "x-omit-default": true},
         "context_truncated": {"type": "boolean", "default": false},
         "truncation": {"$ref": "#/$defs/ReviewContextTruncation", "default": {"occurred": false, "decision_critical": false}}

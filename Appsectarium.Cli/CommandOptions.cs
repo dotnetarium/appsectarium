@@ -41,7 +41,7 @@ internal static partial class Program
         SourceRepositoryKey: options.GetValueOrDefault("--source-repository-key"),
         ScopeLabel: options.GetValueOrDefault("--scope-label"),
         Project: options.GetValueOrDefault("--project"),
-        Revision: options.GetValueOrDefault("--revision"));
+        Revision: options.GetValueOrDefault("--revision"), ClaimProof: options.GetValueOrDefault("--claim-proof"));
 
     private static InventoryQuery ReadInventoryQuery(Dictionary<string, string> options)
     {
@@ -111,7 +111,7 @@ internal static partial class Program
         "project-prepare" => ["--config", "--output", "--stream", "--base", "--artifact", "--pull", "--base-inventory", "--memory-mode", "--deployment", "--syntax-cache"],
         "project-bind" => ["--source-root", "--inventory", "--stream", "--store", "--memory-store", "--memory-mode", "--deployment"],
         "project-resolve" => ["--project-run"],
-        "review-bundles" => ["--context-lines", "--max-bytes", "--max-reviews", "--max-total-reviews", "--output", "--inventory", "--review-ids", "--ledger", "--timings", "--include-review-material", "--repository-key", "--source-repository-key", "--scope-label", "--project", "--revision"],
+        "review-bundles" => ["--context-lines", "--max-bytes", "--max-reviews", "--max-total-reviews", "--output", "--inventory", "--review-ids", "--ledger", "--timings", "--include-review-material", "--repository-key", "--source-repository-key", "--scope-label", "--project", "--revision", "--claim-proof"],
         "review-jobs" or "review-tasks" => ["--context-lines", "--limit", "--offset", "--include-review-material", "--repository-key", "--source-repository-key"],
         "review-ledger" => ["--inventory", "--history", "--output"],
         "review-inventory-list" => ["--inventory", "--ledger", "--selection", "--capability", "--cwe", "--path-prefix",

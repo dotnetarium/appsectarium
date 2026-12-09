@@ -15,7 +15,7 @@ internal static partial class ReviewBundles
     private static partial int SyncStateDirectory(string path);
 
     private static JsonObject Journal(string store, string key, bool history, string? operation = null, JsonObject? command = null, Action<LocalReviewState>? validate = null,
-        Func<LocalReviewState, JsonObject>? project = null, ulong? through = null)
+        Func<LocalReviewState, JsonObject>? project = null, ulong? through = null, bool allowMissing = false)
     {
         const long limit = 512L << 20;
         bool write = command != null, create = Str(command?["kind"]) == "claim";
@@ -23,6 +23,11 @@ internal static partial class ReviewBundles
         if (create) PrivateDirectory(store);
         string path = Path.Combine(store, "transactions.jsonl");
         var kind = ChangedPaths.Kind(path);
+        if (allowMissing && kind == PathKind.Missing)
+        {
+            Require(ChangedPaths.Kind(store) is PathKind.Missing or PathKind.Directory, "Expected a state journal directory");
+            return project!(new LocalReviewState());
+        }
         Require(kind == PathKind.File || create && kind == PathKind.Missing, "Expected a regular state journal file");
         var access = write ? FileAccess.ReadWrite : FileAccess.Read;
         using var handle = LockHandle(OperatingSystem.IsWindows() ?

@@ -1,8 +1,149 @@
 diff --git a/scripts/test-installed-review.py b/scripts/test-installed-review.py
-index 652eb89b9018b65b9a18963140b042be450b6260..470783cbbc19402ac43526936505783ef3459504 100644
+index 652eb89..5432055 100644
 --- a/scripts/test-installed-review.py
 +++ b/scripts/test-installed-review.py
-@@ -147,14 +147,14 @@ def main():
+@@ -1,5 +1,6 @@
+ """Exercise the extracted package's worker and invoking-session workflow."""
+ import argparse
++from hashlib import sha256
+ import json
+ import os
+ from pathlib import Path
+@@ -67,7 +68,7 @@ def check_host_review(native, finalize, save, base, source):
+     native("investigate", "review-inventory", source, "--repository-key", "test:installed-package",
+            "--output", inventory)
+     project = native("project", "bind", "--source-root", source, "--inventory", inventory,
+-                     "--stream", "host-session", "--memory-mode", "temporary")["project_run"]
++                     "--stream", "host-session", "--memory-store", base / "host-memory.db")["project_run"]
+     claim = base / "host-claim.json"
+     save(claim, native("state", "claim", "--project-run", project, "--attempt-id", "host-value",
+                        "--expected-generation", "0", "--operation-key", "claim-host-value"))
+@@ -82,11 +83,16 @@ def check_host_review(native, finalize, save, base, source):
+     evidence = {"path": "app.js", "start_line": 1, "end_line": 1}
+     reviewer = "host-session/deterministic"
+
+-    def close(lane, bundles, key, work=None):
++    def close(lane, bundles, key, work=None, supersessions=None):
+         work_file = base / (key + "-work.json")
+         save(work_file, work if work is not None else native("state", "work", *lane))
++        extra = []
++        if supersessions is not None:
++            links = base / (key + "-supersessions.json")
++            save(links, supersessions)
++            extra = ["--supersessions", links]
+         record = native("state", "record", *lane, "--work-package", work_file, "--run", bundles,
+-                        "--reviewer", reviewer, "--operation-key", "record-" + key)
++                        "--reviewer", reviewer, *extra, "--operation-key", "record-" + key)
+         receipt = base / (key + "-close.json")
+         save(receipt, native("state", "end", "--project-run", record["project_run"], *lane[2:],
+                              "--status", "finished", "--operation-key", "close-" + key))
+@@ -116,29 +122,89 @@ def check_host_review(native, finalize, save, base, source):
+     ids = work["payload"]["review_ids"]
+     assert work["payload"]["policy"] == "comprehensive" and work["payload"].get("runtime") is None
+     assert set(initial_ids).issubset(ids) and not work["payload"]["deferred_review_ids"]
+-    bundles = bundle(ids, "host-comprehensive")
++    model_path = base / "host-model.json"
++    snapshot = native("memory", "snapshot", "--source-root", source, "--inventory", inventory)
++    model = {
++        "schema_version": 1, "repository_key": "test:installed-package",
++        "source_revision": snapshot["source_fingerprint"], "model_id": "host-model",
++        "revision": "r1", "parent_revision": None,
++        "origin": {"kind": "comprehensive_follow_up", "author": reviewer, "run_id": "host-comprehensive",
++                   "parent_attempt_id": "host-value", "plan_id": work["payload"]["plan_id"],
++                   "checkpoint_id": "planned"},
++        "scope": {"description": "Synthetic host review", "state": "planned", "deployment": None,
++                  "stop_reason": None, "coverage_limits": ["Deployment policy is outside this fixture."]},
++        "flows": [{"id": "flow", "entry_point": "app.js", "actor": None, "authority": None,
++                   "data": [], "trust_boundary": None, "protected_effect": "Deployment policy",
++                   "expected_control": "The bound policy applies", "assumptions": [],
++                   "members": [{"site_id": "app.js", "evidence_ids": ["source"], "exception": None}],
++                   "disposition": "investigate", "reason": "Retain a pending named obligation.",
++                   "evidence_ids": ["source"], "check_ids": ["policy"], "reopen_when": "Policy is supplied."}],
++        "checks": [{"id": "policy", "revision": "policy-1", "parent_revision": None,
++                    "kind": "review_question", "question": "Which policy applies to this operation?",
++                    "deployment": None, "status": "unstarted", "answer": None, "missing_fact": None,
++                    "evidence_ids": ["source"], "review_ids": []}],
++        "evidence": [{"id": "source", "artifact": "source", "path": "app.js", "first_line": 1,
++                      "last_line": 1, "sha256": sha256((source / "app.js").read_bytes()).hexdigest(),
++                      "statement": "Source anchor for the modeled operation.", "deployment": None}],
++    }
++    save(model_path, model)
++    native("state", "model-checkpoint", *lane, "--input", model_path, "--operation-key", "host-model-plan")
++    assert native("state", "status", "--project-run", project)["threat_model"]["pending_check_ids"] == ["policy"]
+     journals = base / "host-journals"
+     journals.mkdir()
+-    manifest = json.loads((bundles / "manifest.json").read_text(encoding="utf-8"))
+-    for entry in manifest["bundles"]:
+-        filename = entry["filename"]
+-        draft = base / "host-draft.json"
+-        save(draft, {"results": [{"review_id": value, "decision": "needs_review", "confidence": "low",
+-                                 "summary": "The caller contract still needs confirmation.",
+-                                 "reason": "The operation receives caller-supplied input.",
+-                                 "checks": ["Resolve the caller contract."], "evidence": [evidence]}
+-                                for value in entry["review_ids"]]})
+-        finalize("investigate", "review-bundle-finalize", "--bundle", bundles / "requests" / filename,
+-                 "--draft", draft, "--journal-dir", journals, "--source-root", source,
+-                 "--output", bundles / "responses" / filename)
++
++    def assess(bundles, decision, summary, checks):
++        manifest = json.loads((bundles / "manifest.json").read_text(encoding="utf-8"))
++        for entry in manifest["bundles"]:
++            filename = entry["filename"]
++            draft = base / "host-draft.json"
++            save(draft, {"results": [{"review_id": value, "decision": decision, "confidence": "low",
++                                     "summary": summary, "reason": "Synthetic fixture disposition.",
++                                     "checks": checks, "evidence": [evidence]} for value in entry["review_ids"]]})
++            finalize("investigate", "review-bundle-finalize", "--bundle", bundles / "requests" / filename,
++                     "--draft", draft, "--journal-dir", journals, "--source-root", source,
++                     "--output", bundles / "responses" / filename)
++
++    bundles = bundle(ids, "host-comprehensive")
++    assess(bundles, "needs_review", "The caller contract still needs confirmation.", ["Resolve the caller contract."])
++    model.update(revision="r2", parent_revision="r1")
++    model["origin"]["checkpoint_id"] = "finished"
++    model["scope"].update(state="finished", stop_reason="The applicable policy has yet to be supplied.")
++    model["checks"][0].update(revision="policy-2", parent_revision="policy-1", status="deferred",
++                               missing_fact="The applicable deployment policy.")
++    save(model_path, model)
++    native("state", "model-checkpoint", *lane, "--input", model_path, "--operation-key", "host-model-finish")
+     comprehensive = close(lane, bundles, "host-comprehensive", work)
++    comprehensive_bytes = comprehensive.read_bytes()
+     baseline = native("report", "--close-receipt", comprehensive)
+     assert baseline["summary"]["reviewed"] == len(ids)
++    assert not baseline["verification_complete"] and baseline["modeled_review"]["revision"] == "r2"
++    assert baseline["modeled_review"]["checks"][0]["status"] == "deferred"
++
++    nominated = ids[0]
+     audit_claim = base / "host-audit-claim.json"
+     save(audit_claim, native("state", "claim", "--close-receipt", comprehensive, "--attempt-id", "host-audit",
+-                             "--operation-key", "claim-host-audit"))
+-    audit = close(["--project-run", project, "--claim", audit_claim], bundles, "host-audit")
+-    assert native("report", "--close-receipt", audit)["decision_records"] == baseline["decision_records"]
++                             "--fast-review-ids", nominated, "--operation-key", "claim-host-audit"))
++    audit_lane = ["--project-run", project, "--claim", audit_claim]
++    audit_work = native("state", "work", *audit_lane)
++    assert audit_work["payload"]["review_ids"] == [nominated]
++    audit_bundles = bundle([nominated], "host-audit")
++    assess(audit_bundles, "not_issue", "The synthetic audit records its selected decision.", [])
++    child, = native("report", "--run", audit_bundles, "--source-root", source,
++                    "--reviewer", reviewer)["decision_records"]
++    audit = close(audit_lane, audit_bundles, "host-audit", audit_work, [{
++        "decision_id": child["decision_id"], "parents": audit_work["payload"]["expected_parents"][nominated],
++        "reason": "Synthetic audit outcome.",
++    }])
++    audit_status = native("state", "status", "--project-run", project)["completion"]
++    assert audit_status["audit_mode"] == "fast" and audit_status["selected_review_count"] == 1
++    assert not audit_status["missing_or_conflicting_review_ids"] and audit_status["verification_complete"]
++    audited = native("report", "--close-receipt", audit)
++    assert audited["verification_complete"] and audited["decision_records"] == [child]
++    assert comprehensive.read_bytes() == comprehensive_bytes
++    assert native("report", "--close-receipt", comprehensive) == baseline
++    retained = native("memory", "model-work", "--project-run", project, "--model", "host-model")
++    assert retained["checks"][0]["check_id"] == "policy" and retained["checks"][0]["status"] == "deferred"
+
+
+ def main():
+@@ -147,14 +213,14 @@ def main():
      package = parser.parse_args().package.resolve()
      manifest = json.loads((package / 'release-manifest.json').read_text(encoding='utf-8-sig'))
      validate_document_links(package, manifest['files'])
@@ -20,7 +161,7 @@ index 652eb89b9018b65b9a18963140b042be450b6260..470783cbbc19402ac43526936505783e
      def call(*args, cwd=None, failure_record=None):
          result = subprocess.run([str(value) for value in args], cwd=cwd, env=env,
              capture_output=True, text=True, encoding="utf-8", timeout=120)
-@@ -273,6 +273,8 @@ print(json.dumps(result))
+@@ -273,6 +339,8 @@ print(json.dumps(result))
          # build identity using the same behavior and version as the scanner.
          other_build = base / "other-build"
          shutil.copy2(scanner, other_build)
@@ -29,7 +170,7 @@ index 652eb89b9018b65b9a18963140b042be450b6260..470783cbbc19402ac43526936505783e
          with other_build.open("ab") as binary:
              binary.write(b"release smoke: different executable digest")
          journal = Path(json.loads(Path(first["project_run"]).read_text(encoding="utf-8"))["state_store"]) / "transactions.jsonl"
-@@ -280,7 +282,7 @@ print(json.dumps(result))
+@@ -280,7 +348,7 @@ print(json.dumps(result))
          refused = subprocess.run([other_build, "state", "claim", "--close-receipt", first_receipt,
                                    "--attempt-id", "audit", "--operation-key", "claim-audit"],
                                   env=env, capture_output=True, text=True, timeout=30)
@@ -38,7 +179,7 @@ index 652eb89b9018b65b9a18963140b042be450b6260..470783cbbc19402ac43526936505783e
          assert journal.read_bytes() == original, "incompatible receipt claim appended a transaction"
      second = base / "second-pass"
      audit_claim = base / "audit-claim.json"
-@@ -318,7 +320,7 @@ print(json.dumps(result))
+@@ -318,7 +386,7 @@ print(json.dumps(result))
      try:
          native("memory", "export", "--close-receipt", forged)
      except RuntimeError as error:
@@ -531,10 +672,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184c9d904b0 100644
+index b0b70f2..dd54af3 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,269 @@
+@@ -1,307 +1,290 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -736,32 +877,41 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184
 +   supported effect and reaching conditions. A proven local violation can
 +   remain conditional. For a dismissal, verify the control covers the exact
 +   actor, operand and branch, including the bound dependency when it decides
-+   the answer. Name missing deciding facts and keep adjacent weaknesses as
-+   their own questions.
++   the answer. Read the available deciding helper, caller or configuration
++   before leaving a question open. Name any fact still missing and keep
++   adjacent weaknesses as their own questions. Cite the original repository
++   path and source line numbers for each deciding excerpt.
 +   Follow the [bundle workflow](references/review-workflow.md) for exact IDs and
 +   [source review](references/source-review.md) for original-source assignments
 +   and new questions.
-+4. **Close and report.** Validate the evidence, record the reviewed bundles and
-+   exact check results, and close the returned project run with its matching
-+   private claim. Render and preserve the close receipt. Use the report's
-+   derived verification status and outstanding checks for completion. Report
-+   completed work, findings, serious gaps, unknown scope and
-+   available host usage. Mark unavailable token or cost totals as unknown.
-+   Apply user limits using the host's available usage data.
-+5. **Comprehensive follow-up, when requested.** Continue from the Value close
-+   receipt when applicable, on the same pinned source, in the same session and
-+   with the remaining allowance. Finish the scheduled Value and high-priority
-+   source work first. Use the [threat-model check](references/review-planning.md#threat-model-check)
-+   to expand the admitted scope systematically.
++4. **Close and report.** For upfront Comprehensive, do step 5 before sealing.
++   Check outstanding native and named work for a deciding fact worth reading
++   within the remaining allowance. Record the exact dispositions, including
++   any missing facts. Validate and admit the results, then close the returned
++   project run with its matching private claim. Render and preserve the receipt.
++   Report findings, coverage limits, open work, and the derived verification
++   status for that scope. Respect the host's available usage data and mark
++   unavailable token or cost totals as unknown.
++5. **Comprehensive, when requested.** Finish the scheduled Value-priority work
++   first. When requested up front, widen the active plan and continue under the
++   same claim. When widening a closed Value review, use the latest eligible
++   receipt, including a Fast close on that Value plan. Keep the pinned source,
++   applicable prior evidence, and remaining allowance. Use the
++   [threat-model check](references/review-planning.md#threat-model-check) to expand
++   coverage and [checkpoint the model](references/host-review.md#checkpoint-the-threat-model),
++   including runs with zero native IDs.
 +6. **Audit, when requested.** Use Fast for a bounded set of proof gaps and Full
 +   for an independent audit of every admitted decision in scope. Keep exact
 +   decision lineage and close the audit. See [follow-up and audit](#follow-up-and-audit).
 +
 +### Use retained evidence
 +
-+Default to [local review memory](../../docs/review-worker.md#capture-local-review-memory)
-+for persistent reviews. Use temporary memory for a one-shot run. Full standalone
-+inventories outside Git receive a local folder key. For a trusted extracted-source
++Default to [local review memory](../../docs/review-worker.md#capture-local-review-memory).
++Use temporary memory for a one-shot review without retained history.
++Comprehensive uses persistent memory to checkpoint its model. When the user
++requests temporary memory, keep the structured model with the run and state
++the retention limit. Full standalone inventories outside Git receive a local
++folder key. For a trusted extracted-source
 +configuration, use [staged source preparation](../../docs/standalone-source.md)
 +and keep its returned run. Use a stable `--repository-key` for linked repositories.
 +
@@ -885,8 +1035,10 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184
 +   at a later consumer. Keep consequential adjacent questions as separate leads
 +   or existing inventory IDs.
 +3. **Record and finalize.** Apply the [final proof check](references/final-proof-check.md)
-+   within the investigation. For a claim about a branch, cite both the condition
-+   and the action it controls. Use `issue` for a shown weakness, `not_issue` for an
++   within the investigation. Use the repository path and original source line
++   numbers from the packet. Cite disjoint excerpts as separate ranges. For a
++   claim about a branch, cite both the condition and the action it controls.
++   Use `issue` for a shown weakness, `not_issue` for an
 +   affirmatively safe or inapplicable relationship, and `needs_review` when a
 +   decisive fact remains unavailable after targeted research. Name the missing
 +   fact, state uncertainty and keep inference separate from scanner facts. Stop
@@ -1028,11 +1180,14 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184
 -requested any of these follow-ups, execute the requested sequence without another
 -confirmation, within the stated scope/budget. A repository-wide first pass or
 -Comprehensive scope alone does not request a Full second-pass audit.
--
++for conditional findings.
+
 -## New scan or repository-wide review
--
++Place an authorized Fast audit after the applicable close receipt.
+
 -| Job | Command or guide |
--| --- | --- |
++| Requested review | Fast checkpoint |
+ | --- | --- |
 -| Candidate scan | `mehscan scan ROOT --format candidates` (or `json`) |
 -| Changed-file scan | `mehscan scan ROOT --changed-from BASE --diff-mode files --format candidates` |
 -| Local changes, PR or release review | [Changed review](references/changed-review.md) |
@@ -1077,19 +1232,23 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184
 -For later repository knowledge, policy or severity recalibration, use
 -[Mehscan revalidation](../mehscan-revalidation/SKILL.md) against validated
 -responses, preserving the original record.
-+for conditional findings.
++| Value | After the Value close, for a deciding question that could change its delivery. |
++| Value, then later Comprehensive | Early Fast can inform Value and the follow-up. A requested late Fast targets new decisions, changed proof, or actionable work unfunded earlier. Reuse settled proof. |
++| Comprehensive from the start | After the Comprehensive close. Resolve priority evidence gaps during the active review. |
 +
-+If an important verdict has a concrete proof question, recommend Fast first.
 +Use the [Fast selection criteria](references/second-pass-review.md#automatic-fast-selection)
-+and save exact nominations and deciding questions. Use
++and save exact nominations and deciding questions. Keep the reviewer within
++the original allowance across the sequence. If the queue is empty, skip the
++audit claim. Report Fast's scoped verification and verdict changes alongside
++the broader review's receipt, model, and open obligations. Use
 +[second-pass review](references/second-pass-review.md) for either audit.
 +Reopen a named source check when new evidence can answer it, retaining the prior
 +answer and what changed. Use [scoped flow follow-up](references/review-planning.md#scoped-flow-follow-up)
 +for a distinct flow or effect within the authorized scope and budget.
 +
 +Carry out follow-ups the user has already requested. For other useful follow-up,
-+propose the single next check and wait for authorization. Pending work alone
-+does not start a new pass, and Comprehensive alone does not request a Full audit.
++propose the single next check and wait for authorization. Fast and Full each
++require authorization for the review they audit.
 +Finish when there is no useful next check. For later repository knowledge, policy
 +or severity recalibration, use [Mehscan revalidation](../mehscan-revalidation/SKILL.md)
 +against validated responses, preserving the original record.
@@ -1284,22 +1443,163 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb518c4d563ebf904df65c0f007b07c2d35..352d0d473f34c64345a714dd37a12be969475427 100644
+index b7ecadb..2502e7b 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
-@@ -183,8 +183,13 @@ knows the baseline, label the result a same-session recheck and state the
+@@ -115,6 +115,11 @@ ones. This also works with an empty native bundle manifest.
+
+ ## Close and report
+
++Before sealing, reconcile outstanding native and named checks. Read the next
++available deciding fact when it can change a consequential answer within the
++allowance. Keep a precise missing fact for each remaining open check. Finish
++the model checkpoint for Comprehensive before closing it.
++
+ ```sh
+ mehscan state record --project-run "$PROJECT" --claim "$CLAIM" \
+   --work-package "$RUN/work.json" --run "$RUN/bundles" \
+@@ -140,9 +145,22 @@ evidence fields, while `followup` is worker metadata.
+
+ ## Continue Value into Comprehensive
+
+-For an open attempt, bind a revised native plan with the current
+-`--expected-plan-id`. For a closed Full-repository Value attempt with a manual
+-plan, claim its exact close receipt with `--policy comprehensive`.
++For upfront Comprehensive, start with the Value-priority work and widen the
++open plan in the same generation. Get `payload.plan_id` from `state work`.
++Review the Comprehensive template against the original scope and keep its
++change pass when applicable. Submit it with the same private claim.
++
++```sh
++mehscan state plan-template --project-run "$PROJECT" --policy comprehensive \
++  --selection policy > "$RUN/comprehensive-plan.json"
++mehscan state plan --project-run "$PROJECT" --claim "$CLAIM" \
++  --input "$RUN/comprehensive-plan.json" --expected-plan-id "$ACTIVE_PLAN_ID" \
++  --operation-key plan-comprehensive-1
++```
++
++To widen a closed full-repository manual Value plan, claim its latest eligible
++close receipt with `--policy comprehensive`. Use the Fast close as the parent
++if Fast already closed on that Value plan.
+
+ ```sh
+ (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
+@@ -156,7 +174,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+ Comprehensive native plan selects all eligible IDs in that scope. For Changed
+ or Impact, revise the open plan or claim a fresh attempt and build a
+ Comprehensive plan on the same scoped inventory, keeping the change pass.
+-If Fast already closed on the same Value plan, continue from its newer receipt.
+
+ Use the frozen report and prior bundles as input to continuation. Re-admit
+ unchanged responses with matching requests, current parents, valid premises and
+@@ -169,12 +186,47 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+ it still applies and account for every selected ID and required check before
+ reporting the effort complete.
+
++### Checkpoint the threat model
++
++Use persistent memory and the active Comprehensive claim. Write a planned
++revision before broader investigation, checkpoint decisions as the work
++progresses, and write a finished revision before sealing. Keep stable flow,
++member and check IDs. Cite deciding evidence, conditions and exclusions, and
++give unfinished checks explicit dispositions and missing facts. Zero native
++IDs still allow a model checkpoint and admission of an empty native run.
++For an explicitly temporary review, retain the structured model in the run
++artifacts and report that it will be unavailable to future memory lookup.
++
++Prepare a draft using the [threat-model schema](../../../schemas/threat-model.schema.json).
++Use `payload.repository.repository_key` from `state work` and set
++`source_revision` to the `source_fingerprint` from `memory snapshot` on this
++inventory. Set `origin.kind` to `comprehensive_follow_up`. Bind
++`origin.run_id` to the active attempt and `origin.plan_id` to the current work
++package. Use that attempt ID again as
++`origin.parent_attempt_id` for an in-place expansion. For a continuation, use
++the attempt ID of the parent close, including the Fast attempt if applicable.
++Set `scope.state` to `planned` and `parent_revision` to null for the first
++revision. Use the latest revision as the parent of each later checkpoint and
++give each checkpoint a distinct ID. Keep the draft and any deployment
++evidence outside the target source.
++
++```sh
++mehscan state model-checkpoint --project-run "$PROJECT" --claim "$CLAIM" \
++  --input "$RUN/model.json" --operation-key "$CHECKPOINT_KEY"
++```
++
++Read the latest checkpoint from `state status` on resume. Use the same key and
++input for a retry of the same write. Save the Comprehensive close with its
++exact model revision and evidence. A sealed model can still have open checks.
++
+ ## Audit
+
+ Read the baseline through the exact close receipt. For Fast, select bounded
+ nominations under the [Fast rules](second-pass-review.md#automatic-fast-selection).
+-Match saved nominations to the decision IDs in that receipt. Keep the
+-audited IDs and their proof outcomes beside the new receipt.
++Match saved nominations to the decision IDs in that receipt. For a second
++Fast, record why each selected question is new, previously unfunded, or has
++changed deciding evidence. A repacked decision ID alone supplies no new proof.
++Keep the audited IDs and proof outcomes beside the new receipt.
+ If there are no nominations, report an empty audit queue. For Full, check every
+ admitted decision in the requested scope. Stage a source-first assessment
+ before comparing it with the baseline. Use a fresh, blind host context only
+@@ -182,9 +234,21 @@ when it guarantees the same model and account. If the active context already
+ knows the baseline, label the result a same-session recheck and state the
  independence limit.
 
- Use `state claim --close-receipt` with a fresh attempt ID and the new private
+-Use `state claim --close-receipt` with a fresh attempt ID and the new private
 -claim to get current work from a manual baseline. For a baseline bound to an
 -automated runtime, start a fresh native claim on the exact inventory and bind a
-+claim to get current work from a manual baseline. For Fast, bind the exact
-+nominations with `--fast-review-ids ID,ID` at claim time. Use those IDs for the
-+bundles and read `state status` for their completion. An unresolved answer
-+can complete an assigned check while verification stays open. The parent
-+review and its unaudited decisions are still available for a later Full audit.
++Use `state claim --close-receipt` with a fresh attempt ID to get a new private
++claim for a manual baseline. For Fast, bind the exact nominations at claim time.
++
++```sh
++(umask 077 && mehscan state claim --close-receipt "$PARENT_CLOSE" \
++  --fast-review-ids "$IDS" --attempt-id "$AUDIT_ATTEMPT" \
++  --operation-key "$AUDIT_KEY" > "$PRIVATE/fast.json")
++```
++
++Use those IDs for the bundles and capture `state status` for the audit before
++starting another claim. An unresolved answer can complete assigned audit work
++while verification stays open. The parent review and its unaudited decisions
++remain available for a later Full audit.
 +For a baseline bound to an automated runtime, start a fresh native claim on the
 +exact inventory and bind a
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
+@@ -198,5 +262,10 @@ Supply `--supersessions FILE` to
+ `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
+ Use all exact heads for the subject from the current work package. Preserve
+ unchanged decisions, mark unaudited claims explicitly, and refresh work if a
+-parent changed. Close and report the resulting generation. Keep the original
+-receipt available for comparison. [Decision lineage](../../../docs/review-state.md#supersede-explicitly)
++parent changed. Close the audit and render both its receipt and the broader
++review's receipt. Give the audit's selected, assessed and open counts with its
++own verification status. Describe changes by exact review ID alongside the
++frozen review and its open obligations. Keep the broader review counts and
++model verification tied to their recorded scope. Recheck a model obligation
++under its own basis when an audit changes its premise.
++[Decision lineage](../../../docs/review-state.md#supersede-explicitly)
+diff --git a/skills/mehscan-security/references/finish-review.md b/skills/mehscan-security/references/finish-review.md
+index 22636f6..d754c6b 100644
+--- a/skills/mehscan-security/references/finish-review.md
++++ b/skills/mehscan-security/references/finish-review.md
+@@ -147,11 +147,13 @@ Show the proposed Fast claim count and deciding
+ questions, any cap-deferred work, the broader Full scope and a specific useful
+ flow for threat review when one is supported. Do not invent price estimates.
+
+-If no follow-up was requested, stop here and ask which concrete next scope the
+-user wants. This checkpoint is after the authorized first pass, not between
+-ordinary bundles. If Fast, Full or threat modeling was already requested,
+-continue directly within that authorization and budget. Fast uses automatic
+-selection; Full checks the whole chosen claim pool. A requested threat review
++Use this checkpoint after the requested first-pass scope is ready to deliver.
++For upfront Comprehensive, finish the broader work and its model checkpoint
++before proposing an audit. Continue directly with any requested follow-up or
++audit within its authorization and budget. Otherwise stop after reporting the
++most useful next check. Fast uses bounded selection and Full checks the whole
++chosen claim pool. Report a later Fast in its own scope alongside the broader
++receipt and its open obligations. A requested threat review
+ uses the [scoped flow follow-up](review-planning.md#scoped-flow-follow-up) when its
+ scope is an identified concern; honor an explicitly broader threat-model scope.
+ Reusing a first pass requires the current source/runtime binding. Scheduling

@@ -8,7 +8,7 @@ namespace Appsectarium;
 internal readonly record struct BundleOptions(
     string? Inventory = null, string[]? ReviewIds = null, string? Ledger = null,
     string? RepositoryKey = null, string? SourceRepositoryKey = null,
-    string? ScopeLabel = null, string? Project = null, string? Revision = null);
+    string? ScopeLabel = null, string? Project = null, string? Revision = null, string? ClaimProof = null);
 
 internal static partial class ReviewBundles
 {
@@ -21,7 +21,7 @@ internal static partial class ReviewBundles
         Require((directory == null) == (options.ReviewIds == null), "--inventory and --review-ids must be used together");
         if (directory == null)
         {
-            Require(options.Ledger == null, "--ledger requires a selected inventory");
+            Require(options.Ledger == null && options.ClaimProof == null, "--ledger and --claim-proof require a selected inventory");
             return null;
         }
         Require(options.RepositoryKey == null && options.SourceRepositoryKey == null && total == null,
@@ -51,6 +51,7 @@ internal static partial class ReviewBundles
             options.SourceRepositoryKey, false, out string source, selection, profile);
         long jobsMs = profile?.ElapsedMilliseconds ?? 0;
         var items = Objects(job["reviews"]).Concat(Objects(job["observation_reviews"])).Select(BundleReview).ToArray();
+        if (options.ClaimProof != null) AttachClaimProof(root, options.ClaimProof, items);
         var deferred = new HashSet<string>();
         if (total is int cap && cap < items.Length)
         {
@@ -156,6 +157,7 @@ internal static partial class ReviewBundles
             bundle["triage_contract"] = Copy(job["triage_contract"]); bundle["playbook_version"] = "triage-buckets-v3"; bundle["review_playbooks"] = playbooks;
             bundle["review_ids"] = JsonStrings(ids); bundle["review_kind"] = first.Path ? "security_path" : "observation";
             bundle["reviews"] = MapObjects(chunk.Select(i => (JsonObject)i.Review.DeepClone()));
+            if (ClaimProofFingerprint(bundle) is {} proofFingerprint) bundle["bundle_fingerprint"] = proofFingerprint;
             return bundle;
         }
         int Size(JsonNode node) => Encoding.UTF8.GetByteCount(WireJson(node));

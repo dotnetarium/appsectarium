@@ -6,6 +6,8 @@ Use this guide to prepare, inspect, and record review work directly with the CLI
 
 Appsectarium can open inventories, ledgers, and review requests produced by v0.19.0. Use the project source and matching inventory when preparing new work.
 
+`appsectarium state status --project-run FILE` reports an unclaimed stream at generation zero before the first claim. The status read leaves the state directory untouched.
+
 ```sh
 appsectarium investigate review-inventory-list --inventory inventory-dir --ledger ledger.json --selection value
 appsectarium investigate review-inventory-list --inventory inventory-dir --group-by implementation --limit 20
@@ -28,6 +30,27 @@ appsectarium investigate review-bundle-diff --before previous-run --after curren
 ```
 
 Use a card to see the selected anchor, packed source, and suggested lookups. A sweep orders cards by source and shares repeated questions and excerpts. If excerpts disagree for the same range, inspect the individual cards. Each keeps its own ID and anchor.
+
+For a branch-dependent claim, `enclosing_if_branch` gives separate source locations for the nearest `if` condition and the selected operation, along with the `then` or `else` side. It is available when Appsectarium can place the selected operation in an explicit branch in C#, JavaScript, or TypeScript. Cite both locations when the claim depends on the condition. The cue describes source structure. Reachability and effective deployment policy still need evidence when they affect the verdict.
+
+### Require specific proof for a claim
+
+Pass `--claim-proof FILE` when bundling selected inventory IDs that have known proof requirements. Name each additional condition or deciding operation in the file using its repository path and inclusive source lines. Appsectarium adds the selected operation and any condition from the branch cue. Supply a governing condition explicitly when the cue is unavailable.
+
+```json
+{
+  "reviews": [
+    {
+      "review_id": "observation-review-example",
+      "deciding_operations": [
+        {"path": "Startup/Cookies.cs", "start_line": 18, "end_line": 18}
+      ]
+    }
+  ]
+}
+```
+
+The card and sweep show the resulting `claim_proof` locations. For an `issue` or `not_issue` verdict, cite every required range in the draft's `evidence` or through cited `decisive_artifacts` in a full response. Use `--source-root` for finalization, triage, and reports that validate these responses. The check binds the requirements to the bundle and validates the cited source at its exact location. Use `needs_review` and name the missing fact when the claim remains open. Choose the requirements based on the claim, including both operands for a comparison. The reviewer still judges whether the cited facts support the verdict.
 
 The response schema binds responses to the source fingerprint, result count, review IDs, and selected anchors. The diff checks manifests against requests and identifies changes to content, membership, layout, or the review contract. Use `investigate review-bundle-triage` to bind answers, `review-bundle-finalize` to validate responses, and `review-bundle-summary` to inspect verdicts and remaining work. Use `investigate review-ledger --inventory DIR --history RUN_ROOT[,RUN_ROOT] --output ledger.json` to combine completed decisions from earlier runs. Each run supplies an inventory overview and bound requests. Conflicting decisions stay open.
 
@@ -100,13 +123,29 @@ appsectarium state end --store ../journal --stream main --repository-key "$REPO_
 appsectarium state history --store ../journal --stream main --repository-key "$REPO_KEY"
 ```
 
+## Expand an open Value plan
+
+For an invoking-session Comprehensive review requested up front, start with a Value plan and work through the priority checks. Expand the open plan under the same claim when ready for broader coverage.
+
+```sh
+appsectarium state work --project-run "$PROJECT" --claim "$CLAIM" > "$RUN/current-work.json"
+appsectarium state plan-template --project-run "$PROJECT" \
+  --policy comprehensive --selection policy > "$RUN/comprehensive-plan.json"
+appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
+  --input "$RUN/comprehensive-plan.json" \
+  --expected-plan-id "$(jq -r .payload.plan_id "$RUN/current-work.json")" \
+  --operation-key plan-comprehensive-1
+```
+
+Review the expanded draft before submitting it. Keep the original scope and applicable change-pass results. Read a new work package after the plan changes. Use this path to save a threat-model checkpoint in the active generation. [Checkpoint a Comprehensive review](review-memory.md#checkpoint-a-comprehensive-review)
+
 ## Continue from a saved close
 
 ```sh
 appsectarium state claim --close-receipt FILE --attempt-id ID --operation-key KEY
 ```
 
-The claim checks the report, source snapshot, and journal sequence. Add `--policy comprehensive` to extend a full-repository Value plan created with `--skill-root`. Use the same scanner build for the continuation. The expanded plan can save a modeled checkpoint even if it contains zero native assessments. [Threat-model checks](review-memory.md#keep-a-threat-model)
+The claim checks the report, source snapshot, and journal sequence. Add `--policy comprehensive` to extend a closed, full-repository manual Value plan. If Fast already closed on that plan, use the newer Fast receipt. A runtime-bound continuation also needs the original scanner and runtime binding. For Changed and Impact, expand the active scoped plan or claim a fresh attempt on the same scoped inventory and account for its change pass. [Threat-model checks](review-memory.md#keep-a-threat-model)
 
 For an invoking-session Fast audit of a manual close, nominate the exact
 current review IDs admitted in the saved report.
@@ -116,11 +155,9 @@ appsectarium state claim --close-receipt FILE --fast-review-ids ID,ID \
   --attempt-id fast-1 --operation-key claim-fast-1
 ```
 
-The returned claim fixes the work and completion scope to those IDs. `state
-status` identifies the scope as `audit_mode: fast`. A recorded `needs_review`
-answer completes its review work and leaves verification open. The original
-receipt and its broader plan are available for subsequent review. Report an
-empty audit queue whenever there are no eligible nominations.
+The returned claim fixes the work and completion scope to those IDs. `state status` identifies the scope as `audit_mode: fast`. A recorded `needs_review` answer accounts for the selected ID and leaves verification open. Skip the claim if no nominations qualify. For a later Fast, target new decisions, changed proof, or actionable gaps left unfunded earlier.
+
+Render both receipts when delivering a review with an audit. Use the original receipt for the broader scope, retained model and open obligations. Use the audit receipt and its own `state status` for the audited scope and results. Describe verdict changes by exact review ID. A verified Fast scope can coexist with unresolved obligations in the parent review.
 
 ## Export a standalone or partial report
 

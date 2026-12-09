@@ -123,6 +123,54 @@ public sealed class SqlComprehensiveTests
             deferred.Select(e => (string)e!["symbol"]!).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void ReviewLookupsKeepTheOperationAndResolvedCallers()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("catalog.ts", """
+            import { Pool } from 'pg';
+            const pool = new Pool();
+            export function lookup(query: string) {
+                return pool.query(query);
+            }
+            """);
+        source.Write("report.ts", """
+            import { lookup } from './catalog';
+            export function loadReport() {
+                return lookup('SELECT 1');
+            }
+            """);
+        source.Write("summary.ts", """
+            import { lookup } from './catalog';
+            export function loadSummary() {
+                return lookup('SELECT 2');
+            }
+            """);
+
+        string inventory = Inventory(source, artifacts);
+        string id = (string)Assert.Single(List(inventory, "comprehensive")["entries"]!.AsArray())!["review_id"]!;
+        string output = Path.Combine(artifacts.Root, "bundles");
+        ReviewBundles.BuildRun(source.Root, output, 6, false, 128_000, 5, null,
+            new(Inventory: inventory, ReviewIds: [id]), null);
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(output, "requests"), "*.json"));
+        var review = Assert.Single(JsonNode.Parse(File.ReadAllText(request))!["reviews"]!.AsArray())!;
+        var investigation = review["investigation"]!;
+        Assert.Equal("investigation", (string?)investigation["readiness"]);
+        var lookups = investigation["lookup_requests"]!.AsArray();
+        Assert.Equal(new[] { "catalog.ts", "report.ts", "summary.ts" }, lookups.Take(3).Select(LookupPath));
+        Assert.Equal("references", (string?)lookups[^1]!["operation"]);
+        Assert.NotEmpty(lookups[0]!["questions"]!.AsArray());
+
+        var card = ReviewBundles.View(request, id);
+        Assert.Equal(new[] { "catalog.ts", "report.ts" }, card["suggested_lookups"]!.AsArray().Select(LookupPath));
+        Assert.Equal("9", (string?)card["suggested_lookups"]![0]!["arguments"]!["end-line"]);
+        var sweep = Assert.Single(ReviewBundles.View(request, null)["reviews"]!.AsArray())!;
+        Assert.True(JsonNode.DeepEquals(card["suggested_lookups"], sweep["suggested_lookups"]));
+
+        static string? LookupPath(JsonNode? item) => (string?)item?["arguments"]?["path"];
+    }
+
     private static string Inventory(TestRepository source, TestRepository artifacts)
     {
         string inventory = Path.Combine(artifacts.Root, "inventory");

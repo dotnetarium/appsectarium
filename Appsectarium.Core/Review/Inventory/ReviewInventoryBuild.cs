@@ -88,7 +88,7 @@ internal static partial class ReviewBundles
         var dispositions = new Dictionary<string, string>();
         var entries = new List<JsonObject>();
         var subjects = catalog["subjects"]!.AsObject();
-        var indexes = new Dictionary<string, ReviewOperationIdentity>();
+        var indexes = job?.OperationIdentities ?? new Dictionary<string, ReviewOperationIdentity>();
         ReviewOperationIdentity Index(string path) => indexes.TryGetValue(path, out var index) ? index : indexes[path] = new(files[path]);
         var sources = new Dictionary<string, SourceText>();
         SourceText Source(string path) => sources.TryGetValue(path, out var text) ? text : sources[path] = new(files[path]);

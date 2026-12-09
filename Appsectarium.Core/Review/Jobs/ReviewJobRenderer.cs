@@ -7,6 +7,9 @@ namespace Appsectarium;
 
 internal static partial class ReviewBundles
 {
+    private const string BranchConditionRole = "enclosing_if_condition";
+    private const int BranchConditionExcerptBytes = 256;
+
     private static JsonObject NeighborhoodFact(string role, string symbol, JsonNode location, string excerpt, string resolution, string engine, string? evidenceId = null)
     {
         var provenance = new JsonObject { ["resolution"] = resolution, ["engine"] = engine };
@@ -215,6 +218,7 @@ internal static partial class ReviewBundles
 
         private JsonObject MakeReview(string id, string path, JsonObject basis, List<string> established, string[] missing, List<JsonObject> facts, string[] questions, bool cut, JsonObject anchor, string? lookup, bool auxiliary, bool pathReview = false)
         {
+            AddBranchCondition(facts, anchor);
             cut |= BoundEnrichment(facts, anchor);
             var decision = new JsonObject { ["established"] = ScanReport.Strings(established) };
             if (missing.Length > 0) decision["unresolved"] = ScanReport.Strings(missing);
@@ -225,6 +229,21 @@ internal static partial class ReviewBundles
             if (input.Files[path].Language is {} language) result["language"] = language.ToString().ToLowerInvariant();
             else if (input.EmbeddedLanguages.TryGetValue(path, out var embedded)) result["language"] = embedded;
             return result;
+        }
+
+        private void AddBranchCondition(List<JsonObject> facts, JsonObject anchor)
+        {
+            if (!input.OperationIdentities.TryGetValue(EvidencePath(anchor), out var index)) return;
+            var operation = anchor["location"]!.Deserialize(OutputContext.Default.Location)!;
+            if (index.EnclosingIfBranch(operation, V(anchor, "rule_id") == SourceQuestionRule) is not {} branch) return;
+            if (!sources.TryGetValue(operation.Path, out var source)) sources.Add(operation.Path, source = new(input.Files[operation.Path]));
+            var condition = source.Locate(branch.Start, branch.End);
+            var location = JsonSerializer.SerializeToNode(condition, OutputContext.Default.Location)!;
+            const string engine = "lexical if branch context 1";
+            bool clipped = false;
+            facts.Add(branch.End - branch.Start <= BranchConditionExcerptBytes
+                ? SourceFact(BranchConditionRole, branch.Side, location, condition.Start.Line, condition.End.Line, null, engine, ref clipped, exact: true)
+                : NeighborhoodFact(BranchConditionRole, branch.Side, location, "", "ast", engine));
         }
 
         private bool BoundEnrichment(List<JsonObject> facts, JsonObject anchor)

@@ -67,38 +67,34 @@ internal static partial class ReviewBundles
             bool External(string q) => external.Any(word => q.Contains(word, StringComparison.OrdinalIgnoreCase));
             var local = missing.Where(q => !External(q)).ToArray();
             var blockers = missing.Where(External).Select(q => $"The decisive fact requires deployment or runtime authority outside bounded repository inspection: {q}").ToArray();
-            var plan = new JsonObject { ["readiness"] = local.Length > 0 ? "investigation" : "blocked", ["missing_facts"] = ScanReport.Strings(missing) };
+            var requests = new List<JsonObject>();
             if (local.Length > 0)
             {
                 int margin = V(anchor, "capability") == "html_output" ? 64 : 80;
                 var location = pathReview ? anchor : facts.Where(f => symbol != null && Str(f["symbol"]) == symbol && Str(f["role"]) is "review_admission_helper_context" or "helper_definition_context" or "captured_definition_context")
                     .OrderBy(f => Str(f["role"]), StringComparer.Ordinal).ThenBy(EvidencePath, ChangedSnapshot.PathOrder)
                     .ThenBy(f => Num(f["location"]!["start"]!["byte_offset"])).FirstOrDefault() ?? anchor;
-                var requests = new List<JsonObject> { new() { ["operation"] = "source", ["arguments"] = new JsonObject { ["path"] = EvidencePath(location),
+                requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject { ["path"] = EvidencePath(location),
                     ["start-line"] = Math.Max(1, Start(location) - margin).ToString(), ["end-line"] = (End(location) + margin).ToString() },
-                    ["questions"] = ScanReport.Strings(local), ["purpose"] = "Inspect expanded source around the exact located helper or review anchor for the missing producer, control, branch, or consumer fact." } };
-                if (symbol != null) requests.Add(new() { ["operation"] = "references", ["arguments"] = new JsonObject { ["symbol"] = symbol, ["limit"] = "20" }, ["questions"] = ScanReport.Strings(local),
-                    ["purpose"] = $"If the preceding source lookup does not resolve the question, find bounded repository references for the exact captured identifier `{symbol}` before inferring its origin or applicable controls." });
-                plan["lookup_requests"] = MapObjects(requests);
+                    ["questions"] = ScanReport.Strings(local), ["purpose"] = "Inspect expanded source around the exact located helper or review anchor for the missing producer, control, branch, or consumer fact." });
             }
-            if (blockers.Length > 0) plan["blockers"] = ScanReport.Strings(blockers);
             var callers = facts.Where(f => V(f, "role") == "caller_context").OrderBy(EvidencePath, ChangedSnapshot.PathOrder)
                 .ThenBy(f => Num(f["location"]!["start"]!["byte_offset"])).Take(3).ToArray();
-            if (callers.Length > 0)
+            var questions = new List<string>(missing);
+            for (int i = 0; i < callers.Length; i++)
             {
-                var questions = new List<string>(missing);
-                var requests = new List<JsonObject>();
-                foreach (var caller in callers)
-                {
-                    string question = $"For the separate caller at {EvidencePath(caller)}:{Start(caller)}, inspect {V(caller, "symbol")}: establish the actual argument's producer, intended authority and applicable controls. This example does not establish other callers safe or prove a taint flow.";
-                    questions.Add(question);
-                    if (requests.Count < 2) requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject {
-                        ["path"] = EvidencePath(caller), ["start-line"] = Math.Max(1, Start(caller) - 15).ToString(), ["end-line"] = (End(caller) + 25).ToString() },
-                        ["questions"] = ScanReport.Strings([question]), ["purpose"] = "Inspect this resolved consumer independently, then follow its argument or control only as needed; use supplied forwarding locators to reconnect it to the shared operation. Caller examples are incomplete." });
-                }
-                plan["missing_facts"] = ScanReport.Strings(questions);
-                plan["lookup_requests"] = MapObjects(requests);
+                var caller = callers[i];
+                string question = $"For the separate caller at {EvidencePath(caller)}:{Start(caller)}, inspect {V(caller, "symbol")}: establish the actual argument's producer, intended authority and applicable controls. This example does not establish other callers safe or prove a taint flow.";
+                questions.Add(question);
+                if (i < 2) requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject {
+                    ["path"] = EvidencePath(caller), ["start-line"] = Math.Max(1, Start(caller) - 15).ToString(), ["end-line"] = (End(caller) + 25).ToString() },
+                    ["questions"] = ScanReport.Strings([question]), ["purpose"] = "Inspect this resolved consumer independently, then follow its argument or control only as needed; use supplied forwarding locators to reconnect it to the shared operation. Caller examples are incomplete." });
             }
+            if (local.Length > 0 && symbol != null) requests.Add(new() { ["operation"] = "references", ["arguments"] = new JsonObject { ["symbol"] = symbol, ["limit"] = "20" }, ["questions"] = ScanReport.Strings(local),
+                ["purpose"] = $"If the preceding source lookup does not resolve the question, find bounded repository references for the exact captured identifier `{symbol}` before inferring its origin or applicable controls." });
+            var plan = new JsonObject { ["readiness"] = local.Length > 0 ? "investigation" : "blocked", ["missing_facts"] = ScanReport.Strings(questions) };
+            if (requests.Count > 0) plan["lookup_requests"] = MapObjects(requests);
+            if (blockers.Length > 0) plan["blockers"] = ScanReport.Strings(blockers);
             return plan;
         }
 

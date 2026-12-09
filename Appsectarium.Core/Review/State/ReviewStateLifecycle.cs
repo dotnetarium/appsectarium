@@ -289,6 +289,16 @@ internal static partial class ReviewBundles
             return result;
         }
 
+        internal JsonObject Status(string key, string repository, string name) => streams.ContainsKey(key) ? View(key, false) : new()
+        {
+            ["schema_version"] = "1", ["sequence"] = Sequence, ["repository_key"] = repository, ["stream"] = name,
+            ["generation"] = 0UL, ["snapshot_id"] = null, ["attempt_id"] = null, ["attempt_status"] = "unclaimed",
+            ["subjects"] = new JsonArray(), ["historical_only_subjects"] = new JsonArray(), ["alert_disposition"] = "not_established",
+            ["completion"] = new JsonObject { ["status"] = "not_planned", ["review_work_complete"] = false, ["accounting_complete"] = false,
+                ["security_resolution"] = "not_established", ["verification_complete"] = false },
+            ["pending_questions"] = new JsonArray()
+        };
+
         internal JsonObject View(string key, bool history)
         {
             if (!streams.TryGetValue(key, out var stream)) throw new InvalidDataException("Unknown state stream");
