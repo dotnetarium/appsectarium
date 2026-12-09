@@ -1,0 +1,122 @@
+name: Measure fully trimmed macOS JIT
+
+on:
+  push:
+    branches: [ci/macos-jit-size-1.0.2]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    name: Publish both self-contained macOS JIT targets
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: 11.0.100
+      - name: Publish with full IL trimming
+        run: |
+          for rid in osx-x64 osx-arm64; do
+            native=()
+            if [[ "$rid" == osx-arm64 ]]; then
+              native=(-p:AppsectariumNativeArchitecture=arm64)
+            fi
+            dotnet publish Appsectarium.Cli --configuration Release --runtime "$rid" \
+              --self-contained true -p:PublishAot=false -p:PublishTrimmed=true \
+              -p:TrimMode=full -p:PublishReadyToRun=false -p:DebugType=None \
+              -p:DebugSymbols=false "${native[@]}" --output "$RUNNER_TEMP/jit/$rid"
+            for dylib in appsectarium libappsectarium_syntax.dylib libe_sqlite3.dylib libcoreclr.dylib libclrjit.dylib; do
+              actual="$(lipo -archs "$RUNNER_TEMP/jit/$rid/$dylib")"
+              expected=x86_64
+              if [[ "$rid" == osx-arm64 ]]; then expected=arm64; fi
+              [[ " $actual " == *" $expected "* ]]
+            done
+          done
+          "$RUNNER_TEMP/jit/osx-x64/appsectarium" --version
+          tar -C "$RUNNER_TEMP/jit" -cf "$RUNNER_TEMP/jit-publishes.tar" .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: jit-publishes
+          path: ${{ runner.temp }}/jit-publishes.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  compare:
+    name: Compare ZIPs and the single NuGet package
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: 11.0.100
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: appsectarium-preview-*
+          merge-multiple: true
+          path: baseline/zips
+          github-token: ${{ github.token }}
+          run-id: 48383640700
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: appsectarium-dotnet-tool
+          path: baseline/tool
+          github-token: ${{ github.token }}
+          run-id: 48383640700
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: jit-publishes
+      - name: Repack and record exact sizes
+        shell: bash
+        run: |
+          mkdir -p jit comparison
+          tar -xf jit-publishes.tar -C jit
+          python3 scripts/measure-macos-jit.py | tee comparison/sizes.txt
+          cat comparison/sizes.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: jit-comparison
+          path: comparison/
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    name: Verify mixed package and one Mac ZIP on ${{ matrix.rid }}
+    needs: compare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15-intel, rid: osx-x64 }
+          - { runner: macos-15, rid: osx-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: 11.0.100
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: jit-comparison
+          path: comparison
+      - name: Test the standalone ZIP launcher and bundled runtime
+        run: |
+          unzip -q comparison/appsectarium-v1.0.2-macos-jit.zip -d standalone
+          test "$(standalone/appsectarium --version)" = "appsectarium 1.0.2"
+          standalone/appsectarium catalog info
+      - name: Test local tool install, dnx, manifest restore, setup, and MCP
+        env:
+          TARGET_RID: ${{ matrix.rid }}
+        run: python3 scripts/dotnet_tool_package.py smoke comparison/appsectarium.1.0.2.nupkg --rid "$TARGET_RID"
