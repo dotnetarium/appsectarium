@@ -20,7 +20,7 @@ internal static partial class ReviewBundles
             """, snapshot.Id, stream, deployment ?? "");
         var batches = new JsonArray();
         using (var rows = cmd.ExecuteReader())
-            while (rows.Read()) batches.Add(new JsonObject { ["id"] = rows.GetString(0), ["inventory"] = rows.GetString(1),
+            while (rows.Read()) batches.Add((JsonNode)new JsonObject { ["id"] = rows.GetString(0), ["inventory"] = rows.GetString(1),
                 ["generation"] = rows.GetInt64(2), ["attempt"] = rows.GetString(3) });
         if (batches.Count == 0) return null;
 
