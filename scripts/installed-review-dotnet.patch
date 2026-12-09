@@ -531,10 +531,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..e1a39cda4ba8fa86a5d2c089eae789f0deb399e3 100644
+index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..43d4c6e1c51bf38a29efcae6f5762184c9d904b0 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,263 @@
+@@ -1,307 +1,269 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -732,9 +732,15 @@ index b0b70f2f63a6f84b7686fb7954e076f414ac36ba..e1a39cda4ba8fa86a5d2c089eae789f0
 +3. **Investigate and admit.** Review selected bundles and named source checks in
 +   the same session. Treat scanner candidates as leads until source evidence
 +   supports a verdict. Give each operation an owner. Keep source facts, verdicts
-+   and examined coverage separate. Follow the [bundle workflow](references/review-workflow.md)
-+   for exact IDs and [source review](references/source-review.md) for original-source
-+   assignments and new questions.
++   and examined coverage separate. For an issue, cite the failed control,
++   supported effect and reaching conditions. A proven local violation can
++   remain conditional. For a dismissal, verify the control covers the exact
++   actor, operand and branch, including the bound dependency when it decides
++   the answer. Name missing deciding facts and keep adjacent weaknesses as
++   their own questions.
++   Follow the [bundle workflow](references/review-workflow.md) for exact IDs and
++   [source review](references/source-review.md) for original-source assignments
++   and new questions.
 +4. **Close and report.** Validate the evidence, record the reviewed bundles and
 +   exact check results, and close the returned project run with its matching
 +   private claim. Render and preserve the close receipt. Use the report's
@@ -1106,7 +1112,7 @@ index 9befebe..2fca32e 100644
 
  ## Shared chain, individual decisions
 diff --git a/skills/mehscan-security/references/review-workflow.md b/skills/mehscan-security/references/review-workflow.md
-index 8e9c8b1..c03879c 100644
+index 8e9c8b1a125b086792b0d460cfb36c55f7e1d45b..46e90403401b29ac578a0947e3c49b999bdae280 100644
 --- a/skills/mehscan-security/references/review-workflow.md
 +++ b/skills/mehscan-security/references/review-workflow.md
 @@ -49,28 +49,21 @@ verdicts.
@@ -1153,6 +1159,21 @@ index 8e9c8b1..c03879c 100644
     Use `--journal RUN/journals/REVIEW_ID.jsonl` on code-evidence lookups
     (`source`, `references`, `paths`, etc.), not on bundle listing or cards,
     naming the ID that prompted the query. The CLI records exact arguments,
+@@ -79,7 +72,13 @@ verdicts.
+    this ID's exact branch and operand.
+ 4. **Check the exact decision chain.** Before finalizing, name the selected
+    operation and operand, their producer or caller, the applicable control,
+-   and the effect. For renderers and parsers, check whether request-derived
++   and the effect. Distinguish a proven local violation from deployed exposure.
++   For a selector, establish what protected record or action it affects. For HTML
++   output, establish the content producer and its browser interpretation.
++   A local file read may be a separate finding. For a dismissal, trace the
++   invoked guard through its actual configuration and dependency behavior.
++   A guard name or the presence of a key does not establish enforcement.
++   For renderers and parsers, check whether request-derived
+    options select another template, file, layout, or interpretation context;
+    a fixed view name does not prove the rendered bytes are fixed. Follow
+    object spreads into render options, not just fields visibly bound by the
 diff --git a/scripts/github_action.py b/scripts/github_action.py
 index 6fcb10a00045a38c713c409a7a2ee99a41f3b328..7e23f657267f7594b754baf118d99985b618c262 100644
 --- a/scripts/github_action.py
@@ -1262,3 +1283,23 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          directory, _ = self.prepare()
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
+diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
+index b7ecadb518c4d563ebf904df65c0f007b07c2d35..352d0d473f34c64345a714dd37a12be969475427 100644
+--- a/skills/mehscan-security/references/host-review.md
++++ b/skills/mehscan-security/references/host-review.md
+@@ -183,8 +183,13 @@ knows the baseline, label the result a same-session recheck and state the
+ independence limit.
+
+ Use `state claim --close-receipt` with a fresh attempt ID and the new private
+-claim to get current work from a manual baseline. For a baseline bound to an
+-automated runtime, start a fresh native claim on the exact inventory and bind a
++claim to get current work from a manual baseline. For Fast, bind the exact
++nominations with `--fast-review-ids ID,ID` at claim time. Use those IDs for the
++bundles and read `state status` for their completion. An unresolved answer
++can complete an assigned check while verification stays open. The parent
++review and its unaudited decisions are still available for a later Full audit.
++For a baseline bound to an automated runtime, start a fresh native claim on the
++exact inventory and bind a
+ manual plan. Read the baseline using its receipt and verify that its decisions
+ are still current heads before using it. This approach also supports an
+ invoking-session Comprehensive review of a prior automated Value result.

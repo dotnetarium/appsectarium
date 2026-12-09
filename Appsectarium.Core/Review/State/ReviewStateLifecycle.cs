@@ -10,11 +10,14 @@ internal static partial class ReviewBundles
     {
         internal ulong Sequence;
         internal HashSet<string>? OperationKeys;
-        private sealed class Attempt(ulong generation, string id, string snapshot, JsonObject binding, string owner)
+        private sealed class Attempt(ulong generation, string id, string snapshot, JsonObject binding, string owner, string[]? fastReviewIds)
         {
             internal readonly ulong Generation = generation;
             internal readonly string Id = id, Snapshot = snapshot, Owner = owner;
             internal readonly JsonObject Binding = binding;
+            internal readonly string[]? FastReviewIds = fastReviewIds;
+            internal IEnumerable<string> SelectedReviews => FastReviewIds ?? Words(Plans[^1]!["plan"]!, "selected_review_ids");
+            internal bool InFastScope(string? review) => FastReviewIds == null || FastReviewIds.Contains(review, StringComparer.Ordinal);
             internal ulong OriginGeneration = generation;
             internal string Status = "running";
             internal readonly JsonArray Plans = [];
@@ -30,6 +33,7 @@ internal static partial class ReviewBundles
                 var result = new JsonObject { ["generation"] = Generation, ["attempt_id"] = Id, ["snapshot_id"] = Snapshot,
                     ["binding"] = Copy(Binding), ["status"] = Status, ["admissions"] = ScanReport.Strings(Admissions) };
                 if (ModelCheckpoints.Count > 0) result["model_checkpoints"] = Copy(ModelCheckpoints);
+                if (FastReviewIds != null) result["fast_review_ids"] = JsonStrings(FastReviewIds);
                 return result;
             }
         }
@@ -71,7 +75,7 @@ internal static partial class ReviewBundles
             string[] allowed = kind switch
             {
                 "plan" => ["kind","key","generation","owner","expected_plan_id","plan","work_package","deployment"],
-                "claim" => ["kind","repository_key","stream","binding","attempt_id","expected_generation","retry","audit_parent","continuation_policy","routed_source_generation","parent_model_owner"],
+                "claim" => ["kind","repository_key","stream","binding","attempt_id","expected_generation","retry","audit_parent","continuation_policy","routed_source_generation","parent_model_owner","fast_review_ids"],
                 "record" => ["kind","key","generation","owner","records","supersessions","provenance","work_package","assignment","deployment"],
                 "reuse" => ["kind","key","generation","owner","batch","previous_generation","previous_attempt","decision_ids","work_package"],
                 "allocate" => ["kind","key","generation","owner","assignment","worker","reserve_calls","work_package","deployment"],
@@ -111,6 +115,7 @@ internal static partial class ReviewBundles
             current.ReportDigest = Str(cmd["findings_sha256"]);
             current.ClosedAt = Sequence + 1;
             var result = new JsonObject { ["status"] = status, ["generation"] = current.Generation };
+            if (current.FastReviewIds != null) result["fast_review_ids"] = JsonStrings(current.FastReviewIds);
             if (current.ModelCheckpoints.Count > 0) result["threat_model"] = Copy(current.ModelCheckpoints[^1]);
             if (current.Binding["deployment"] != null) result["deployment"] = Copy(current.Binding["deployment"]);
             return result;
@@ -129,13 +134,14 @@ internal static partial class ReviewBundles
             string snapshot = IdentityHash("mehscanStateSnapshot/v1", binding);
             ulong generation = (ulong)stream.Attempts.Count;
             Require(generation == Number(cmd, "expected_generation"), $"Generation changed. Current generation is {generation}");
-            var inherited = AuditPlan(stream, cmd, snapshot);
+            var fastReviewIds = cmd["fast_review_ids"] == null ? null : RequiredPlanStrings(cmd, "fast_review_ids");
+            var inherited = AuditPlan(stream, cmd, snapshot, fastReviewIds);
             if (generation > 0 && stream.Current.Snapshot == snapshot && !Flag(cmd["retry"]) && stream.Current.Status is "running" or "finished")
                 return new() { ["status"] = "coalesced", ["stream_key"] = key, ["generation"] = generation, ["snapshot_id"] = snapshot };
             Require(stream.Attempts.All(a => a.Id != id), "Attempt IDs are immutable");
             generation++;
             string owner = IdentityHash("mehscanStateOwner/v1", new JsonArray((JsonNode)key, (JsonNode)generation, (JsonNode)id, (JsonNode)snapshot, (JsonNode)(Sequence + 1)));
-            var attempt = new Attempt(generation, id, snapshot, binding, owner);
+            var attempt = new Attempt(generation, id, snapshot, binding, owner, fastReviewIds);
             if (inherited != null) attempt.OriginGeneration = stream.Current.OriginGeneration;
             if (Str(cmd["continuation_policy"]) == "comprehensive") attempt.ModelParentAttempt = stream.Current.Id;
             if (Str(cmd["parent_model_owner"]) is {} modelOwner)
@@ -149,6 +155,7 @@ internal static partial class ReviewBundles
             }
             stream.Attempts.Add(attempt);
             var result = new JsonObject { ["status"] = "claimed", ["stream_key"] = key, ["generation"] = generation, ["snapshot_id"] = snapshot, ["owner"] = owner };
+            if (fastReviewIds != null) result["fast_review_ids"] = JsonStrings(fastReviewIds);
             if (inherited != null)
             {
                 Plan(new() { ["key"] = key, ["generation"] = generation, ["plan"] = inherited }, stream);
@@ -174,6 +181,7 @@ internal static partial class ReviewBundles
             foreach (var record in Objects(cmd["records"]))
             {
                 string id = String(record, "decision_id"), review = String(Object(record, "response"), "review_id");
+                Require(attempt.InFastScope(review), "Response includes reviews outside the Fast nominations");
                 Require(new[] { "repository", "assessment_context", "source_fingerprint", "inventory_input_fingerprint" }.All(k => JsonNode.DeepEquals(record[k], binding[k])) &&
                     record["identity"] != null && JsonNode.DeepEquals(record["identity"], binding["subjects"]?[review]), "Decision differs from the active source or inventory");
                 Require(incoming.TryAdd(id, record) && (stream.Decisions[id] == null || JsonNode.DeepEquals(stream.Decisions[id], record)), "Conflicting or duplicate immutable decision");
@@ -303,7 +311,7 @@ internal static partial class ReviewBundles
                     .Select(p => new JsonObject { ["state_subject_key"] = p.Key, ["decision_ids"] = ScanReport.Strings(p.Value) })), ["alert_disposition"] = "not_established",
                 ["completion"] = new JsonObject { ["status"] = "not_planned", ["review_work_complete"] = false, ["accounting_complete"] = false, ["security_resolution"] = "not_established" },
                 ["pending_questions"] = PendingView(stream) };
-            if (current.Plans.Count > 0) result["completion"] = CompletionView(current.Plans[^1]!, current.Binding, subjects);
+            if (current.Plans.Count > 0) result["completion"] = CompletionView(current, subjects);
             var completion = result["completion"]!;
             bool modeledSettled = true;
             if (current.ModelCheckpoints.Count > 0)

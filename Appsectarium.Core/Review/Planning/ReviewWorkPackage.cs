@@ -88,7 +88,7 @@ internal static partial class ReviewBundles
             if (attempt.Plans.Count == 0) throw new InvalidDataException("Work requires a current completion plan");
             var saved = attempt.Plans[^1]!;
             var plan = saved["plan"]!;
-            var selected = Words(plan, "selected_review_ids").ToHashSet(StringComparer.Ordinal);
+            var selected = attempt.SelectedReviews.ToHashSet(StringComparer.Ordinal);
             var ids = new SortedSet<string>(requested ?? selected.ToArray(), ChangedSnapshot.PathOrder);
             Require((requested == null || requested.Length == ids.Count) && ids.IsSubsetOf(selected), "Work IDs must be distinct and selected in the current plan");
             var (questions, updates) = PendingWork(stream, ids, resume);
@@ -107,14 +107,15 @@ internal static partial class ReviewBundles
                 ["review_ids"] = JsonStrings(ids), ["policy"] = Copy(plan["policy"]) };
             if (binding["deployment"] != null) payload["deployment"] = Copy(binding["deployment"]);
             if (plan["runtime"] != null) payload["runtime"] = Copy(plan["runtime"]);
-            payload["planned_review_ids"] = Copy(plan["selected_review_ids"]);
-            payload["deferred_review_ids"] = Copy(plan["deferred_review_ids"]);
-            if (plan["excluded_review_ids"] != null) payload["excluded_review_ids"] = Copy(plan["excluded_review_ids"]);
+            bool fast = attempt.FastReviewIds != null;
+            payload["planned_review_ids"] = fast ? JsonStrings(attempt.FastReviewIds!) : Copy(plan["selected_review_ids"]);
+            payload["deferred_review_ids"] = fast ? new JsonObject() : Copy(plan["deferred_review_ids"]);
+            if (!fast && plan["excluded_review_ids"] != null) payload["excluded_review_ids"] = Copy(plan["excluded_review_ids"]);
             payload["expected_parents"] = heads;
             payload["parent_decisions"] = new JsonArray(parents.Select(id => Copy(stream.Decisions[id])).ToArray());
             payload["pending_questions"] = questions;
             payload["evidence_updates"] = updates;
-            payload["change_pass"] = Copy(plan["change_pass"]);
+            payload["change_pass"] = fast ? new JsonArray() : Copy(plan["change_pass"]);
             return payload;
         }
 
