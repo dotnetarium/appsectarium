@@ -86,6 +86,10 @@ jobs:
           path: reviewer
           persist-credentials: false
 
+      - name: Apply the Appsectarium reviewer patch
+        working-directory: reviewer
+        run: git apply ../scripts/installed-review-dotnet.patch
+
       - name: Restore dependencies
         run: dotnet restore Appsectarium.slnx
 
@@ -135,7 +139,6 @@ jobs:
           HOST_VERSION: ${{ steps.publish.outputs.host_version }}
           MACOS_JIT: ${{ inputs.macos_jit }}
         run: |
-          git -C reviewer apply (Join-Path $env:GITHUB_WORKSPACE "scripts/installed-review-dotnet.patch")
           $packageOptions = @()
           if ($env:MACOS_JIT -eq "true" -and $IsMacOS) {
             $packageOptions += "--macos-jit"

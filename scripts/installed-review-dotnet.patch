@@ -334,7 +334,7 @@ diff --git a/scripts/review_source.py b/scripts/review_source.py
 +    scanner_sha = worker.scanner_digest(scanner)
      skill = worker.outside(args.skill_root, root)
      inventory = worker.outside(args.inventory, root)
-@@ -561,6 +573,6 @@
+@@ -561,12 +573,14 @@ def prepare(args, worker):
          "--owner",
          claim["owner"],
      ]
@@ -342,7 +342,6 @@ diff --git a/scripts/review_source.py b/scripts/review_source.py
      def native(arguments, timeout=900):
 -        if worker.digest_file(scanner) != scanner_sha:
 +        if worker.scanner_digest(scanner) != scanner_sha:
-@@ -567,6 +579,8 @@ def prepare(args, worker):
              raise ValueError("trusted scanner changed during source review")
          if arguments[:2] == ["state", "work"]:
              arguments = [*arguments, *worker.memory_arguments(args, root)]
