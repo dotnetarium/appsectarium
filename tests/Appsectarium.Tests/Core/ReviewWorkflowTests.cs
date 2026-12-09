@@ -7,6 +7,44 @@ namespace Appsectarium.Core.Tests;
 public sealed class ReviewWorkflowTests
 {
     [Fact]
+    public void LookupScopeFollowsTheDecidingFact()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("token.ts", """
+            export function makeVerificationToken() {
+                const verificationToken = Math.random().toString();
+                return verificationToken;
+            }
+            """);
+        source.Write("cors.ts", """
+            import cors from 'cors';
+            export const middleware = cors({ origin: true, credentials: true });
+            """);
+
+        string output = Path.Combine(artifacts.Root, "bundles");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 5, null, default, null);
+        var requests = Directory.GetFiles(Path.Combine(output, "requests"), "*.json")
+            .Select(path => (Path: path, Review: Assert.Single(JsonNode.Parse(File.ReadAllText(path))!["reviews"]!.AsArray())!))
+            .ToArray();
+        var application = Assert.Single(requests, item => item.Path.Contains("random-generation", StringComparison.Ordinal));
+        var investigation = application.Review["investigation"]!;
+        Assert.Contains("proxy or gateway", (string)Assert.Single(investigation["missing_facts"]!.AsArray())!);
+        Assert.Equal("investigation", (string?)investigation["readiness"]);
+        Assert.Null(investigation["blockers"]);
+        string id = (string)application.Review["id"]!;
+        var card = ReviewBundles.View(application.Path, id);
+        Assert.Equal("token.ts", (string?)card["suggested_lookups"]![0]!["arguments"]!["path"]);
+        var sweep = Assert.Single(ReviewBundles.View(application.Path, null)["reviews"]!.AsArray())!;
+        Assert.True(JsonNode.DeepEquals(card["suggested_lookups"], sweep["suggested_lookups"]));
+
+        var deployed = Assert.Single(requests, item => (string?)item.Review["id"] != id).Review["investigation"]!;
+        Assert.Equal("blocked", (string?)deployed["readiness"]);
+        Assert.Single(deployed["blockers"]!.AsArray());
+        Assert.Null(deployed["lookup_requests"]);
+    }
+
+    [Fact]
     public void StateStatusReportsGenerationZeroBeforeClaimWithoutCreatingJournal()
     {
         using var source = new TestRepository();

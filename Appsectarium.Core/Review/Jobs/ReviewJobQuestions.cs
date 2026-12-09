@@ -6,8 +6,9 @@ internal static partial class ReviewBundles
 {
     private sealed partial class JobRenderer
     {
-        private static string[] PathQuestions(JsonObject candidate, JsonObject source, JsonObject sink, int protections)
+        private static string[] PathQuestions(JsonObject candidate, JsonObject source, JsonObject sink, int protections, out string? deploymentQuestion)
         {
+            deploymentQuestion = null;
             if (NativePathQuestion(candidate, sink) is {} native) return [native];
             if (V(candidate, "capability") == "html_output" && Str(source["provenance"]?["engine"])?.EndsWith("bounded-mongo-callback-result-summary", StringComparison.Ordinal) == true)
                 return ["Do the supplied Mongo producer, Express render binding, template expression, and effective template configuration show that attacker-controlled stored content reaches an execution-capable HTML, attribute, URL, CSS, or script context? Apply Marked or another sanitizer only to values it actually wraps, and verify that its configured version protects the relevant context."];
@@ -54,19 +55,25 @@ internal static partial class ReviewBundles
                 }
                 questions.Add(question);
             }
-            if (protections == 0) questions.Add(Words(candidate, "cwe_candidates").Contains("CWE-352") ?
-                "Can an attacker cause a cross-site request that carries the victim's browser-managed authority to this exact state-changing route, and what request-bound control rejects it? Establish effective cookie delivery rather than inferring it from an absent SameSite attribute." : Control(candidate));
+            if (protections == 0)
+            {
+                if (Words(candidate, "cwe_candidates").Contains("CWE-352"))
+                    questions.Add("Can an attacker cause a cross-site request that carries the victim's browser-managed authority to this exact state-changing route, and what request-bound control rejects it? Establish effective cookie delivery rather than inferring it from an absent SameSite attribute.");
+                else
+                {
+                    string control = Control(candidate);
+                    questions.Add(control);
+                    if (ExternalControl(candidate) && CookieOmission(V(sink, "rule_id")) == null) deploymentQuestion = control;
+                }
+            }
             return Sorted(questions);
         }
 
-        private static JsonObject Investigation(JsonObject anchor, string[] unresolved, string? symbol, bool cut, List<JsonObject> facts, bool pathReview)
+        private static JsonObject Investigation(JsonObject anchor, string[] unresolved, string? symbol, bool cut, List<JsonObject> facts, bool pathReview, string? deploymentQuestion)
         {
             string[] missing = cut ? [.. unresolved, "Retrieve the decision-critical review context omitted by truncation."] : unresolved;
             if (missing.Length == 0) return new() { ["readiness"] = "assessment" };
-            string[] external = ["effective deployed", "deployment layer", "authoritative web-server", "proxy, gateway", "proxy or gateway", "cdn, ingress", "runtime-only"];
-            bool External(string q) => external.Any(word => q.Contains(word, StringComparison.OrdinalIgnoreCase));
-            var local = missing.Where(q => !External(q)).ToArray();
-            var blockers = missing.Where(External).Select(q => $"The decisive fact requires deployment or runtime authority outside bounded repository inspection: {q}").ToArray();
+            var local = missing.Where(q => q != deploymentQuestion).ToArray();
             var requests = new List<JsonObject>();
             if (local.Length > 0)
             {
@@ -94,7 +101,8 @@ internal static partial class ReviewBundles
                 ["purpose"] = $"If the preceding source lookup does not resolve the question, find bounded repository references for the exact captured identifier `{symbol}` before inferring its origin or applicable controls." });
             var plan = new JsonObject { ["readiness"] = local.Length > 0 ? "investigation" : "blocked", ["missing_facts"] = ScanReport.Strings(questions) };
             if (requests.Count > 0) plan["lookup_requests"] = MapObjects(requests);
-            if (blockers.Length > 0) plan["blockers"] = ScanReport.Strings(blockers);
+            if (deploymentQuestion != null)
+                plan["blockers"] = ScanReport.Strings([$"The decisive fact requires deployment or runtime authority outside bounded repository inspection: {deploymentQuestion}"]);
             return plan;
         }
 
