@@ -104,6 +104,17 @@ internal static partial class ReviewBundles
     {
         if (!RuntimeFeature.IsDynamicCodeSupported)
             return FileSha256(Environment.ProcessPath ?? throw new IOException("Could not locate the running scanner"));
+        string directory = AppContext.BaseDirectory;
+        if (OperatingSystem.IsMacOS() && File.Exists(Path.Combine(directory, "libcoreclr.dylib")))
+        {
+            // Keep the self-contained package fingerprint in sync with the installed reviewer.
+            var files = Directory.EnumerateFiles(directory).Select(path => Path.GetFileName(path))
+                .Where(file => file is "appsectarium.deps.json" or "appsectarium.runtimeconfig.json"
+                    || Path.GetExtension(file) is ".dll" or ".dylib")
+                .Order(StringComparer.Ordinal);
+            string host = Environment.ProcessPath ?? throw new IOException("Could not locate the running scanner");
+            return Digest(FileSha256(host) + string.Concat(files.Select(file => $"{file}\0{FileSha256(Path.Combine(directory, file))}\n")));
+        }
         var parts = new JsonArray();
         foreach (string file in new[] { "Appsectarium.Core.dll", "AstGrep.dll", "YamlDotNet.dll", "Tomlyn.dll", "Microsoft.Data.Sqlite.dll" })
             parts.Add((JsonNode)new JsonArray((JsonNode)file, (JsonNode)FileSha256(Path.Combine(AppContext.BaseDirectory, file))));

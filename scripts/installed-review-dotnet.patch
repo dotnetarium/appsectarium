@@ -261,7 +261,6 @@ index 2e31e8464c6077842e9a69320a3deaf7d26afceb..de3c6a1b311caea2056fd5b426462e88
          current = {(row["origin"].get("decision_id"), row["question"]): row["question_id"] for row in questions}
          gaps = [
 diff --git a/scripts/review_source.py b/scripts/review_source.py
-index d6f26eb390fb4ba09a4e6489d61f1e84e090b3c0..e46d4a2d2eac47b07f4e4d0b4c8c662d9f47a742 100644
 --- a/scripts/review_source.py
 +++ b/scripts/review_source.py
 @@ -20,6 +20,7 @@ import review_work
@@ -326,6 +325,23 @@ index d6f26eb390fb4ba09a4e6489d61f1e84e090b3c0..e46d4a2d2eac47b07f4e4d0b4c8c662d
          if getattr(args, "_continuation_receipt", None):
              recovery = worker.read(previous.with_name("source-recovery.json"))
              if recovery["binding"].get("continuation_receipt") != args._continuation_receipt:
+@@ -529,7 +541,7 @@
+         and not k.startswith("GIT_CONFIG_")
+     }
+     env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
+     scanner = worker.outside(args.scanner, root)
+-    scanner_sha = worker.digest_file(scanner)
++    scanner_sha = worker.scanner_digest(scanner)
+     skill = worker.outside(args.skill_root, root)
+     inventory = worker.outside(args.inventory, root)
+@@ -561,6 +573,6 @@
+         "--owner",
+         claim["owner"],
+     ]
+
+     def native(arguments, timeout=900):
+-        if worker.digest_file(scanner) != scanner_sha:
++        if worker.scanner_digest(scanner) != scanner_sha:
 @@ -567,6 +579,8 @@ def prepare(args, worker):
              raise ValueError("trusted scanner changed during source review")
          if arguments[:2] == ["state", "work"]:
@@ -434,10 +450,32 @@ index acd540d95eb71d9af49892a4c897d4cc0517e073..611fdc82600f9a884a6d5f480c48b896
          lines += ["", kind.capitalize() + " items: " + str(totals["closed"]) + " settled / " + str(totals["items"]) + " declared."]
      unknown = len(report["summary"]["unclassified_native_ids"])
 diff --git a/scripts/review_worker.py b/scripts/review_worker.py
-index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230f79cfd3e 100644
 --- a/scripts/review_worker.py
 +++ b/scripts/review_worker.py
-@@ -599,9 +599,14 @@ def memory_arguments(args, root):
+@@ -581,8 +581,22 @@
+ def digest_file(path):
+     with Path(path).open("rb") as handle:
+         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
++def scanner_digest(scanner):
++    directory = scanner.parent
++    if sys.platform != "darwin" or not (directory / "libcoreclr.dylib").is_file():
++        return digest_file(scanner)
++    # Match EngineDigest for an installed self-contained macOS JIT scanner.
++    metadata = {"appsectarium.deps.json", "appsectarium.runtimeconfig.json"}
++    files = sorted(path for path in directory.iterdir() if path.is_file()
++                   and (path.name in metadata or path.suffix in {".dll", ".dylib"}))
++    digest = hashlib.sha256(digest_file(scanner).encode("ascii"))
++    for path in files:
++        digest.update(f"{path.name}\0{digest_file(path)}\n".encode("utf-8"))
++    return digest.hexdigest()
++
++
+ def outside(path, root, existing=True):
+     path = Path(path).resolve(strict=existing)
+     if path.is_relative_to(root):
+@@ -599,9 +613,14 @@ def memory_arguments(args, root):
      return ["--memory-mode", "temporary"] if mode == "temporary" else []
 
 
@@ -453,7 +491,7 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
 
 
  class NativeWrites:
-@@ -967,6 +972,11 @@ def run(args):
+@@ -967,6 +986,11 @@ def run(args):
      if getattr(args, "question_routing", False) and (args.phase != "all" or not getattr(args, "work_plan", None)):
          raise ValueError("question routing requires all-phase work goals")
      work_path = getattr(args, "work_plan", None)
@@ -465,7 +503,16 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
      if getattr(args, "continue_comprehensive", None) and (not work_path or args.phase != "all"
              or getattr(args, "resume_from", None) or getattr(args, "resolve_checks", None)):
          raise ValueError("Comprehensive continuation requires an all-phase work plan and its own Value attempt")
-@@ -1307,7 +1317,7 @@ def run_locked(args, *, source_prepared=None):
+@@ -1269,7 +1293,7 @@
+     source_profile = None
+     claim = read(claim_path)
+     generation, owner = claim["result"]["generation"], claim["result"]["owner"]
+-    scanner_hash = digest_file(scanner)
++    scanner_hash = scanner_digest(scanner)
+     source_profile_implementation = digest_file(source_profiles.__file__)
+     attempt_key = hashlib.sha256(str(output).encode()).hexdigest()
+     native_env = {key: value for key, value in review_child_environment().items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")
+@@ -1307,7 +1331,7 @@ def run_locked(args, *, source_prepared=None):
 
      def native(arguments, timeout=None):
          if arguments[:2] in (["state", "work"], ["state", "plan"], ["state", "record"]):
@@ -474,7 +521,15 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
          if arguments[:2] in (["state", "work"], ["state", "plan"], ["state", "record"]):
              arguments = [*arguments, "--skill-root", str(skill_root)]
              if provider_path:
-@@ -2978,8 +2988,8 @@ def bind_project_run(args):
+@@ -1315,6 +1339,6 @@
+         check_runtime()
+         with shared_lock:
+             record["step"] = "native/" + "/".join(arguments[:2])
+-        if digest_file(scanner) != scanner_hash:
++        if scanner_digest(scanner) != scanner_hash:
+             raise ValueError("trusted scanner changed during review")
+         started = time.monotonic()
+@@ -2978,8 +3002,8 @@ def bind_project_run(args):
          if missing:
              raise ValueError("supply --project-run or " + ", ".join("--" + name.replace("_", "-") for name in missing))
          return
@@ -485,7 +540,7 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
      receipt_path = Path(args.project_run).resolve(strict=True)
      root = Path(read(receipt_path)["source_root"]).resolve(strict=True)
      outside(receipt_path, root)
-@@ -3025,6 +3035,7 @@ def bind_project_run(args):
+@@ -3025,6 +3049,7 @@ def bind_project_run(args):
      args._project_bindings = receipt
      args.source_root, args.inventory = receipt["source_root"], receipt["inventory"]
      args.store, args.stream = receipt["state_store"], receipt["stream"]
@@ -493,7 +548,7 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
      if receipt["memory"].get("reason") == "temporary_mode":
          args.memory_mode = "temporary"
      else:
-@@ -3045,10 +3056,12 @@ def main():
+@@ -3045,10 +3070,12 @@ def main():
      parser.add_argument("--provider-contract")
      parser.add_argument("--memory-store", help="use the same local memory database as state work")
      parser.add_argument("--memory-mode", choices=("temporary",), help="match temporary state work")
@@ -506,7 +561,7 @@ index 602b28fc3f706ed7520a96ac97aff557e49faee4..674e722fe9bb6b7416d487cfb3bb0230
      parser.add_argument("--review-goal", choices=("budget", "coverage"), help="work plan stopping goal (default: budget)")
      parser.add_argument("--coverage-target", help="comma-separated work item IDs to complete; coverage defaults to all declared items")
      parser.add_argument("--cost-budget", help="configured-rate USD admission allowance for managed work; not an invoice cap")
-@@ -3122,6 +3135,8 @@ def main():
+@@ -3122,6 +3149,8 @@ def main():
          summary["work_goal"] = result["work_goal"]
      if "continuation" in result:
          summary["continuation"] = result["continuation"]
