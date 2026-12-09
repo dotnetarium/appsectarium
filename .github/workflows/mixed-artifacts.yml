@@ -1,6 +1,8 @@
 name: Build mixed Appsectarium artifacts
 
 on:
+  push:
+    branches: [ci/verify-mixed-artifacts-1.0.2]
   workflow_dispatch:
     inputs:
       verify_apple_silicon:
@@ -16,4 +18,4 @@ jobs:
     uses: ./.github/workflows/native-artifacts.yml
     with:
       macos_jit: true
-      verify_apple_silicon: ${{ inputs.verify_apple_silicon }}
+      verify_apple_silicon: ${{ inputs.verify_apple_silicon || false }}
