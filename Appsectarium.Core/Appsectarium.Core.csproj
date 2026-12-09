@@ -7,6 +7,10 @@
     <SyntaxLibrary Condition="$([MSBuild]::IsOSPlatform('Linux'))">libappsectarium_syntax.so</SyntaxLibrary>
     <SyntaxLibrary Condition="$([MSBuild]::IsOSPlatform('OSX'))">libappsectarium_syntax.dylib</SyntaxLibrary>
   </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) and ('$(RuntimeIdentifier)' == 'osx-arm64' or '$(AppsectariumNativeArchitecture)' == 'arm64')">
+    <NativeDir>$(NativeDir)/osx-arm64</NativeDir>
+    <NativeCMakeArgs>-DCMAKE_OSX_ARCHITECTURES=arm64</NativeCMakeArgs>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
@@ -38,7 +42,7 @@
     <Exec Command="dotnet &quot;@(CatalogCompiler)&quot; &quot;../rules&quot; &quot;Contracts/review-questions.json&quot; &quot;$(CatalogOutput)/rule-catalog.zip&quot;" />
   </Target>
   <Target Name="BuildSyntaxLibrary" BeforeTargets="PrepareForBuild">
-    <Exec Command="cmake -S &quot;$(MSBuildProjectDirectory)/../native&quot; -B &quot;$(NativeDir)&quot; -DCMAKE_BUILD_TYPE=Release" />
+    <Exec Command="cmake -S &quot;$(MSBuildProjectDirectory)/../native&quot; -B &quot;$(NativeDir)&quot; -DCMAKE_BUILD_TYPE=Release $(NativeCMakeArgs)" />
     <Exec Command="cmake --build &quot;$(NativeDir)&quot; --config Release --parallel 3" />
     <Exec Command="cmake --install &quot;$(NativeDir)&quot; --config Release --prefix &quot;$(NativeDir)/install&quot;" />
   </Target>

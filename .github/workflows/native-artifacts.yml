@@ -57,7 +57,7 @@ jobs:
           - { name: Linux x64, runner: ubuntu-24.04, rid: linux-x64 }
           - { name: Windows x64, runner: windows-2025, rid: win-x64 }
           - { name: macOS Intel, runner: macos-15-intel, rid: osx-x64 }
-          - { name: macOS Apple Silicon, runner: macos-15, rid: osx-arm64 }
+          - { name: macOS Apple Silicon, runner: macos-15-intel, test_runner: macos-15, rid: osx-arm64 }
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -87,6 +87,7 @@ jobs:
         run: dotnet build Appsectarium.slnx --configuration Release --no-restore
 
       - name: Run solution tests
+        if: matrix.rid != 'osx-arm64'
         run: dotnet test --solution Appsectarium.slnx --configuration Release --no-build
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -95,22 +96,38 @@ jobs:
           path: ${{ runner.temp }}/catalog
 
       - name: Publish Native AOT
+        id: publish
         shell: pwsh
         env:
           TARGET_RID: ${{ matrix.rid }}
         run: |
           $nativeOptions = @()
           if ($IsLinux) { $nativeOptions += "-p:CppCompilerAndLinker=gcc" }
+          if ($env:TARGET_RID -eq "osx-arm64") {
+            $hostVersion = dotnet run --project Appsectarium.Cli --configuration Release --no-build --no-launch-profile -- --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $hostVersion = ($hostVersion | Out-String).Trim()
+            if ($hostVersion -notmatch '^appsectarium [0-9]+\.[0-9]+\.[0-9]+$') {
+              throw "Unexpected host version: $hostVersion"
+            }
+            "host_version=$hostVersion" >> $env:GITHUB_OUTPUT
+            $nativeOptions += "-p:AppsectariumNativeArchitecture=arm64"
+          }
           dotnet publish Appsectarium.Cli --configuration Release --runtime $env:TARGET_RID `
             -p:PublishAot=true @nativeOptions --output (Join-Path $env:RUNNER_TEMP "appsectarium-publish")
 
-      - name: Package and test the release ZIP
+      - name: Package the release ZIP
         shell: pwsh
         env:
           TARGET_RID: ${{ matrix.rid }}
+          HOST_VERSION: ${{ steps.publish.outputs.host_version }}
         run: |
           git -C reviewer apply (Join-Path $env:GITHUB_WORKSPACE "scripts/installed-review-dotnet.patch")
-          python scripts/build-package.py --rid $env:TARGET_RID --reviewer reviewer `
+          $packageOptions = @()
+          if ($env:TARGET_RID -eq "osx-arm64") {
+            $packageOptions += @("--cross-version", $env:HOST_VERSION)
+          }
+          python scripts/build-package.py @packageOptions --rid $env:TARGET_RID --reviewer reviewer `
             --publish (Join-Path $env:RUNNER_TEMP "appsectarium-publish") `
             --catalog (Join-Path $env:RUNNER_TEMP "catalog/rule-catalog.zip") `
             --output (Join-Path $env:RUNNER_TEMP "appsectarium-artifacts")
@@ -187,8 +204,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix: *platforms
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    runs-on: ${{ matrix.test_runner || matrix.runner }}
+    timeout-minutes: ${{ matrix.rid == 'osx-arm64' && 45 || 15 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -206,6 +223,42 @@ jobs:
         with:
           name: appsectarium-dotnet-tool
           path: bundle
+
+      - name: Check out the pinned v0.20.0 reviewer for the Apple Silicon ZIP
+        if: matrix.rid == 'osx-arm64'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: meh-security/mehscan
+          ref: 30d03c5009e2292c4fb750dd1fe66a2b3935927f
+          path: reviewer
+          persist-credentials: false
+
+      - name: Download the Apple Silicon ZIP
+        if: matrix.rid == 'osx-arm64'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-preview-osx-arm64
+          path: arm64
+
+      - name: Download the rule catalog for the Apple Silicon ZIP test
+        if: matrix.rid == 'osx-arm64'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: appsectarium-rule-catalog
+          path: ${{ runner.temp }}/catalog
+
+      - name: Run solution tests on Apple Silicon
+        if: matrix.rid == 'osx-arm64'
+        run: dotnet test --solution Appsectarium.slnx --configuration Release
+
+      - name: Verify and run the Apple Silicon ZIP
+        if: matrix.rid == 'osx-arm64'
+        shell: bash
+        run: |
+          git -C reviewer apply "$GITHUB_WORKSPACE/scripts/installed-review-dotnet.patch"
+          python scripts/build-package.py --rid osx-arm64 --reviewer reviewer \
+            --verify-archive arm64/appsectarium-v*-macos-aarch64.zip \
+            --catalog "$RUNNER_TEMP/catalog/rule-catalog.zip"
 
       - name: Install the same bundle and start its local MCP server
         shell: pwsh

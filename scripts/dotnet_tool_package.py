@@ -75,7 +75,7 @@ def command_settings(binary):
     return {"Name": PACKAGE_ID, "Runner": "executable", "EntryPoint": binary}
 
 
-def stage_archive(archive, stage, rid, version):
+def extract_archive(archive, stage, rid, version):
     if archive.with_name(archive.name + ".sha256").read_text(encoding="ascii").strip() != checksum(archive):
         raise ValueError(f"Checksum mismatch for {archive.name}")
     system, architecture, binary, syntax, sqlite = TARGETS[rid]
@@ -92,6 +92,11 @@ def stage_archive(archive, stage, rid, version):
         if SETTINGS.casefold() in {name.casefold() for name in files}:
             raise ValueError(f"{archive.name} contains the reserved tool settings file")
         release.extractall(stage)
+
+
+def stage_archive(archive, stage, rid, version):
+    extract_archive(archive, stage, rid, version)
+    binary = TARGETS[rid][2]
     settings = ElementTree.Element("DotNetCliTool", {"Version": "2"})
     ElementTree.SubElement(ElementTree.SubElement(settings, "Commands"), "Command", command_settings(binary))
     ElementTree.ElementTree(settings).write(stage / SETTINGS, encoding="utf-8", xml_declaration=True)
