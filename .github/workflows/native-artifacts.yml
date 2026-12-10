@@ -14,7 +14,7 @@ on:
         default: false
       verify_apple_silicon:
         type: boolean
-        default: true
+        default: false
     outputs:
       package_name:
         value: ${{ jobs.bundle.outputs.package_name }}

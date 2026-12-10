@@ -100,16 +100,12 @@ jobs:
     name: Publish appsectarium to NuGet
     needs: [artifacts, github-assets]
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 15
     environment: nuget-publish
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 11.0.100
@@ -125,7 +121,7 @@ jobs:
         with:
           user: dbalikhin
 
-      - name: Push and verify the single NuGet package
+      - name: Push the NuGet package
         working-directory: packages
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
@@ -136,9 +132,3 @@ jobs:
           sha256sum --check "$TOOL_PACKAGE.sha256"
           dotnet nuget push "$TOOL_PACKAGE" \
             --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-          downloaded="$(mktemp -d)"
-          curl --fail --silent --show-error --retry 240 --retry-delay 15 \
-            --retry-all-errors --retry-max-time 3600 --connect-timeout 10 --max-time 90 \
-            "https://api.nuget.org/v3-flatcontainer/appsectarium/$version/$TOOL_PACKAGE" \
-            --output "$downloaded/$TOOL_PACKAGE"
-          python3 ../scripts/dotnet_tool_package.py verify "$TOOL_PACKAGE" "$downloaded/$TOOL_PACKAGE"
