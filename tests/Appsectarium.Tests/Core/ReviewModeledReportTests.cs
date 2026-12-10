@@ -8,8 +8,10 @@ namespace Appsectarium.Core.Tests;
 
 public sealed class ReviewModeledReportTests
 {
-    [Fact]
-    public void ClosedReportUsesTheAdmittedModelAndKeepsDeferredWorkVisible()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosedReportUsesTheAdmittedModelAndKeepsDeferredWorkVisible(bool upfront)
     {
         using var source = new TestRepository();
         using var artifacts = new TestRepository();
@@ -45,19 +47,35 @@ public sealed class ReviewModeledReportTests
             ("--attempt-id", "value"), ("--expected-generation", "0"), ("--operation-key", "value-claim")));
         string plan = Save("value-plan.json", ReviewBundles.StateTemplate("state-plan-template", new() { ["--project-run"] = project }));
         Command("state-plan", project, ("--claim", valueClaim), ("--input", plan), ("--operation-key", "value-plan"));
-        string valueClose = Save("value-close.json", End(Record("value", project, valueClaim), valueClaim, "value-end"));
-        string claim = Save("comprehensive-claim.json", ReviewBundles.StateCommand("state-claim", new()
+        string claim = valueClaim;
+        string? valueClose = null;
+        string attempt = upfront ? "value" : "comprehensive";
+        if (upfront)
         {
-            ["--close-receipt"] = valueClose, ["--policy"] = "comprehensive",
-            ["--attempt-id"] = "comprehensive", ["--operation-key"] = "comprehensive-claim"
-        }));
+            var priority = Command("state-work", project, ("--claim", claim))["payload"]!;
+            string expanded = Save("expanded-plan.json", ReviewBundles.StateTemplate("state-plan-template", new()
+            {
+                ["--project-run"] = project, ["--policy"] = "comprehensive"
+            }));
+            Command("state-plan", project, ("--claim", claim), ("--input", expanded),
+                ("--expected-plan-id", (string)priority["plan_id"]!), ("--operation-key", "expand-active"));
+        }
+        else
+        {
+            valueClose = Save("value-close.json", End(Record("value", project, valueClaim), valueClaim, "value-end"));
+            claim = Save("comprehensive-claim.json", ReviewBundles.StateCommand("state-claim", new()
+            {
+                ["--close-receipt"] = valueClose, ["--policy"] = "comprehensive",
+                ["--attempt-id"] = attempt, ["--operation-key"] = "comprehensive-claim"
+            }));
+        }
         string planId = (string)Command("state-work", project, ("--claim", claim))["payload"]!["plan_id"]!;
         string snapshot = (string)ReviewBundles.MemoryOperation("memory-snapshot", source.Root, inventory, memory, null, null, null)["source_fingerprint"]!;
         var model = JsonNode.Parse($$$"""
             {
               "schema_version":1, "repository_key":"fixture/modeled-report", "source_revision":"{{{snapshot}}}",
               "model_id":"policy", "revision":"m1", "parent_revision":null,
-              "origin":{"kind":"comprehensive_follow_up","author":"team","run_id":"comprehensive",
+              "origin":{"kind":"comprehensive_follow_up","author":"team","run_id":"{{{attempt}}}",
                 "parent_attempt_id":"value","plan_id":"{{{planId}}}","checkpoint_id":"planned"},
               "scope":{"description":"Deployed policy","deployment":"production","coverage_limits":[],"state":"planned","stop_reason":null},
               "flows":[{"id":"policy","actor":null,"authority":null,"entry_point":"policy.cfg","data":[],"trust_boundary":null,
@@ -83,6 +101,14 @@ public sealed class ReviewModeledReportTests
         Checkpoint("planned", model);
         model["revision"] = "m2";
         model["parent_revision"] = "m1";
+        model["origin"]!["checkpoint_id"] = "in-progress";
+        model["scope"]!["state"] = "in_progress";
+        Checkpoint("in-progress", model);
+        var checkpoint = Command("state-status", project)["threat_model"]!;
+        Assert.Equal("m2", (string?)checkpoint["revision"]);
+        Assert.Equal(new[] { "active", "pending" }, checkpoint["pending_check_ids"]!.AsArray().Select(id => (string)id!));
+        model["revision"] = "m3";
+        model["parent_revision"] = "m2";
         model["origin"]!["checkpoint_id"] = "closed";
         model["scope"]!["state"] = "finished";
         var resolved = model["checks"]![0]!;
@@ -111,12 +137,15 @@ public sealed class ReviewModeledReportTests
         Assert.Equal("A drill result for production-v1.", (string?)pending["historical_missing_fact"]);
 
         var report = ReviewBundles.ClosedFindingReport(Save("close.json", receipt), true);
-        var valueReport = ReviewBundles.ClosedFindingReport(valueClose, true);
-        Assert.Null(valueReport["modeled_review"]);
-        ClosedReport.ApplyPresentation(valueReport, null, null, null, null, null);
-        Assert.True((bool)valueReport["verification_complete"]!);
+        if (valueClose != null)
+        {
+            var valueReport = ReviewBundles.ClosedFindingReport(valueClose, true);
+            Assert.Null(valueReport["modeled_review"]);
+            ClosedReport.ApplyPresentation(valueReport, null, null, null, null, null);
+            Assert.True((bool)valueReport["verification_complete"]!);
+        }
         var modeled = report["modeled_review"]!;
-        Assert.Equal("m2", (string?)modeled["revision"]);
+        Assert.Equal("m3", (string?)modeled["revision"]);
         Assert.Equal(1, (int?)modeled["summary"]!["violated"]);
         Assert.Equal(1, (int?)modeled["summary"]!["deferred"]);
         Assert.NotNull(FindingContract.Read(JsonSerializer.SerializeToElement(report, OutputContext.Default.JsonObject), true)["modeled_review"]);

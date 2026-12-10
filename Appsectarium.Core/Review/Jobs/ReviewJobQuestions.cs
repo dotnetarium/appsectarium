@@ -6,8 +6,9 @@ internal static partial class ReviewBundles
 {
     private sealed partial class JobRenderer
     {
-        private static string[] PathQuestions(JsonObject candidate, JsonObject source, JsonObject sink, int protections)
+        private static string[] PathQuestions(JsonObject candidate, JsonObject source, JsonObject sink, int protections, out string? deploymentQuestion)
         {
+            deploymentQuestion = null;
             if (NativePathQuestion(candidate, sink) is {} native) return [native];
             if (V(candidate, "capability") == "html_output" && Str(source["provenance"]?["engine"])?.EndsWith("bounded-mongo-callback-result-summary", StringComparison.Ordinal) == true)
                 return ["Do the supplied Mongo producer, Express render binding, template expression, and effective template configuration show that attacker-controlled stored content reaches an execution-capable HTML, attribute, URL, CSS, or script context? Apply Marked or another sanitizer only to values it actually wraps, and verify that its configured version protects the relevant context."];
@@ -54,51 +55,54 @@ internal static partial class ReviewBundles
                 }
                 questions.Add(question);
             }
-            if (protections == 0) questions.Add(Words(candidate, "cwe_candidates").Contains("CWE-352") ?
-                "Can an attacker cause a cross-site request that carries the victim's browser-managed authority to this exact state-changing route, and what request-bound control rejects it? Establish effective cookie delivery rather than inferring it from an absent SameSite attribute." : Control(candidate));
+            if (protections == 0)
+            {
+                if (Words(candidate, "cwe_candidates").Contains("CWE-352"))
+                    questions.Add("Can an attacker cause a cross-site request that carries the victim's browser-managed authority to this exact state-changing route, and what request-bound control rejects it? Establish effective cookie delivery rather than inferring it from an absent SameSite attribute.");
+                else
+                {
+                    string control = Control(candidate);
+                    questions.Add(control);
+                    if (ExternalControl(candidate) && CookieOmission(V(sink, "rule_id")) == null) deploymentQuestion = control;
+                }
+            }
             return Sorted(questions);
         }
 
-        private static JsonObject Investigation(JsonObject anchor, string[] unresolved, string? symbol, bool cut, List<JsonObject> facts, bool pathReview)
+        private static JsonObject Investigation(JsonObject anchor, string[] unresolved, string? symbol, bool cut, List<JsonObject> facts, bool pathReview, string? deploymentQuestion)
         {
             string[] missing = cut ? [.. unresolved, "Retrieve the decision-critical review context omitted by truncation."] : unresolved;
             if (missing.Length == 0) return new() { ["readiness"] = "assessment" };
-            string[] external = ["effective deployed", "deployment layer", "authoritative web-server", "proxy, gateway", "proxy or gateway", "cdn, ingress", "runtime-only"];
-            bool External(string q) => external.Any(word => q.Contains(word, StringComparison.OrdinalIgnoreCase));
-            var local = missing.Where(q => !External(q)).ToArray();
-            var blockers = missing.Where(External).Select(q => $"The decisive fact requires deployment or runtime authority outside bounded repository inspection: {q}").ToArray();
-            var plan = new JsonObject { ["readiness"] = local.Length > 0 ? "investigation" : "blocked", ["missing_facts"] = ScanReport.Strings(missing) };
+            var local = missing.Where(q => q != deploymentQuestion).ToArray();
+            var requests = new List<JsonObject>();
             if (local.Length > 0)
             {
                 int margin = V(anchor, "capability") == "html_output" ? 64 : 80;
                 var location = pathReview ? anchor : facts.Where(f => symbol != null && Str(f["symbol"]) == symbol && Str(f["role"]) is "review_admission_helper_context" or "helper_definition_context" or "captured_definition_context")
                     .OrderBy(f => Str(f["role"]), StringComparer.Ordinal).ThenBy(EvidencePath, ChangedSnapshot.PathOrder)
                     .ThenBy(f => Num(f["location"]!["start"]!["byte_offset"])).FirstOrDefault() ?? anchor;
-                var requests = new List<JsonObject> { new() { ["operation"] = "source", ["arguments"] = new JsonObject { ["path"] = EvidencePath(location),
+                requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject { ["path"] = EvidencePath(location),
                     ["start-line"] = Math.Max(1, Start(location) - margin).ToString(), ["end-line"] = (End(location) + margin).ToString() },
-                    ["questions"] = ScanReport.Strings(local), ["purpose"] = "Inspect expanded source around the exact located helper or review anchor for the missing producer, control, branch, or consumer fact." } };
-                if (symbol != null) requests.Add(new() { ["operation"] = "references", ["arguments"] = new JsonObject { ["symbol"] = symbol, ["limit"] = "20" }, ["questions"] = ScanReport.Strings(local),
-                    ["purpose"] = $"If the preceding source lookup does not resolve the question, find bounded repository references for the exact captured identifier `{symbol}` before inferring its origin or applicable controls." });
-                plan["lookup_requests"] = MapObjects(requests);
+                    ["questions"] = ScanReport.Strings(local), ["purpose"] = "Inspect expanded source around the exact located helper or review anchor for the missing producer, control, branch, or consumer fact." });
             }
-            if (blockers.Length > 0) plan["blockers"] = ScanReport.Strings(blockers);
             var callers = facts.Where(f => V(f, "role") == "caller_context").OrderBy(EvidencePath, ChangedSnapshot.PathOrder)
                 .ThenBy(f => Num(f["location"]!["start"]!["byte_offset"])).Take(3).ToArray();
-            if (callers.Length > 0)
+            var questions = new List<string>(missing);
+            for (int i = 0; i < callers.Length; i++)
             {
-                var questions = new List<string>(missing);
-                var requests = new List<JsonObject>();
-                foreach (var caller in callers)
-                {
-                    string question = $"For the separate caller at {EvidencePath(caller)}:{Start(caller)}, inspect {V(caller, "symbol")}: establish the actual argument's producer, intended authority and applicable controls. This example does not establish other callers safe or prove a taint flow.";
-                    questions.Add(question);
-                    if (requests.Count < 2) requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject {
-                        ["path"] = EvidencePath(caller), ["start-line"] = Math.Max(1, Start(caller) - 15).ToString(), ["end-line"] = (End(caller) + 25).ToString() },
-                        ["questions"] = ScanReport.Strings([question]), ["purpose"] = "Inspect this resolved consumer independently, then follow its argument or control only as needed; use supplied forwarding locators to reconnect it to the shared operation. Caller examples are incomplete." });
-                }
-                plan["missing_facts"] = ScanReport.Strings(questions);
-                plan["lookup_requests"] = MapObjects(requests);
+                var caller = callers[i];
+                string question = $"For the separate caller at {EvidencePath(caller)}:{Start(caller)}, inspect {V(caller, "symbol")}: establish the actual argument's producer, intended authority and applicable controls. This example does not establish other callers safe or prove a taint flow.";
+                questions.Add(question);
+                if (i < 2) requests.Add(new() { ["operation"] = "source", ["arguments"] = new JsonObject {
+                    ["path"] = EvidencePath(caller), ["start-line"] = Math.Max(1, Start(caller) - 15).ToString(), ["end-line"] = (End(caller) + 25).ToString() },
+                    ["questions"] = ScanReport.Strings([question]), ["purpose"] = "Inspect this resolved consumer independently, then follow its argument or control only as needed; use supplied forwarding locators to reconnect it to the shared operation. Caller examples are incomplete." });
             }
+            if (local.Length > 0 && symbol != null) requests.Add(new() { ["operation"] = "references", ["arguments"] = new JsonObject { ["symbol"] = symbol, ["limit"] = "20" }, ["questions"] = ScanReport.Strings(local),
+                ["purpose"] = $"If the preceding source lookup does not resolve the question, find bounded repository references for the exact captured identifier `{symbol}` before inferring its origin or applicable controls." });
+            var plan = new JsonObject { ["readiness"] = local.Length > 0 ? "investigation" : "blocked", ["missing_facts"] = ScanReport.Strings(questions) };
+            if (requests.Count > 0) plan["lookup_requests"] = MapObjects(requests);
+            if (deploymentQuestion != null)
+                plan["blockers"] = ScanReport.Strings([$"The decisive fact requires deployment or runtime authority outside bounded repository inspection: {deploymentQuestion}"]);
             return plan;
         }
 

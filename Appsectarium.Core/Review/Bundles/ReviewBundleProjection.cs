@@ -47,6 +47,7 @@ internal static partial class ReviewBundles
             string text = Str(fact["excerpt"])!, role = Str(fact["role"])!;
             int bytes = Encoding.UTF8.GetByteCount(text);
             var loc = fact["location"]!;
+            if (role == BranchConditionRole && bytes <= BranchConditionExcerptBytes) continue;
             if (role is "file_content_read_context" or "possible_file_content_writer_context" or "possible_sensitive_content_copy_context" or
                 "possible_sensitive_content_definition_context" or "file_content_search_limit_context" && bytes <= 2048 && fileBytes + bytes <= 3072)
             {

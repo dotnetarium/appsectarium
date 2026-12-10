@@ -110,6 +110,8 @@ internal static partial class Program
         appsectarium investigate review-inventory [ROOT] --output DIR [--changed-from REF | --files-from FILE] [--diff-mode files|impact|full] [--syntax-cache DIR]
         appsectarium investigate review-inventory [ROOT] --continue-from DIR --marker-page N --output DIR
         appsectarium investigate review-bundles [ROOT] --output DIR [--max-bytes N] [--max-reviews N] [--max-total-reviews N]
+        appsectarium investigate review-bundles [ROOT] --inventory DIR --review-ids ID,ID --output DIR [--claim-proof FILE]
+        appsectarium investigate review-bundles --project-run FILE --review-ids ID,ID --output DIR [--claim-proof FILE]
         appsectarium investigate review-jobs|review-tasks [ROOT] [--context-lines N] [--limit N] [--offset N]
                          [--include-review-material true|false] [--repository-key KEY] [--source-repository-key KEY]
         appsectarium investigate review-ledger --inventory DIR --history RUN_ROOT[,RUN_ROOT] --output FILE

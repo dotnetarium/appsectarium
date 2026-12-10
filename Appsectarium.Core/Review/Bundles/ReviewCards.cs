@@ -126,6 +126,16 @@ internal static partial class ReviewBundles
             ["nearby_locations"] = MapObjects(facts.Where(f => Str(f["role"]) != "framework_context" && f["location"]?["path"] != null &&
                 Str(f["location"]?["path"]) != Str(location["path"])).Take(2).Select(f => FactLocation(f, "symbol")))
         };
+        if (facts.FirstOrDefault(f => Str(f["role"]) == BranchConditionRole) is {} branch)
+        {
+            var condition = Pick(branch, "evidence_id", "excerpt");
+            condition["location"] = ExactLocation(branch["location"]);
+            card["enclosing_if_branch"] = new JsonObject
+            {
+                ["branch"] = Copy(branch["symbol"]), ["condition"] = condition, ["operation"] = ExactLocation(anchor["location"])
+            };
+        }
+        if (review["claim_proof"] is {} proof) card["claim_proof"] = ClaimProofView(proof);
         var openQuestions = Words(review, "open_questions").Except(Words(decision, "unresolved"), StringComparer.Ordinal).ToArray();
         if (openQuestions.Length > 0) card["open_questions"] = JsonStrings(openQuestions);
         var dependencies = anchor["context"]?["configuration_dependencies"] as JsonArray;
@@ -162,11 +172,23 @@ internal static partial class ReviewBundles
         });
         if (fact?["location"] is {} loc && loc["path"] != null && Num(loc["start"]?["line"]) is {} line && Num(loc["end"]?["line"]) is {} end)
         {
-            lookups.Insert(0, Lookup(loc["path"], line <= 4 ? 1 : line - 3, Math.Min(Add(end, 5), Add(line, 40)),
+            ulong first = line <= 4 ? 1 : line - 3, last = Math.Min(Add(end, 5), Add(line, 40));
+            string? path = Str(loc["path"]);
+            if (lookups is [var primary, var next] && Str(next["operation"]) == "source" &&
+                CoversSourceRange(primary, path, first, last) && !CoversSourceRange(next, path, first, last))
+                lookups.RemoveAt(0);
+            lookups.Insert(0, Lookup(loc["path"], first, last,
                 $"Inspect the {Str(fact["role"]) ?? "operand"} initializer or intervening write/reference; reaching value and control flow remain unproved."));
-            if (lookups.Count > 2) lookups.RemoveRange(2, lookups.Count - 2);
         }
         return lookups;
+    }
+
+    private static bool CoversSourceRange(JsonObject lookup, string? path, ulong first, ulong last)
+    {
+        var arguments = lookup["arguments"];
+        return Str(lookup["operation"]) == "source" && Str(arguments?["path"]) == path &&
+            ulong.TryParse(Str(arguments?["start-line"]), NumberStyles.None, CultureInfo.InvariantCulture, out ulong start) && start <= first &&
+            ulong.TryParse(Str(arguments?["end-line"]), NumberStyles.None, CultureInfo.InvariantCulture, out ulong end) && end >= last;
     }
 
     private static ulong Add(ulong a, ulong b) => ulong.MaxValue - a < b ? ulong.MaxValue : a + b;

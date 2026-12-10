@@ -58,7 +58,9 @@ internal static partial class ReviewBundles
             if (root != null) ValidateLocalFolder(root, bound ?? throw new InvalidDataException("Missing repository key"));
         }
         string key = StateStreamKey(repository ?? throw new ArgumentException("State requires a bound repository key"), name);
-        if (command is "state-history" or "state-status") return Journal(store, key, command == "state-history");
+        if (command == "state-history") return Journal(store, key, true);
+        if (command == "state-status") return Journal(store, key, false,
+            project: state => state.Status(key, repository!, name), allowMissing: true);
         if (options.TryGetValue("--claim", out var claim))
         {
             Require((root != null && command == "state-end" || project != null) && !options.ContainsKey("--owner") && !options.ContainsKey("--generation"),

@@ -16,7 +16,8 @@ internal static partial class ReviewBundles
         return Str(admission["deployment"]) is {} deployment ? MemoryHash("review-deployment-batch/v1", id, deployment) : id;
     }
 
-    private static JsonObject RetainDecisions(SqliteCommand cmd, LocalSnapshot snapshot, string stream, JsonObject admission)
+    private static JsonObject RetainDecisions(SqliteCommand cmd, LocalSnapshot snapshot, string stream, JsonObject admission,
+        IReadOnlyDictionary<string, ReferenceSnapshot>? portableReferences = null)
     {
         var records = Objects(admission["records"]).ToArray();
         Require(JsonNode.DeepEquals(SharingBinding(cmd, snapshot.Repository), admission["sharing"]) || records.Length == 0 && admission["sharing"] == null, "Local retention requires the same sharing audience as native admission");
@@ -42,14 +43,20 @@ internal static partial class ReviewBundles
                 Execute(cmd, "INSERT INTO batch_assessments VALUES ($p0,$p1)", batch, id);
             }
             if (dependencies) references.Add(id, FileDependencies(cmd, id, record));
-            foreach (var artifact in Objects(record["response"]?["investigation"]?["decisive_artifacts"]).Take(4))
-                if (RetainCitedSource(cmd, snapshot, record, artifact)) knowledge++;
+            if (portableReferences == null)
+                foreach (var artifact in Objects(record["response"]?["investigation"]?["decisive_artifacts"]).Take(4))
+                    if (RetainCitedSource(cmd, snapshot, record, artifact)) knowledge++;
         }
         if (dependencies)
         {
-            foreach (var (symbol, observed) in FindReferences(snapshot, references.Values.SelectMany(names => names)))
+            var symbols = references.Values.SelectMany(names => names).Distinct(StringComparer.Ordinal).ToArray();
+            var observations = portableReferences ?? FindReferences(snapshot, symbols);
+            foreach (string symbol in symbols)
+            {
+                Require(observations.TryGetValue(symbol, out var observed), "Portable batch is missing a reference observation");
                 Execute(cmd, "INSERT INTO snapshot_reference_observations VALUES ($p0,$p1,$p2,$p3,$p4) ON CONFLICT DO NOTHING",
-                    snapshot.Id, symbol, observed.Membership, observed.Inputs, observed.Count.ToString(CultureInfo.InvariantCulture));
+                    snapshot.Id, symbol, observed!.Membership, observed.Inputs, observed.Count.ToString(CultureInfo.InvariantCulture));
+            }
             foreach (var (id, names) in references)
                 foreach (string name in names)
                     Execute(cmd, "INSERT INTO assessment_reference_dependencies VALUES ($p0,$p1,$p2) ON CONFLICT DO NOTHING", id, snapshot.Id, name);

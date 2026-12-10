@@ -7,6 +7,9 @@ namespace Appsectarium;
 
 internal static partial class ReviewBundles
 {
+    private const string BranchConditionRole = "enclosing_if_condition";
+    private const int BranchConditionExcerptBytes = 256;
+
     private static JsonObject NeighborhoodFact(string role, string symbol, JsonNode location, string excerpt, string resolution, string engine, string? evidenceId = null)
     {
         var provenance = new JsonObject { ["resolution"] = resolution, ["engine"] = engine };
@@ -186,7 +189,7 @@ internal static partial class ReviewBundles
             if (V(c, "capability") == "redirect" && sourceRule == "csharp-aspnet-controller-parameter-source" && sinkRule == "csharp-controller-http-redirect" &&
                 CaptureText(sink, "location") is { } target && CaptureText(source, "parameter") is { } parameter && RedirectHelperControlsAuthority(target, parameter, facts))
                 established.Add("The supplied C# path context explicitly establishes the redirect impact: The request-selected helper argument is inserted into the authority of an absolute redirect URL on an executable helper branch, so fixed-host sibling branches do not constrain the fallback destination.");
-            var questions = PathQuestions(c, source, sink, protections.Length);
+            var questions = PathQuestions(c, source, sink, protections.Length, out var deploymentQuestion);
             bool persisted = V(source, "capability") == "stored_user_content" && Tagged(source, "stored-data") && Tagged(source, "user-controlled") ||
                 facts.Any(f => V(f, "role") is "stored_write_origin_context" or "persistence_call_observed");
             bool responseProducer = facts.Any(f => V(f, "role") == "request_response_origin_context");
@@ -200,31 +203,47 @@ internal static partial class ReviewBundles
                     if (!persisted && !responseProducer) missing.Add(Tagged(source, "local-file") ?
                         $"Can a request-accessible writer produce the exact local asset read at {EvidencePath(source)}:{Start(source)} before it reaches this output? Compare its destination, filename constraints, configuration, route gate, and read target." : question);
                 }
-                else if (!storageChain && question.Contains("Which code can write this browser-storage key") ||
-                    CookieOmission(sinkRule) == null && ExternalControl(c) && (question.Contains("What exact control is effective at the authoritative") || question.Contains("which application, framework, proxy")))
+                else if (!storageChain && question.Contains("Which code can write this browser-storage key") || question == deploymentQuestion)
                     missing.Add(question);
             }
             var lookup = new[] { source, sink }.SelectMany(e => (e["captures"] as JsonObject ?? []).OrderBy(p => p.Key, StringComparer.Ordinal))
                 .Select(p => Str(p.Value?["text"])?.Trim().TrimStart('$', '@')).OfType<string>().FirstOrDefault(Identifier);
-            var result = MakeReview(id, EvidencePath(sink), basis, established, missing.ToArray(), facts, questions, cut, sink, lookup, auxiliary, pathReview: true);
+            var result = MakeReview(id, EvidencePath(sink), basis, established, missing.ToArray(), facts, questions, cut, sink, lookup, auxiliary,
+                pathReview: true, deploymentQuestion: deploymentQuestion);
             if (protections.Length > 0) result["decision_facts"]!["effective_controls"] = ScanReport.Strings(Objects(c["protections"]).Select(p =>
                 $"Linked protection rule {p["rule_id"]} at {EvidencePath(p)}:{Start(p)}; applicability still follows the supplied path semantics."));
             result["candidate"] = c;
             return Normalize(result, "PathReview");
         }
 
-        private JsonObject MakeReview(string id, string path, JsonObject basis, List<string> established, string[] missing, List<JsonObject> facts, string[] questions, bool cut, JsonObject anchor, string? lookup, bool auxiliary, bool pathReview = false)
+        private JsonObject MakeReview(string id, string path, JsonObject basis, List<string> established, string[] missing, List<JsonObject> facts, string[] questions, bool cut, JsonObject anchor, string? lookup, bool auxiliary, bool pathReview = false, string? deploymentQuestion = null)
         {
+            AddBranchCondition(facts, anchor);
             cut |= BoundEnrichment(facts, anchor);
             var decision = new JsonObject { ["established"] = ScanReport.Strings(established) };
             if (missing.Length > 0) decision["unresolved"] = ScanReport.Strings(missing);
-            var result = new JsonObject { ["id"] = id, ["review_basis"] = basis, ["decision_facts"] = decision, ["investigation"] = Investigation(anchor, missing, lookup, cut, facts, pathReview),
+            var result = new JsonObject { ["id"] = id, ["review_basis"] = basis, ["decision_facts"] = decision, ["investigation"] = Investigation(anchor, missing, lookup, cut, facts, pathReview, deploymentQuestion),
                 ["facts"] = MapObjects(facts.OrderBy(f => Str(f["role"]), StringComparer.Ordinal).ThenBy(EvidencePath, ChangedSnapshot.PathOrder)
                     .ThenBy(f => Num(f["location"]!["start"]!["byte_offset"])).ThenBy(f => Str(f["symbol"]), StringComparer.Ordinal).DistinctBy(f => (V(f, "role"), WireJson(f["location"]!), V(f, "symbol"), V(f, "excerpt")))),
                 ["open_questions"] = ScanReport.Strings(questions), ["truncation"] = ExcerptTruncation(cut, auxiliary) };
             if (input.Files[path].Language is {} language) result["language"] = language.ToString().ToLowerInvariant();
             else if (input.EmbeddedLanguages.TryGetValue(path, out var embedded)) result["language"] = embedded;
             return result;
+        }
+
+        private void AddBranchCondition(List<JsonObject> facts, JsonObject anchor)
+        {
+            if (!input.OperationIdentities.TryGetValue(EvidencePath(anchor), out var index)) return;
+            var operation = anchor["location"]!.Deserialize(OutputContext.Default.Location)!;
+            if (index.EnclosingIfBranch(operation, V(anchor, "rule_id") == SourceQuestionRule) is not {} branch) return;
+            if (!sources.TryGetValue(operation.Path, out var source)) sources.Add(operation.Path, source = new(input.Files[operation.Path]));
+            var condition = source.Locate(branch.Start, branch.End);
+            var location = JsonSerializer.SerializeToNode(condition, OutputContext.Default.Location)!;
+            const string engine = "lexical if branch context 1";
+            bool clipped = false;
+            facts.Add(branch.End - branch.Start <= BranchConditionExcerptBytes
+                ? SourceFact(BranchConditionRole, branch.Side, location, condition.Start.Line, condition.End.Line, null, engine, ref clipped, exact: true)
+                : NeighborhoodFact(BranchConditionRole, branch.Side, location, "", "ast", engine));
         }
 
         private bool BoundEnrichment(List<JsonObject> facts, JsonObject anchor)

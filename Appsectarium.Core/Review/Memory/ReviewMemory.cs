@@ -58,9 +58,12 @@ internal static partial class ReviewBundles
         string fingerprint = RepositoryFingerprint(new Repository(root).Discover(), structural, files, captured);
         string source = "review-sources-v1-" + Convert.ToHexStringLower(structural.GetHashAndReset());
         Require(fingerprint == Str(cache["source_fingerprint"]) && source == Str(catalog["source_fingerprint"]), "Inventory no longer matches its review sources");
-        string rid = Digest(WireJson(repository)), id = Digest(WireJson(new JsonArray((JsonNode)rid, (JsonNode)source, files.DeepClone())));
-        return new(repository, rid, source, input, files, id, captured);
+        string rid = Digest(WireJson(repository));
+        return new(repository, rid, source, input, files, SnapshotIdentity(rid, source, files), captured);
     }
+
+    private static string SnapshotIdentity(string repository, string source, JsonObject files) =>
+        MemoryHash(repository, source, Copy(files));
 
     private static JsonObject SaveSnapshot(string root, string store, LocalSnapshot snapshot, string? baseline, Func<SqliteCommand, JsonObject>? retain = null)
     {
@@ -77,28 +80,34 @@ internal static partial class ReviewBundles
             cmd.Transaction = tx;
             InstallSchema(cmd);
             JsonObject? changes = baseline == null ? null : SnapshotChanges(cmd, snapshot, baseline);
-            var repo = snapshot.Repository;
-            Execute(cmd, "INSERT INTO repositories VALUES ($p0,$p1,$p2,$p3) ON CONFLICT(id) DO NOTHING", snapshot.RepositoryId,
-                Str(repo["repository_key"]), Str(repo["source_repository_key"]), Str(repo["path_prefix"]));
-            bool created = Execute(cmd, "INSERT INTO snapshots VALUES ($p0,$p1,$p2) ON CONFLICT(id) DO NOTHING", snapshot.Id, snapshot.RepositoryId, snapshot.Source) != 0;
-            if (created)
-            {
-                Bind(cmd, "INSERT INTO snapshot_inputs VALUES ($p0,$p1,$p2)", snapshot.Id, "", "");
-                cmd.Prepare();
-                foreach (var (path, hash) in snapshot.Files)
-                {
-                    cmd.Parameters[1].Value = path;
-                    cmd.Parameters[2].Value = Str(hash)!;
-                    cmd.ExecuteNonQuery();
-                }
-            }
-            Execute(cmd, "INSERT INTO inventory_bindings VALUES ($p0,$p1) ON CONFLICT DO NOTHING", snapshot.Id, snapshot.Inventory);
+            bool created = WriteSnapshot(cmd, snapshot);
             var retained = retain?.Invoke(cmd);
             tx.Commit();
             return retained ?? new JsonObject { ["snapshot"] = snapshot.Id, ["source_fingerprint"] = snapshot.Source, ["inventory_fingerprint"] = snapshot.Inventory,
                 ["files"] = snapshot.Files.Count, ["reused"] = !created, ["base"] = baseline, ["changes"] = changes };
         }
         catch (SqliteException e) { throw new InvalidDataException($"Local memory database: {e.Message}", e); }
+    }
+
+    private static bool WriteSnapshot(SqliteCommand cmd, LocalSnapshot snapshot)
+    {
+        var repo = snapshot.Repository;
+        Execute(cmd, "INSERT INTO repositories VALUES ($p0,$p1,$p2,$p3) ON CONFLICT(id) DO NOTHING", snapshot.RepositoryId,
+            Str(repo["repository_key"]), Str(repo["source_repository_key"]), Str(repo["path_prefix"]));
+        bool created = Execute(cmd, "INSERT INTO snapshots VALUES ($p0,$p1,$p2) ON CONFLICT(id) DO NOTHING", snapshot.Id, snapshot.RepositoryId, snapshot.Source) != 0;
+        if (created)
+        {
+            Bind(cmd, "INSERT INTO snapshot_inputs VALUES ($p0,$p1,$p2)", snapshot.Id, "", "");
+            cmd.Prepare();
+            foreach (var (path, hash) in snapshot.Files)
+            {
+                cmd.Parameters[1].Value = path;
+                cmd.Parameters[2].Value = Str(hash)!;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        Execute(cmd, "INSERT INTO inventory_bindings VALUES ($p0,$p1) ON CONFLICT DO NOTHING", snapshot.Id, snapshot.Inventory);
+        return created;
     }
 
     private static JsonObject SnapshotChanges(SqliteCommand cmd, LocalSnapshot snapshot, string baseline)

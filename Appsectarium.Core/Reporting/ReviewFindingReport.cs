@@ -131,7 +131,7 @@ internal static partial class ReviewBundles
         else
             foreach (var e in Objects(review["evidence"]))
                 evidence.Add((JsonNode)Present(e, "id", "rule_id", "kind", "capability", "location", "enclosing_symbol", "confidence", "provenance", "context", "symbol_resolution"));
-        return new()
+        var record = new JsonObject
         {
             ["decision_id"] = decisionId, ["identity"] = Copy(identity), ["repository"] = Copy(catalog["repository"]),
             ["assessment_context"] = Copy(catalog["assessment_context"]), ["basis_fingerprint"] = basisHash,
@@ -139,6 +139,10 @@ internal static partial class ReviewBundles
             ["job_fingerprint"] = Copy(bundle["job_fingerprint"]), ["bundle_fingerprint"] = Copy(bundle["bundle_fingerprint"]), ["response_fingerprint"] = responseHash,
             ["native_evidence"] = evidence, ["native_flows"] = flows, ["response"] = Copy(answer)
         };
+        if (review["claim_proof"] is {} proof) record["claim_proof"] = Copy(proof);
+        else if (Str(bundle["bundle_fingerprint"])?.StartsWith(ClaimProofBundlePrefix, StringComparison.Ordinal) == true)
+            record["claim_proof_not_requested"] = true;
+        return record;
     }
 
     private static JsonObject NewFinding(JsonObject review, JsonObject anchor, JsonObject answer)

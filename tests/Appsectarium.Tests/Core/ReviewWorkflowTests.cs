@@ -7,6 +7,127 @@ namespace Appsectarium.Core.Tests;
 public sealed class ReviewWorkflowTests
 {
     [Fact]
+    public void LookupScopeFollowsTheDecidingFact()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("token.ts", """
+            export function makeVerificationToken() {
+                const verificationToken = Math.random().toString();
+                return verificationToken;
+            }
+            """);
+        source.Write("cors.ts", """
+            import cors from 'cors';
+            export const middleware = cors({ origin: true, credentials: true });
+            """);
+
+        string output = Path.Combine(artifacts.Root, "bundles");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 5, null, default, null);
+        var requests = Directory.GetFiles(Path.Combine(output, "requests"), "*.json")
+            .Select(path => (Path: path, Review: Assert.Single(JsonNode.Parse(File.ReadAllText(path))!["reviews"]!.AsArray())!))
+            .ToArray();
+        var application = Assert.Single(requests, item => item.Path.Contains("random-generation", StringComparison.Ordinal));
+        var investigation = application.Review["investigation"]!;
+        Assert.Contains("proxy or gateway", (string)Assert.Single(investigation["missing_facts"]!.AsArray())!);
+        Assert.Equal("investigation", (string?)investigation["readiness"]);
+        Assert.Null(investigation["blockers"]);
+        string id = (string)application.Review["id"]!;
+        var card = ReviewBundles.View(application.Path, id);
+        Assert.Equal("token.ts", (string?)card["suggested_lookups"]![0]!["arguments"]!["path"]);
+        var sweep = Assert.Single(ReviewBundles.View(application.Path, null)["reviews"]!.AsArray())!;
+        Assert.True(JsonNode.DeepEquals(card["suggested_lookups"], sweep["suggested_lookups"]));
+
+        var deployed = Assert.Single(requests, item => (string?)item.Review["id"] != id).Review["investigation"]!;
+        Assert.Equal("blocked", (string?)deployed["readiness"]);
+        Assert.Single(deployed["blockers"]!.AsArray());
+        Assert.Null(deployed["lookup_requests"]);
+    }
+
+    [Fact]
+    public void StateStatusReportsGenerationZeroBeforeClaimWithoutCreatingJournal()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Policy.cs", "class Policy { }");
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        string store = Path.Combine(artifacts.Root, "state");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, "fixture/startup", null, out _);
+        string project = (string)ReviewBundles.BindProject(source.Root, inventory, "first", store, null, null)["project_run"]!;
+        var empty = ReviewBundles.StateCommand("state-status", new() { ["--project-run"] = project });
+        Assert.Equal(0UL, (ulong?)empty["generation"]);
+        Assert.Equal("unclaimed", (string?)empty["attempt_status"]);
+        Assert.False((bool)empty["completion"]!["verification_complete"]!);
+        Assert.False(Directory.Exists(store));
+
+        ReviewBundles.StateCommand("state-claim", new()
+        {
+            ["--project-run"] = project, ["--expected-generation"] = "0", ["--attempt-id"] = "first",
+            ["--operation-key"] = "claim-first"
+        });
+        Assert.Equal(1UL, (ulong?)ReviewBundles.StateCommand("state-status", new() { ["--project-run"] = project })["generation"]);
+        var another = ReviewBundles.StateCommand("state-status", new()
+        {
+            ["--store"] = store, ["--repository-key"] = "fixture/startup", ["--stream"] = "second"
+        });
+        Assert.Equal(0UL, (ulong?)another["generation"]);
+        Assert.Equal(1UL, (ulong?)another["sequence"]);
+    }
+
+    [Fact]
+    public void ClaimProofRequiresTheConditionAndEveryOperationForASettledVerdict()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        const string path = "preview.ts";
+        const string code = "export function preview(flag: boolean, text: string) {\r\n" +
+            "    if (flag) {\r\n" + "        document.body.textContent = text;\r\n" + "    } else {\r\n" +
+            "        document.body.innerHTML = text;\r\n" + "    }\r\n" + "}\r\n";
+        source.Write(path, code);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        var receipt = ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var overview = JsonNode.Parse(File.ReadAllText((string)receipt["inventory"]!))!;
+        string id = (string)Assert.Single(overview["entries"]!.AsArray())!["review_id"]!;
+        string proof = artifacts.Write("proof.json", new JsonObject
+        {
+            ["reviews"] = new JsonArray(new JsonObject { ["review_id"] = id, ["deciding_operations"] = new JsonArray(Cite(3)) })
+        }.ToJsonString());
+        string output = Path.Combine(artifacts.Root, "bundle");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 5, null,
+            new BundleOptions(Inventory: inventory, ReviewIds: [id], ClaimProof: proof), null);
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(output, "requests"), "*.json"));
+        var card = ReviewBundles.View(request, id)["claim_proof"]!;
+        Assert.Equal(2, (int?)Assert.Single(card["governing_conditions"]!.AsArray())!["start_line"]);
+        Assert.Equal([5, 3], card["deciding_operations"]!.AsArray().Select(r => (int)r!["end_line"]!));
+
+        string response = Path.Combine(artifacts.Root, "response.json");
+        string Finalize(string verdict, params int[] lines)
+        {
+            var row = new JsonObject { ["review_id"] = id, ["decision"] = verdict, ["confidence"] = "medium",
+                ["summary"] = "Review the branch operands.", ["reason"] = "The two operations have separate branches.",
+                ["evidence"] = new JsonArray(lines.Select(line => (JsonNode)Cite(line)).ToArray()) };
+            if (verdict == "needs_review") row["checks"] = new JsonArray((JsonNode)"Read the deciding source.");
+            string draft = artifacts.Write("draft.json", new JsonObject { ["results"] = new JsonArray(row) }.ToJsonString());
+            ReviewBundles.FinalizeDraft(request, draft, artifacts.Root, source.Root, response);
+            return response;
+        }
+        Assert.Contains("governing_conditions", Assert.Throws<InvalidDataException>(() => Finalize("not_issue", 3, 5)).Message);
+        Assert.Contains("deciding_operations", Assert.Throws<InvalidDataException>(() => Finalize("not_issue", 2, 5)).Message);
+        Assert.False(File.Exists(response));
+        Assert.Equal(1, (int?)ReviewBundles.Triage(request, Finalize("needs_review"), source.Root, true)["needs_review_count"]);
+        Assert.Equal(1, (int?)ReviewBundles.Triage(request, Finalize("not_issue", 2, 3, 5), source.Root, true)["not_issue_count"]);
+
+        var changed = JsonNode.Parse(File.ReadAllText(request))!;
+        changed["reviews"]![0]!.AsObject().Remove("claim_proof");
+        string tampered = artifacts.Write("tampered.json", changed.ToJsonString());
+        Assert.Contains("bundle fingerprint", Assert.Throws<InvalidDataException>(() => ReviewBundles.Triage(tampered, response, source.Root, true)).Message);
+        source.Write(path, code + "// changed\r\n");
+        Assert.Contains("source changed", Assert.Throws<InvalidDataException>(() => ReviewBundles.Triage(request, response, source.Root, true)).Message);
+
+        static JsonObject Cite(int line) => new() { ["path"] = path, ["start_line"] = line, ["end_line"] = line };
+    }
+
+    [Fact]
     public void ReviewSweepSharesCatalogQuestionsAcrossMatchingReviews()
     {
         using var source = new TestRepository();
@@ -256,6 +377,134 @@ public sealed class ReviewWorkflowTests
         Assert.Equal(1, list.ReviewCount);
         Assert.NotEmpty(ReviewBundles.View(request, id));
         Assert.Throws<InvalidDataException>(() => ReviewBundles.View(request, "review-unknown"));
+    }
+
+    [Fact]
+    public void SelectedOperationShowsItsNearestIfBranchInCardAndSweep()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("preview.ts", """
+            export function preview(enabled: boolean, alternate: boolean, text: string) {
+                if (enabled) {
+                    if (alternate) {
+                        document.body.innerHTML = text;
+                    }
+                    const callback = () => {
+                        document.head.innerHTML = text;
+                    };
+                } else {
+                    document.body.innerHTML = text;
+                }
+                if (document.body.innerHTML = text) {
+                    return;
+                }
+                document.body.innerHTML = text;
+            }
+            """);
+        string output = Path.Combine(artifacts.Root, "run");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 10, null, default, null);
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(output, "requests"), "*.json"));
+        var sweep = ReviewBundles.View(request, null);
+        var reviews = sweep["reviews"]!.AsArray().ToDictionary(r => (int)r!["anchor"]!["location"]!["start_line"]!);
+
+        AssertBranch(4, 3, "then", "(alternate)");
+        AssertBranch(10, 2, "else", "(enabled)");
+        foreach (int line in new[] { 7, 12, 15 }) Assert.Null(reviews[line]!["enclosing_if_branch"]);
+
+        void AssertBranch(int operation, int condition, string branch, string excerpt)
+        {
+            var cue = reviews[operation]!["enclosing_if_branch"]!;
+            Assert.Equal(branch, (string?)cue["branch"]);
+            Assert.Equal(condition, (int?)cue["condition"]!["location"]!["start_line"]);
+            Assert.Equal(excerpt, (string?)cue["condition"]!["excerpt"]);
+            Assert.Equal(operation, (int?)cue["operation"]!["start_line"]);
+            var card = ReviewBundles.View(request, (string)reviews[operation]!["review_id"]!);
+            Assert.True(JsonNode.DeepEquals(cue, card["enclosing_if_branch"]));
+        }
+    }
+
+    [Fact]
+    public void SourceAdmittedMiddlewareQuestionRetainsConditionOutsideOperationExcerpt()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        string text = """
+            var app = builder.Build();
+            if (!app.Environment.IsDevelopment())
+            {
+                // Production middleware registration.
+                app.UseHsts();
+            }
+            """;
+        source.Write("Program.cs", text);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var plan = ReviewBundles.SourcePlan(source.Root, inventory, [], false);
+        string assignment = (string)Assert.Single(plan["assignments"]!.AsArray())!["id"]!;
+        var proposal = JsonNode.Parse($$$"""
+            {
+              "key": "hsts-registration", "assignment_id": "{{{assignment}}}", "capability": "http_header_output",
+              "cwes": ["CWE-319"], "question": "Which environment registers HSTS?",
+              "mechanism": "Inspect the conditional middleware registration.", "consequence": "Strict transport policy varies by environment.",
+              "priority": "comprehensive",
+              "anchor": {"path": "Program.cs", "start_line": 5, "end_line": 5, "quote": "app.UseHsts();"},
+              "evidence": [{"path": "Program.cs", "start_line": 2, "end_line": 2, "quote": "!app.Environment.IsDevelopment()"}]
+            }
+            """)!;
+        string admission = artifacts.Write("admission.json", new JsonObject
+        {
+            ["plan"] = plan, ["inspected"] = new JsonArray(), ["proposals"] = new JsonArray(proposal)
+        }.ToJsonString());
+        string admittedInventory = Path.Combine(artifacts.Root, "admitted");
+        var receipt = ReviewBundles.SourceCheck(source.Root, inventory, admission, null, admittedInventory);
+        string id = (string)Assert.Single(receipt["mapping"]!.AsObject()).Value!;
+        string output = Path.Combine(artifacts.Root, "run");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 5, null,
+            new BundleOptions(Inventory: admittedInventory, ReviewIds: [id]), null);
+
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(output, "requests"), "*.json"));
+        var card = ReviewBundles.View(request, id);
+        var branch = card["enclosing_if_branch"]!;
+        var condition = branch["condition"]!;
+        Assert.Equal("then", (string?)branch["branch"]);
+        Assert.Equal("!app.Environment.IsDevelopment()", (string?)condition["excerpt"]);
+        Assert.Equal(2, (int?)condition["location"]!["start_line"]);
+        Assert.Equal(text.IndexOf('!'), (int?)condition["location"]!["start_byte_offset"]);
+        Assert.Equal(5, (int?)branch["operation"]!["start_line"]);
+        Assert.Equal("Program.cs", (string?)branch["operation"]!["path"]);
+        Assert.DoesNotContain("IsDevelopment", (string)card["source_context"]!["excerpt"]!);
+        Assert.StartsWith("fact-artifact-", (string?)condition["evidence_id"]);
+    }
+
+    [Fact]
+    public void PathReviewRetainsLongConditionLocationWithoutPackingItsText()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        string condition = "Enabled" + new string('X', 256);
+        source.Write("Catalog.cs", $$"""
+            using System.Data.SqlClient;
+            using Microsoft.AspNetCore.Mvc;
+            class Catalog : ControllerBase {
+                [HttpGet] public object Read([FromQuery] string query)
+                {
+                    if ({{condition}})
+                        return new SqlCommand(query);
+                    return null;
+                }
+            }
+            """);
+        string output = Path.Combine(artifacts.Root, "run");
+        ReviewBundles.BuildRun(source.Root, output, 0, false, 128_000, 5, null, default, null);
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(output, "requests"), "*.json"));
+        var review = Assert.Single(ReviewBundles.View(request, null)["reviews"]!.AsArray())!;
+        var cue = review["enclosing_if_branch"]!;
+        Assert.Equal("then", (string?)cue["branch"]);
+        Assert.Equal("", (string?)cue["condition"]!["excerpt"]);
+        Assert.Equal(6, (int?)cue["condition"]!["location"]!["start_line"]);
+        Assert.Equal(7, (int?)cue["operation"]!["start_line"]);
+        Assert.Equal((string?)review["anchor"]!["id"], (string?)review["selected_anchor_id"]);
     }
 
     [Fact]

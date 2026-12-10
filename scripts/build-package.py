@@ -14,7 +14,7 @@ import tempfile
 from urllib.parse import unquote, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from dotnet_tool_package import TARGETS, archive_name, checked_files, publish_artifact
+from dotnet_tool_package import TARGETS, VERSION, archive_name, checked_files, extract_archive, publish_artifact
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,24 +155,70 @@ def smoke_agents(executable, reviewer, env):
                    check=True, timeout=120, env=env)
 
 
-def create_package(publish, reviewer, output, rid, catalog=None):
+def host_platform():
+    system = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
+    machine = platform.machine().lower()
+    return system, {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+
+
+def package_environment(catalog):
+    if catalog is None:
+        return None
+    env = os.environ.copy()
+    env.pop("APPSECTARIUM_CATALOG", None)
+    env.pop("MEHSCAN_CATALOG", None)
+    return env
+
+
+def verify_archive(archive, reviewer, rid, catalog):
+    system, architecture, binary, *_ = TARGETS[rid]
+    if host_platform() != (system, architecture):
+        raise ValueError(f"{rid} must be tested on its target host")
+    match = re.fullmatch(rf"appsectarium-v({VERSION})-{system}-{architecture}\.zip", archive.name)
+    if match is None:
+        raise ValueError(f"Unexpected release ZIP name: {archive.name}")
+    version = match[1]
+    with tempfile.TemporaryDirectory(prefix="appsectarium-package-smoke-") as temporary:
+        extracted = Path(temporary)
+        extract_archive(archive, extracted, rid, version)
+        smoke(extracted, binary, reviewer, f"appsectarium {version}", catalog, package_environment(catalog))
+
+
+def create_package(publish, reviewer, output, rid, catalog=None, cross_version=None, macos_jit=False):
     system, architecture, binary, filesystem, sqlite = TARGETS[rid]
-    host = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
-    cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
-    if (system, architecture) != (host, cpu):
-        raise ValueError(f"{rid} must be packaged and tested on its target host")
-    env = None
-    if catalog is not None:
-        env = os.environ.copy()
-        env.pop("APPSECTARIUM_CATALOG", None)
-        env.pop("MEHSCAN_CATALOG", None)
-    full_version = invoke(publish / binary, "--version", env=env)
-    match = re.fullmatch(r"appsectarium (\d+\.\d+\.\d+)", full_version)
+    if macos_jit and system != "macos":
+        raise ValueError("The self-contained JIT package targets macOS")
+
+    runtime = [binary, filesystem, sqlite, "LICENSE", "THIRD-PARTY-NOTICES.txt"]
+    macho_files = [binary, filesystem, sqlite]
+    if macos_jit:
+        runtime_files = checked_files([path.relative_to(publish).as_posix() for path in publish.rglob("*") if path.is_file()])
+        required = {*runtime, "appsectarium.dll", "appsectarium.deps.json", "appsectarium.runtimeconfig.json",
+                    "libcoreclr.dylib", "libclrjit.dylib", "libhostfxr.dylib", "libhostpolicy.dylib"}
+        if missing := required.difference(runtime_files):
+            raise ValueError(f"The self-contained JIT publish is missing: {', '.join(sorted(missing))}")
+        runtime = runtime_files
+        macho_files = [binary, *(name for name in runtime if name.endswith(".dylib"))]
+
+    host = host_platform()
+    env = package_environment(catalog)
+    if cross_version is None:
+        if host != (system, architecture):
+            raise ValueError(f"{rid} must be packaged and tested on its target host")
+        full_version = invoke(publish / binary, "--version", env=env)
+    else:
+        if rid != "osx-arm64" or host != ("macos", "x86_64"):
+            raise ValueError("Cross-packaging requires an Intel macOS host and an Apple Silicon target")
+        for name in macho_files:
+            archs = subprocess.check_output(["lipo", "-archs", str(publish / name)], text=True, timeout=30).split()
+            if "arm64" not in archs:
+                raise ValueError(f"Expected an arm64 slice in {name}, got {archs}")
+        full_version = cross_version
+    match = re.fullmatch(rf"appsectarium ({VERSION})", full_version)
     if match is None:
         raise ValueError(f"Unexpected .NET scanner version {full_version!r}")
     version = match[1]
     name = archive_name(rid, version)
-    runtime = [binary, filesystem, sqlite, "LICENSE", "THIRD-PARTY-NOTICES.txt"]
     reviewer_files = [path for path in json.loads((reviewer / "scripts/release-files.json").read_text(encoding="utf-8-sig"))
                       if path not in {"LICENSE", "README.md"}]
     local_docs = [
@@ -208,26 +254,40 @@ def create_package(publish, reviewer, output, rid, catalog=None):
         with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
             for member in files:
                 archive.write(stage / member, arcname=member)
-        extracted = root / "extracted"
         with ZipFile(archive_path) as archive:
             if checked_files(archive.namelist()) != files:
                 raise ValueError("Archive members differ from the package manifest")
-            archive.extractall(extracted)
-        smoke(extracted, binary, reviewer, full_version, catalog, env)
+            if cross_version is None:
+                archive.extractall(root / "extracted")
+        if cross_version is None:
+            smoke(root / "extracted", binary, reviewer, full_version, catalog, env)
         publish_artifact(archive_path, output)
     return output / name
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--publish", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--publish", type=Path)
+    mode.add_argument("--verify-archive", type=Path, help="Run the existing ZIP smoke suite on its target platform")
     parser.add_argument("--reviewer", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--cross-version", help="Version reported by the host build for an Intel-to-Apple-Silicon cross-build")
+    parser.add_argument("--macos-jit", action="store_true", help="Package all files from a self-contained macOS JIT publish")
     parser.add_argument("--rid", choices=TARGETS, required=True)
     parser.add_argument("--catalog", type=Path, help="Standalone ZIP to use for the extracted review smoke test")
     args = parser.parse_args()
+    if args.publish is not None and args.output is None:
+        parser.error("--publish requires --output")
+    if args.verify_archive is not None and (args.output is not None or args.cross_version is not None or args.macos_jit):
+        parser.error("--output, --cross-version, and --macos-jit require --publish")
     try:
         catalog = args.catalog.resolve() if args.catalog is not None else None
-        print(create_package(args.publish.resolve(), args.reviewer.resolve(), args.output.resolve(), args.rid, catalog))
+        reviewer = args.reviewer.resolve()
+        if args.verify_archive is not None:
+            verify_archive(args.verify_archive.resolve(), reviewer, args.rid, catalog)
+        else:
+            print(create_package(args.publish.resolve(), reviewer, args.output.resolve(), args.rid, catalog,
+                                 args.cross_version, args.macos_jit))
     except subprocess.CalledProcessError as error:
         sys.exit(error.stderr or error.stdout or str(error))
