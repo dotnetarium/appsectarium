@@ -26,11 +26,11 @@ Maintainers can regenerate the checked-in grammar archives with `python3 native/
 
 ## Build release candidates with macOS JIT
 
-The standard release builds Native AOT for Linux, Windows, Intel macOS, and Apple Silicon. Both Mac binaries compile on Intel macOS. The release runs Apple Silicon tests on an Apple Silicon runner before attaching assets and submitting the single `appsectarium` package to NuGet. [Publish workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/publish.yml)
+The standard release builds Native AOT for Linux, Windows, Intel macOS, and Apple Silicon. Both Mac binaries compile on Intel macOS. To run the native Apple Silicon solution, standalone ZIP, and tool tests separately, dispatch **Build and test** for the intended ref with `verify_apple_silicon` enabled. [Build workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/build-and-test.yml) · [Publish workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/publish.yml)
 
-When Apple Silicon runners are unavailable, run **Build mixed Appsectarium artifacts** from the Actions tab. This manual workflow uses Native AOT on Linux and Windows and fully trimmed, self-contained JIT on both Mac architectures. Both Mac builds still need Intel macOS runners. Download the combined Mac ZIP from `appsectarium-macos-jit`, the other standalone ZIPs from `appsectarium-preview-<rid>`, or the single NuGet bundle from `appsectarium-dotnet-tool`. These are CI artifacts for local install and testing. [Mixed artifacts workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/mixed-artifacts.yml)
+Run **Build mixed Appsectarium artifacts** from the Actions tab to try fully trimmed, self-contained JIT builds on both Mac architectures. This manual workflow uses Native AOT on Linux and Windows. Both Mac builds run on Intel macOS. Download the combined Mac ZIP from `appsectarium-macos-jit`, the other standalone ZIPs from `appsectarium-preview-<rid>`, or the single NuGet bundle from `appsectarium-dotnet-tool`. These are CI artifacts for local install and testing. [Mixed artifacts workflow](https://github.com/dotnetarium/appsectarium/blob/main/.github/workflows/mixed-artifacts.yml)
 
-The fallback checks the cross-built ARM64 libraries and runs the ZIP and tool smoke tests on Intel macOS. Enable **Run the native Apple Silicon tests when a runner is available** to run the ARM64 solution, standalone ZIP, and tool tests on Apple Silicon.
+The mixed build checks the cross-built ARM64 libraries and runs the ZIP and tool smoke tests on Intel macOS. Enable `verify_apple_silicon` to run the ARM64 solution, standalone ZIP, and tool tests on Apple Silicon.
 
 ## Find the implementation
 

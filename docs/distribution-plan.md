@@ -26,7 +26,7 @@ Build each Native AOT runtime identifier once. Use the same executable, native l
 
 Done when Linux x64, Windows x64, Intel macOS, and Apple Silicon each install both ways and pass the MCP and skill checks. Compare the executable and skill digests and catalog revision per platform. Verify NuGet installation from a clean cache and restore from a pinned tool manifest. Test archives from the release tag before publishing them.
 
-The build tests each ZIP on its own platform. The bundle job verifies the archive checksums and compares every packaged file with the corresponding ZIP. All four runners then install that same bundle from a local feed and check a pinned tool install, a one-off invocation, a clean manifest restore, and local MCP. [Installation guide](dotnet-preview.md)
+The bundle job verifies the archive checksums and compares every packaged file with the corresponding ZIP. Linux, Windows, and Intel macOS install the bundle from a local feed and check a pinned tool install, a one-off invocation, a clean manifest restore, and local MCP. The Apple Silicon ZIP and tool tests run on demand through **Build and test** with `verify_apple_silicon` enabled. [Installation guide](dotnet-preview.md)
 
 The tests for both installs also exercise review persistence. They reconnect after an MCP restart, retry an interrupted write, and restore a review case in fresh checkouts. The restored case carries both threat model revisions, a source fact, and a SARIF lead mapped to a source question. A source edit reopens the affected model check and keeps the answer supported by unchanged evidence. [Review memory](review-memory.md)
 
@@ -43,7 +43,7 @@ Allow publishing new versions of `appsectarium`. A policy with the `appsectarium
 
 PR builds, branch pushes, and manual runs of **Build and test** produce preview artifacts. To publish, create a version tag from the merged release commit and publish a GitHub release for that tag. The version must match `appsectarium --version`.
 
-**Publish Appsectarium** builds from the release tag and attaches the tested platform ZIPs, rule catalog, and single NuGet bundle with SHA-256 checksums. It attests those artifacts and pushes the bundle to NuGet. The job gives NuGet an hour to serve the package, then compares the published payload with the tested bundle.
+**Publish Appsectarium** builds from the release tag and attaches the platform ZIPs, rule catalog, and single NuGet bundle with SHA-256 checksums. It attests those artifacts, checks the bundle checksum before upload, and finishes once the NuGet push succeeds. The public feed can take additional time to serve the package.
 
 ## Milestone 4. CI and hosted PR reviews
 

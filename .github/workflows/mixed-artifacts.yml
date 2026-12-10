@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_apple_silicon:
-        description: Run the native Apple Silicon tests when a runner is available
+        description: Run solution, ZIP, and tool tests on an Apple Silicon runner
         type: boolean
         default: false
 

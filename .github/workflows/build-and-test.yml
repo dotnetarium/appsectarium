@@ -10,6 +10,10 @@ on:
         description: Build only the standalone rule catalog
         type: boolean
         default: false
+      verify_apple_silicon:
+        description: Run solution, ZIP, and tool tests on an Apple Silicon runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,3 +23,4 @@ jobs:
     uses: ./.github/workflows/native-artifacts.yml
     with:
       catalog_only: ${{ inputs.catalog_only || false }}
+      verify_apple_silicon: ${{ inputs.verify_apple_silicon || false }}
