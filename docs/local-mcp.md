@@ -12,7 +12,7 @@ Install Appsectarium from NuGet or extract the complete ZIP outside the checkout
 | Claude Code | `appsectarium setup --agent claude --source-root . --scope project` | Approve the workspace server when prompted, then select `/appsectarium`. |
 | VS Code | `appsectarium setup --agent vscode --source-root . --scope project` | Open the configured folder in the Copilot harness and select the installed `appsectarium` skill. |
 
-For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. Add `--json` for automation. A failing check exits with status 2 and prints the registration issue and the command to rerun setup. Omit `--scope project` on builds that predate project setup.
+For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. A failing check exits with status 2 and explains how to repair the setup or update the workspace pin. Add `--json` for automation. Omit `--scope project` on builds that predate project setup.
 
 > Use Appsectarium in Value mode to review my local changes against HEAD. Cite the source that decides each finding, account for the changed files, and save the review and a Markdown report. Tell me the report path and what remains open.
 
@@ -45,9 +45,11 @@ Start a fresh Codex session in the checkout you want to review and select `$apps
 
 ### Update the agent
 
-Update the NuGet tool or replace the complete ZIP installation. Rerun setup from the updated executable, using the same agent and scope, then run `--check`. For project registrations, review the new version pin and share it with teammates who use that configuration. Restart MCP and start a fresh agent session. [Update Appsectarium](dotnet-preview.md)
+For a user registration, update the NuGet tool or replace the complete ZIP. Rerun setup from the updated executable and run `--check`. Restart MCP and start a fresh agent session. [Update Appsectarium](dotnet-preview.md)
 
-`setup --check --json` reports the loaded configuration, the registered checkout when known, the result of the handshake, and whether the installed and served skill packages match the CLI. `setup --json` includes `skill_package_sha256` for all bundled skill files and `skill_bundle_id` for runtime-bound reviews.
+For a project registration, install the release pinned in the checkout to keep using it. To change the shared version, run project setup from the desired release with `--update-pin`. For example, from the checkout root run `appsectarium setup --agent codex --source-root . --scope project --update-pin`. Review the configuration diff, run `--check` with the new release, and share the version change with your team. Teammates can install the new release and rerun ordinary setup.
+
+`setup --check --json` reports the loaded configuration, the registered checkout when known, `workspace_version` for a managed project pin, the result of the handshake, and whether the installed and served skill packages match the CLI. If the pin differs, `update_pin_command` shows the command for an intentional pin change. `setup --json` includes `skill_package_sha256` for all bundled skill files and `skill_bundle_id` for runtime-bound reviews.
 
 Setup asks you to move an edited or independently installed skill aside before it can replace that copy. If a workspace provides its own Appsectarium skill or MCP configuration, update that copy or switch the workspace to the managed one.
 

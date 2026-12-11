@@ -13,11 +13,12 @@ internal static partial class Program
         return Path.Combine(directory, "config.toml");
     }
 
-    private static void RegisterCodexWorkspace(string path)
+    private static void RegisterCodexWorkspace(string path, bool updatePin)
     {
         string? previous = ReadSetupConfig(path);
         var entry = ReadCodexEntry(previous, path);
         string? version = CodexWorkspaceVersion(entry);
+        VerifyWorkspacePin(path, version, updatePin);
         if (version == Scanner.EngineVersion) return;
 
         string newline = previous?.Contains("\r\n", StringComparison.Ordinal) == true ? "\r\n" : "\n";

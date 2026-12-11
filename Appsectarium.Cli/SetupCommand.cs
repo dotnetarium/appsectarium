@@ -14,13 +14,14 @@ internal static partial class Program
 
     private const string SetupHelp = """
         appsectarium setup --agent codex|claude|vscode --source-root DIR [--scope user|project]
-                          [--project-run FILE] [--profile-home DIR] [--check | --install-only] [--json]
+                          [--project-run FILE] [--profile-home DIR] [--check | --install-only | --update-pin] [--json]
 
         --scope user     Register one checkout in your agent profile (default).
         --scope project  Write a version-pinned MCP entry in the checkout's agent configuration.
         --check          Inspect the selected registration and test the MCP handshake without changing setup.
         --install-only   Install the skill and print the MCP configuration for manual registration.
-        --project-run   Bind a saved review to a user-scoped server.
+        --update-pin     Allow project setup to change an existing version pin to this release.
+        --project-run    Bind a saved review to a user-scoped server.
         --profile-home   Use an isolated agent profile rooted at this directory.
         --json           Print machine-readable output.
         """;
@@ -37,7 +38,7 @@ internal static partial class Program
         for (int i = 0; i < args.Length; i++)
         {
             string option = args[i];
-            if (option is "--install-only" or "--check" or "--json")
+            if (option is "--install-only" or "--check" or "--update-pin" or "--json")
             {
                 if (!flags.Add(option)) throw new ArgumentException($"Duplicate argument {option}");
                 continue;
@@ -58,6 +59,9 @@ internal static partial class Program
         if (workspace && options.ContainsKey("--project-run")) throw new ArgumentException("Use --scope user to bind a saved review with --project-run");
         bool installOnly = flags.Contains("--install-only"), check = flags.Contains("--check");
         if (check && installOnly) throw new ArgumentException("Choose either --check or --install-only");
+        bool updatePin = flags.Contains("--update-pin");
+        if (updatePin && (!workspace || check || installOnly))
+            throw new ArgumentException("--update-pin requires project registration with --scope project");
         // Preserve setup's original machine output when a caller captures stdout.
         bool json = flags.Contains("--json") || installOnly || (!check && Console.IsOutputRedirected);
         var (root, project) = ResolveMcpBinding(options);
@@ -131,6 +135,9 @@ internal static partial class Program
             return CheckSetup(target, result, packageDigest, repair, json);
         }
 
+        if (workspace && !installOnly)
+            VerifyWorkspacePin(config, ReadSetupEntry(config, codex, workspace: true)?.WorkspaceVersion, updatePin);
+
         Directory.CreateDirectory(state);
         using var setupLock = new FileStream(Path.Combine(state, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         string profileKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(active)));
@@ -139,8 +146,8 @@ internal static partial class Program
         InstallSetupSkill(skill, skillId, active, state, receipt, () =>
         {
             if (installOnly) return;
-            if (!codex) RegisterJson(config, server, workspace);
-            else if (workspace) RegisterCodexWorkspace(config);
+            if (!codex) RegisterJson(config, server, workspace, updatePin);
+            else if (workspace) RegisterCodexWorkspace(config, updatePin);
             else removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
         });
         removeOldServers?.Invoke();
@@ -308,7 +315,7 @@ internal static partial class Program
         return kind == PathKind.File ? File.ReadAllText(path) : null;
     }
 
-    private static void RegisterJson(string path, JsonObject server, bool workspace)
+    private static void RegisterJson(string path, JsonObject server, bool workspace, bool updatePin)
     {
         string? previous = ReadSetupConfig(path);
         var config = previous == null ? new JsonObject()
@@ -318,8 +325,10 @@ internal static partial class Program
         bool changed = false;
         if (servers.TryGetPropertyValue(SetupServerName, out var current))
         {
-            if (workspace ? JsonWorkspaceVersion(current) == null : !IsSetupServer(current))
+            string? version = workspace ? JsonWorkspaceVersion(current) : null;
+            if (workspace ? version == null : !IsSetupServer(current))
                 throw new IOException($"An unrelated MCP entry uses the name {SetupServerName} in {path}");
+            VerifyWorkspacePin(path, version, updatePin);
             foreach (string field in new[] { "type", "command", "args" })
             {
                 var value = server[field];

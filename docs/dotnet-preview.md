@@ -36,7 +36,7 @@ To install from the GitHub release bundle or a preview, put `appsectarium.VERSIO
 
 ## Update Appsectarium
 
-For a global NuGet installation, run `dotnet tool update --global appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for the agent and scope you chose, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
+For a global NuGet installation, run `dotnet tool update --global appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version` and check the version pinned in any project registrations. Follow the setup steps for your scope, then restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
 
 ## Check the archive
 

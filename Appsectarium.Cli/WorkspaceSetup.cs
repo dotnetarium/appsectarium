@@ -19,6 +19,12 @@ internal static partial class Program
         args is [_, _, _, _, _, var pin, ..] && Version.TryParse(pin, out var version) &&
         version.Build >= 0 && version.Revision == -1 && args.SequenceEqual(WorkspaceArgs(pin, codex)) ? pin : null;
 
+    private static void VerifyWorkspacePin(string path, string? version, bool updatePin)
+    {
+        if (version != null && version != Scanner.EngineVersion && !updatePin)
+            throw new IOException($"The workspace pins Appsectarium {version} in {path}. Run setup with that release or pass --update-pin to change the pin to {Scanner.EngineVersion}.");
+    }
+
     private static string FindSetupWorkspace(string start, string version, bool codex)
     {
         string root = ChangedPaths.Resolve(Path.GetFullPath(start));

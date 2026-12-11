@@ -24,9 +24,21 @@ def check_workspace_setup(scanner, root):
     check_server = runpy.run_path(str(Path(__file__).with_name("test-local-mcp.py")))["check_server"]
     kept_settings = b'# existing settings\n[mcp_servers.other]\nurl = "https://example.invalid/mcp"\n'
 
-    def setup(source, *args, agent="codex", check=True):
-        return invoke(scanner, "setup", "--agent", agent, "--source-root", source, "--profile-home", profile,
+    def setup(source, *args, agent="codex", profile_home=profile, check=True):
+        return invoke(scanner, "setup", "--agent", agent, "--source-root", source, "--profile-home", profile_home,
                       "--scope", "project", "--json", *args, check=check, env=env)
+
+    def check_pinned_setup(source, config, agent):
+        before = config.read_bytes()
+        unused_profile = root / "pin mismatch profile"
+        pinned = setup(source, "--check", agent=agent, profile_home=unused_profile, check=False)
+        report = json.loads(pinned.stdout)
+        assert pinned.returncode == 2 and report["workspace_version"] == "9.8.7", report
+        assert not report["mcp_connected"] and report["repair_command"] is None, report
+        assert "--update-pin" in report["update_pin_command"], report
+        refused = setup(source, agent=agent, profile_home=unused_profile, check=False)
+        assert refused.returncode == 2 and "pins Appsectarium 9.8.7" in refused.stderr, refused
+        assert not unused_profile.exists() and config.read_bytes() == before
 
     def check_bound_server(source, server_args):
         def verify(send, hello):
@@ -77,13 +89,14 @@ def check_workspace_setup(scanner, root):
     assert refused.returncode == 2 and "requires Appsectarium 9.8.7" in refused.stderr
 
     config.write_bytes(original.replace(result["version"].encode(), b"9.8.7"))
-    pinned = setup(source, "--check", check=False)
-    assert pinned.returncode == 2 and "pins Appsectarium 9.8.7" in pinned.stdout
-    setup(source)
+    check_pinned_setup(source, config, "codex")
+    refused = setup(source, "--check", "--update-pin", check=False)
+    assert refused.returncode == 2 and b"9.8.7" in config.read_bytes()
+    setup(source, "--update-pin")
     assert config.read_bytes() == original
     custom = original.replace(b'command = "appsectarium"', b'command = "custom-scanner"')
     config.write_bytes(custom)
-    denied = setup(source, check=False)
+    denied = setup(source, "--update-pin", check=False)
     assert denied.returncode == 2 and config.read_bytes() == custom
 
     stale_config = profile / ".claude.json"
@@ -125,15 +138,15 @@ def check_workspace_setup(scanner, root):
         data["mcpServers"]["appsectarium"]["tools"] = ["source_excerpt"]
         data["mcpServers"]["appsectarium"]["args"][5] = "9.8.7"
         config.write_text(json.dumps(data), encoding="utf-8")
-        assert setup(source, "--check", agent="vscode", check=False).returncode == 2
-        setup(source, agent="claude")
+        check_pinned_setup(source, config, "vscode")
+        setup(source, "--update-pin", agent="claude")
         managed = json.loads(config.read_bytes())["mcpServers"]["appsectarium"]
         assert managed["args"] == args and managed["tools"] == ["source_excerpt"]
 
         data["mcpServers"]["appsectarium"] = other
         config.write_text(json.dumps(data), encoding="utf-8")
         before = config.read_bytes()
-        assert setup(source, agent="vscode", check=False).returncode == 2 and config.read_bytes() == before
+        assert setup(source, "--update-pin", agent="vscode", check=False).returncode == 2 and config.read_bytes() == before
     assert json.loads(stale_config.read_text(encoding="utf-8"))["mcpServers"]["appsectarium"] == stale_server
 
 

@@ -10,7 +10,7 @@ internal static partial class Program
 
         appsectarium mcp stdio --source-root DIR [--project-run FILE]
         appsectarium setup --agent codex|claude|vscode --source-root DIR [--project-run FILE]
-                          [--scope user|project] [--profile-home DIR] [--check | --install-only] [--json]
+                          [--scope user|project] [--profile-home DIR] [--check | --install-only | --update-pin] [--json]
 
         appsectarium report (--run DIR [--source-root ROOT] | --project-run FILE) [--responses DIR] [--reviewer NAME] [--allow-partial true|false]
                        [--include-dismissed true|false] [--format json|sarif|markdown|json-sarif] [--output FILE]

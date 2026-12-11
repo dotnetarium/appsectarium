@@ -23,6 +23,8 @@ internal static partial class Program
         }
         if (entry == null && issues.Count == 0) issues.Add("The MCP server has not been registered in this configuration.");
 
+        string? workspaceVersion = entry?.WorkspaceVersion;
+        bool pinMismatch = workspaceVersion != null && workspaceVersion != Scanner.EngineVersion;
         string? registeredRoot = null, command = null;
         string[]? registeredArgs = entry?.Args;
         if (entry != null)
@@ -30,12 +32,12 @@ internal static partial class Program
             if (!entry.Enabled) issues.Add("The MCP server is disabled in the agent configuration.");
             else if (target.Workspace)
             {
-                if (entry.WorkspaceVersion == null) issues.Add("The workspace has a custom Appsectarium MCP entry.");
+                if (workspaceVersion == null) issues.Add("The workspace has a custom Appsectarium MCP entry.");
                 else
                 {
                     registeredRoot = target.Root;
-                    if (entry.WorkspaceVersion != Scanner.EngineVersion)
-                        issues.Add($"The workspace pins Appsectarium {entry.WorkspaceVersion}. This executable is {Scanner.EngineVersion}.");
+                    if (pinMismatch)
+                        issues.Add($"The workspace pins Appsectarium {workspaceVersion}. Run setup with that release to keep the pin.");
                     else if ((command = FindWorkspaceLauncher()) == null)
                         issues.Add($"Put the native Appsectarium executable on PATH, for example from {Path.GetDirectoryName(target.Executable)}.");
                 }
@@ -91,18 +93,21 @@ internal static partial class Program
         }
 
         bool ready = issues.Count == 0;
-        string repairCommand = FormatSetupCommand(repair);
+        string? repairCommand = !ready && !pinMismatch ? FormatSetupCommand(repair) : null;
+        string? updatePinCommand = pinMismatch ? FormatSetupCommand(repair.Append("--update-pin")) : null;
         if (json)
         {
             result["registered"] = entry != null;
             result["registered_source_root"] = registeredRoot;
             result["registered_command"] = entry?.Command;
+            result["workspace_version"] = workspaceVersion;
             result["mcp_connected"] = handshake == "passed";
             result["installed_skill_matches"] = installedSkillMatches;
             result["served_skill_matches"] = servedSkillMatches;
             result["ready"] = ready;
             result["issues"] = new JsonArray(issues.Select(issue => (JsonNode)issue).ToArray());
-            result["repair_command"] = ready ? null : repairCommand;
+            result["repair_command"] = repairCommand;
+            result["update_pin_command"] = updatePinCommand;
             Console.WriteLine(result.ToJsonString(OutputContext.Default.Options));
         }
         else
@@ -112,7 +117,8 @@ internal static partial class Program
             Console.WriteLine($"MCP handshake: {handshake}");
             Console.WriteLine($"Skill: {target.Skill} ({(installedSkillMatches ? "matches this release" : "missing or different")})");
             foreach (string issue in issues) Console.WriteLine($"- {issue}");
-            if (!ready) Console.WriteLine($"Run setup again: {repairCommand}");
+            if (repairCommand != null) Console.WriteLine($"Run setup again: {repairCommand}");
+            if (updatePinCommand != null) Console.WriteLine($"To change the workspace pin to {Scanner.EngineVersion}: {updatePinCommand}");
         }
         return ready ? 0 : 2;
     }
