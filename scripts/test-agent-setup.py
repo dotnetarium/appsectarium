@@ -24,9 +24,18 @@ def check_workspace_setup(scanner, root):
     check_server = runpy.run_path(str(Path(__file__).with_name("test-local-mcp.py")))["check_server"]
     kept_settings = b'# existing settings\n[mcp_servers.other]\nurl = "https://example.invalid/mcp"\n'
 
-    def setup(source, *args, check=True):
-        return invoke(scanner, "setup", "--agent", "codex", "--source-root", source, "--profile-home", profile,
+    def setup(source, *args, agent="codex", check=True):
+        return invoke(scanner, "setup", "--agent", agent, "--source-root", source, "--profile-home", profile,
                       "--scope", "project", "--json", *args, check=check, env=env)
+
+    def check_bound_server(source, server_args):
+        def verify(send, hello):
+            binding = next(line for line in hello["instructions"].splitlines() if line.startswith("Bound checkout: "))
+            assert Path(json.loads(binding.removeprefix("Bound checkout: "))) == source
+            excerpt = send("tools/call", {"name": "source_excerpt", "arguments": {"path": "Example.cs", "start_line": 1, "end_line": 1}})
+            assert source.name in json.dumps(excerpt["structuredContent"], ensure_ascii=False), excerpt
+
+        check_server([scanner, *server_args], {"scan_candidates", "source_excerpt"}, verify, cwd=source / "src")
 
     first = root / "first checkout"
     first.mkdir()
@@ -54,15 +63,7 @@ def check_workspace_setup(scanner, root):
         healthy = json.loads(setup(source, "--check").stdout)
         assert healthy["ready"] and healthy["mcp_connected"] and healthy["served_skill_matches"]
         assert Path(healthy["registered_source_root"]) == source and config.read_bytes() == original
-        server_args = result["server"]["args"]
-
-        def verify(send, hello):
-            binding = next(line for line in hello["instructions"].splitlines() if line.startswith("Bound checkout: "))
-            assert Path(json.loads(binding.removeprefix("Bound checkout: "))) == source
-            excerpt = send("tools/call", {"name": "source_excerpt", "arguments": {"path": "Example.cs", "start_line": 1, "end_line": 1}})
-            assert source.name in json.dumps(excerpt["structuredContent"], ensure_ascii=False), excerpt
-
-        check_server([scanner, *server_args], {"scan_candidates", "source_excerpt"}, verify, cwd=source / "src")
+        check_bound_server(source, result["server"]["args"])
     assert entries[0][3] == entries[1][3]
     assert not (profile / ".codex/config.toml").exists()
 
@@ -92,6 +93,47 @@ def check_workspace_setup(scanner, root):
     stale = invoke(scanner, "setup", "--agent", "claude", "--source-root", source, "--profile-home", profile,
                    "--check", "--json", check=False, env=env)
     assert stale.returncode == 2 and "registered executable is missing" in stale.stdout
+    assert json.loads(stale_config.read_text(encoding="utf-8"))["mcpServers"]["appsectarium"] == stale_server
+
+    # Both JSON-based hosts share a portable registration and keep their own skill copy.
+    for source, _, codex_config, _ in entries:
+        config = source / ".mcp.json"
+        other = {"type": "http", "url": "https://example.invalid/mcp"}
+        config.write_text(json.dumps({"mcpServers": {"other": other}}), encoding="utf-8")
+        codex_before = codex_config.read_bytes()
+        claude = json.loads(setup(source, agent="claude").stdout)
+        original = config.read_bytes()
+        vscode = json.loads(setup(source, agent="vscode").stdout)
+        assert Path(claude["config"]) == Path(vscode["config"]) == config
+        assert config.read_bytes() == original and codex_config.read_bytes() == codex_before
+        assert claude["server"] == vscode["server"]
+        assert Path(claude["skill"]) != Path(vscode["skill"])
+        assert json.loads(original)["mcpServers"] == {"other": other, "appsectarium": claude["server"]}
+        for agent in ["claude", "vscode"]:
+            health = json.loads(setup(source, "--check", agent=agent).stdout)
+            assert health["ready"] and Path(health["registered_source_root"]) == source, health
+
+        args = claude["server"]["args"]
+        nested = source / "src"
+        (nested / ".git").unlink(missing_ok=True)
+        check_bound_server(source, args)
+        (nested / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+        refused = invoke(scanner, *args, cwd=nested, check=False)
+        assert refused.returncode == 2 and "No Appsectarium .mcp.json workspace registration" in refused.stderr
+
+        data = json.loads(original)
+        data["mcpServers"]["appsectarium"]["tools"] = ["source_excerpt"]
+        data["mcpServers"]["appsectarium"]["args"][5] = "9.8.7"
+        config.write_text(json.dumps(data), encoding="utf-8")
+        assert setup(source, "--check", agent="vscode", check=False).returncode == 2
+        setup(source, agent="claude")
+        managed = json.loads(config.read_bytes())["mcpServers"]["appsectarium"]
+        assert managed["args"] == args and managed["tools"] == ["source_excerpt"]
+
+        data["mcpServers"]["appsectarium"] = other
+        config.write_text(json.dumps(data), encoding="utf-8")
+        before = config.read_bytes()
+        assert setup(source, agent="vscode", check=False).returncode == 2 and config.read_bytes() == before
     assert json.loads(stale_config.read_text(encoding="utf-8"))["mcpServers"]["appsectarium"] == stale_server
 
 

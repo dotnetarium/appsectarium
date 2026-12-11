@@ -9,10 +9,10 @@ Install Appsectarium from NuGet or extract the complete ZIP outside the checkout
 | Agent | Run from your checkout | Activate in a fresh session |
 | --- | --- | --- |
 | Codex | `appsectarium setup --agent codex --source-root . --scope project` | Open the trusted workspace and select `$appsectarium`. |
-| Claude Code | `appsectarium setup --agent claude --source-root .` | Select `/appsectarium`. |
-| VS Code | `appsectarium setup --agent vscode --source-root .` | Open a Copilot harness session and select the installed `appsectarium` skill. |
+| Claude Code | `appsectarium setup --agent claude --source-root . --scope project` | Approve the workspace server when prompted, then select `/appsectarium`. |
+| VS Code | `appsectarium setup --agent vscode --source-root . --scope project` | Open the configured folder in the Copilot harness and select the installed `appsectarium` skill. |
 
-For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. Add `--json` for automation. A failing check exits with status 2 and prints the registration issue and the command to rerun setup. Builds that predate project setup use `appsectarium setup --agent codex --source-root .` for Codex.
+For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. Add `--json` for automation. A failing check exits with status 2 and prints the registration issue and the command to rerun setup. Omit `--scope project` on builds that predate project setup.
 
 > Use Appsectarium in Value mode to review my local changes against HEAD. Cite the source that decides each finding, account for the changed files, and save the review and a Markdown report. Tell me the report path and what remains open.
 
@@ -20,7 +20,7 @@ Expect a Markdown report path and a close receipt, source citations for decided 
 
 ## Choose where to register MCP
 
-**Codex project setup** writes `.codex/config.toml` with an `appsectarium` command on PATH and an exact version pin. Start Codex in the trusted checkout or one of its subdirectories. The MCP server binds to the workspace with that registration and prints its resolved checkout during initialization. On Windows, put the directory containing the native `appsectarium.exe` from the ZIP on PATH for project setup. Review the configuration diff before sharing it with your team. Teammates install the pinned version and run setup in the checkout to install the matching skill in their own profiles. Existing project settings and custom Appsectarium entries are preserved. [Codex MCP](https://developers.openai.com/codex/mcp)
+**Project setup** writes `.codex/config.toml` for Codex and a shared `.mcp.json` for Claude Code and the VS Code Copilot harness. Both files register the `appsectarium` command on PATH and pin an exact version. Set up the checkout root, then open it as a trusted workspace. The server reports the checkout it resolves at startup. On Windows, put the directory containing the native `appsectarium.exe` from the ZIP on PATH. Review the configuration diff before sharing it with your team. Teammates install the pinned version and run setup for their agent to install the matching skill. For a team using both Claude Code and VS Code, both commands share the same server entry and install the skill in their respective profiles. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code scopes](https://code.claude.com/docs/en/mcp#project-scope) · [VS Code workspace configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#_configuration-file)
 
 **User setup** is the default. It keeps one `appsectarium` server per agent profile. Rerun setup when changing checkouts. Use `--project-run FILE` at this scope to add `review_status` for that saved review.
 

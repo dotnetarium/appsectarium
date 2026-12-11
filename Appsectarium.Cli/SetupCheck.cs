@@ -16,7 +16,7 @@ internal static partial class Program
     {
         var issues = new List<string>();
         SetupEntry? entry = null;
-        try { entry = ReadSetupEntry(target); }
+        try { entry = ReadSetupEntry(target.Config, target.Agent == "codex", target.Workspace); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             issues.Add($"Could not read the registration: {error.Message}");
@@ -117,25 +117,26 @@ internal static partial class Program
         return ready ? 0 : 2;
     }
 
-    private static SetupEntry? ReadSetupEntry(SetupTarget target)
+    private static SetupEntry? ReadSetupEntry(string path, bool codex, bool workspace)
     {
-        string? text = ReadSetupConfig(target.Config);
+        string? text = ReadSetupConfig(path);
         if (text == null) return null;
-        if (target.Agent == "codex")
+        if (codex)
         {
-            var entry = ReadCodexEntry(text, target.Config);
+            var entry = ReadCodexEntry(text, path);
             if (entry == null) return null;
             entry.TryGetValue("command", out var command);
             entry.TryGetValue("enabled", out var enabled);
-            return new(command as string, CodexEntryArgs(entry), enabled is not false, CodexWorkspaceVersion(entry));
+            return new(command as string, CodexEntryArgs(entry), enabled is not false, workspace ? CodexWorkspaceVersion(entry) : null);
         }
         var obj = JsonNode.Parse(text) as JsonObject ?? throw new InvalidDataException("Expected a JSON object");
         var servers = obj["mcpServers"] as JsonObject;
         if (servers == null && obj["mcpServers"] != null) throw new InvalidDataException("Expected an mcpServers object");
         if (servers == null || !servers.TryGetPropertyValue(SetupServerName, out var server)) return null;
-        if (!IsSetupServer(server)) return new(null, null, true);
-        return new(server!["command"]!.GetValue<string>(), server["args"]!.AsArray().Select(arg => arg!.GetValue<string>()).ToArray(),
-            server["enabled"] is not JsonValue value || !value.TryGetValue<bool>(out var enabledValue) || enabledValue);
+        if (server is not JsonObject item || (!workspace && !IsSetupServer(item))) return new(null, null, true);
+        return new(SetupJsonText(item["command"]), SetupJsonStrings(item["args"]),
+            item["enabled"] is not JsonValue value || !value.TryGetValue<bool>(out var enabledValue) || enabledValue,
+            workspace ? JsonWorkspaceVersion(item) : null);
     }
 
     private static string? FindWorkspaceLauncher()

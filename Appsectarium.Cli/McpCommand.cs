@@ -39,11 +39,14 @@ internal static partial class Program
         string? version = options.GetValueOrDefault("--expected-version");
         if (version != null && version != Scanner.EngineVersion)
             throw new InvalidDataException($"This MCP registration requires Appsectarium {version}. Found {Scanner.EngineVersion}.");
+        string? workspaceConfig = options.GetValueOrDefault("--workspace-config");
+        if (workspaceConfig != null && (workspaceConfig != PortableWorkspaceConfig || !options.ContainsKey("--workspace-root")))
+            throw new ArgumentException("--workspace-config accepts .mcp.json with --workspace-root");
         if (options.Remove("--workspace-root", out var workspace))
         {
             if (options.ContainsKey("--source-root") || options.ContainsKey("--project-run") || version == null)
                 throw new ArgumentException("--workspace-root requires --expected-version and supplies the source root");
-            string checkout = FindCodexWorkspace(workspace, version);
+            string checkout = FindSetupWorkspace(workspace, version, codex: workspaceConfig == null);
             ProjectReceipt.Outside(checkout, Environment.ProcessPath ?? throw new IOException("Cannot locate the executable"));
             ProjectReceipt.Outside(checkout, PackagedSkillPath);
             options.Add("--source-root", checkout);

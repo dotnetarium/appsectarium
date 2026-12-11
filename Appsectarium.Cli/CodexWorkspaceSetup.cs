@@ -5,35 +5,12 @@ namespace Appsectarium;
 
 internal static partial class Program
 {
-    private static string[] CodexWorkspaceArgs(string version) =>
-        ["mcp", "stdio", "--workspace-root", ".", "--expected-version", version];
-
     private static string CodexWorkspaceConfig(string root)
     {
         string directory = Path.Combine(root, ".codex");
         if (ChangedPaths.Kind(directory) is not (PathKind.Missing or PathKind.Directory))
             throw new IOException($"Expected a regular workspace configuration directory at {directory}");
         return Path.Combine(directory, "config.toml");
-    }
-
-    private static string FindCodexWorkspace(string start, string version)
-    {
-        string root = ChangedPaths.Resolve(Path.GetFullPath(start));
-        if (!Directory.Exists(root)) throw new ArgumentException("--workspace-root must be an existing directory");
-        for (var directory = new DirectoryInfo(root); directory != null; directory = directory.Parent)
-        {
-            string config = CodexWorkspaceConfig(directory.FullName);
-            var entry = ReadCodexEntry(ReadSetupConfig(config), config);
-            if (entry != null)
-            {
-                if (CodexWorkspaceVersion(entry) == version) return directory.FullName;
-                throw new IOException($"The Appsectarium workspace registration in {config} does not match this launcher. Run Appsectarium setup for this checkout.");
-            }
-
-            // A nested repository or worktree must have its own binding.
-            if (ChangedPaths.Kind(Path.Combine(directory.FullName, ".git")) != PathKind.Missing) break;
-        }
-        throw new IOException($"No Appsectarium Codex workspace registration was found from {root}. Run setup from the intended checkout.");
     }
 
     private static void RegisterCodexWorkspace(string path)
@@ -62,7 +39,7 @@ internal static partial class Program
 
         static string WorkspaceEntry(string pin, string newline) => string.Join(newline,
             "# Appsectarium workspace setup", "[mcp_servers.appsectarium]", "command = \"appsectarium\"",
-            "args = [\"mcp\", \"stdio\", \"--workspace-root\", \".\", \"--expected-version\", \"" + pin + "\"]", "");
+            "args = [" + string.Join(", ", WorkspaceArgs(pin, codex: true).Select(arg => "\"" + arg + "\"")) + "]", "");
     }
 
     private static TomlTable? ReadCodexEntry(string? text, string path)
@@ -83,6 +60,5 @@ internal static partial class Program
 
     private static string? CodexWorkspaceVersion(TomlTable? entry) =>
         entry is { Count: 2 } && entry.TryGetValue("command", out var command) && command as string == SetupServerName &&
-        CodexEntryArgs(entry) is ["mcp", "stdio", "--workspace-root", ".", "--expected-version", var pin] &&
-        Version.TryParse(pin, out var version) && version.Build >= 0 && version.Revision == -1 ? pin : null;
+        CodexEntryArgs(entry) is { } args ? WorkspaceVersion(args, codex: true) : null;
 }

@@ -17,7 +17,7 @@ internal static partial class Program
                           [--project-run FILE] [--profile-home DIR] [--check | --install-only] [--json]
 
         --scope user     Register one checkout in your agent profile (default).
-        --scope project  For Codex, write a version-pinned workspace MCP entry in .codex/config.toml.
+        --scope project  Write a version-pinned MCP entry in the checkout's agent configuration.
         --check          Inspect the selected registration and test the MCP handshake without changing setup.
         --install-only   Install the skill and print the MCP configuration for manual registration.
         --project-run   Bind a saved review to a user-scoped server.
@@ -54,7 +54,7 @@ internal static partial class Program
         string scope = options.GetValueOrDefault("--scope", "user");
         if (scope is not ("user" or "project")) throw new ArgumentException("--scope must be user or project");
         bool workspace = scope == "project";
-        if (workspace && agent != "codex") throw new ArgumentException("Project setup is available for Codex");
+        bool codex = agent == "codex";
         if (workspace && options.ContainsKey("--project-run")) throw new ArgumentException("Use --scope user to bind a saved review with --project-run");
         bool installOnly = flags.Contains("--install-only"), check = flags.Contains("--check");
         if (check && installOnly) throw new ArgumentException("Choose either --check or --install-only");
@@ -81,7 +81,7 @@ internal static partial class Program
         }, "skills", PackagedSkillName);
         string config = agent switch
         {
-            "codex" when workspace => CodexWorkspaceConfig(root),
+            _ when workspace => WorkspaceConfig(root, codex),
             "claude" when profile == null && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"))
                 => Path.Combine(claudeHome, ".claude.json"),
             "claude" => Path.Combine(home, ".claude.json"),
@@ -95,7 +95,7 @@ internal static partial class Program
 
         string skillId = ReviewBundles.SkillBundleId(skill, legacy: true);
         string packageDigest = skillId[(skillId.IndexOf(':') + 1)..];
-        string[] commandArgs = workspace ? CodexWorkspaceArgs(Scanner.EngineVersion)
+        string[] commandArgs = workspace ? WorkspaceArgs(Scanner.EngineVersion, codex)
             : project == null ? ["mcp", "stdio", "--source-root", root]
             : ["mcp", "stdio", "--source-root", root, "--project-run", project];
         var server = new JsonObject
@@ -104,7 +104,7 @@ internal static partial class Program
             ["command"] = workspace ? SetupServerName : executable,
             ["args"] = new JsonArray(commandArgs.Select(x => (JsonNode)x).ToArray())
         };
-        if (agent == "vscode") server["tools"] = new JsonArray("*");
+        if (agent == "vscode" || workspace && !codex) server["tools"] = new JsonArray("*");
 
         var result = new JsonObject
         {
@@ -139,9 +139,9 @@ internal static partial class Program
         InstallSetupSkill(skill, skillId, active, state, receipt, () =>
         {
             if (installOnly) return;
-            if (workspace) RegisterCodexWorkspace(config);
-            else if (agent == "codex") removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
-            else RegisterJson(config, server);
+            if (!codex) RegisterJson(config, server, workspace);
+            else if (workspace) RegisterCodexWorkspace(config);
+            else removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
         });
         removeOldServers?.Invoke();
         RemoveLegacySetupSkill(root, active, state);
@@ -151,7 +151,7 @@ internal static partial class Program
         {
             Console.WriteLine($"Configured Appsectarium {Scanner.EngineVersion} for {SetupAgentName(agent)} ({scope}).");
             Console.WriteLine($"Checkout: {root}\nConfiguration: {config}\nSkill: {active}");
-            if (workspace) Console.WriteLine("Use a trusted Codex workspace and put the pinned Appsectarium release on PATH.");
+            if (workspace) Console.WriteLine("Use a trusted workspace and put the pinned Appsectarium release on PATH.");
             Console.WriteLine("Start a fresh agent session to load the skill and MCP registration.");
         }
         return 0;
@@ -308,7 +308,7 @@ internal static partial class Program
         return kind == PathKind.File ? File.ReadAllText(path) : null;
     }
 
-    private static void RegisterJson(string path, JsonObject server)
+    private static void RegisterJson(string path, JsonObject server, bool workspace)
     {
         string? previous = ReadSetupConfig(path);
         var config = previous == null ? new JsonObject()
@@ -318,7 +318,7 @@ internal static partial class Program
         bool changed = false;
         if (servers.TryGetPropertyValue(SetupServerName, out var current))
         {
-            if (!IsSetupServer(current))
+            if (workspace ? JsonWorkspaceVersion(current) == null : !IsSetupServer(current))
                 throw new IOException($"An unrelated MCP entry uses the name {SetupServerName} in {path}");
             foreach (string field in new[] { "type", "command", "args" })
             {
@@ -333,8 +333,9 @@ internal static partial class Program
             servers.Add(SetupServerName, server.DeepClone());
             changed = true;
         }
-        foreach (var (name, _) in servers.Where(entry => IsLegacySetupServer(entry.Key, entry.Value)).ToArray())
-            changed |= servers.Remove(name);
+        if (!workspace)
+            foreach (var (name, _) in servers.Where(entry => IsLegacySetupServer(entry.Key, entry.Value)).ToArray())
+                changed |= servers.Remove(name);
         if (changed) WriteSetupConfig(path, previous, config.ToJsonString(OutputContext.Default.Options) + Environment.NewLine);
     }
 
