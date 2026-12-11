@@ -1,38 +1,53 @@
 # Connect Appsectarium to a local agent
 
-The Appsectarium skill guides the review. The local Model Context Protocol (MCP) server runs from the same executable as the shell CLI and provides read-only operations for the bound checkout.
+The Appsectarium skill guides the review. The local Model Context Protocol (MCP) server provides read-only operations for the bound checkout. The skill uses the same executable through the CLI to plan and save a review.
 
-## Load the skill on demand
+## Run your first review
 
-Clients that support Skills over MCP can discover the bundled `appsectarium` skill. Discovery returns its name, description, and a file manifest with SHA-256 digests. The host loads `SKILL.md` when the skill is selected and fetches individual references as needed. The ZIP and the NuGet tool serve the same files that setup installs locally. [Skills over MCP specification](https://modelcontextprotocol.io/seps/2640-skills-extension)
+Install Appsectarium from NuGet or extract the complete ZIP outside the checkout. Run `appsectarium --version`, then `appsectarium setup --help` to see which options your build supports. Run setup from the checkout you want to review. If you invoke the Windows ZIP directly, use the full `appsectarium.exe` path. [Installation guide](dotnet-preview.md)
 
-In VS Code, use the Copilot harness and follow its Skills over MCP setup to select the server's skill. The host handles approval and activation. To use MCP as the skill source, register the server with the stdio command below. Codex and Claude Code can use the local skill installed by setup. Their hosts also load the skill on demand. [Skills from MCP servers in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills#_use-skills-from-an-mcp-server)
+| Agent | Run from your checkout | Activate in a fresh session |
+| --- | --- | --- |
+| Codex | `appsectarium setup --agent codex --source-root . --scope project` | Open the trusted workspace and select `$appsectarium`. |
+| Claude Code | `appsectarium setup --agent claude --source-root .` | Select `/appsectarium`. |
+| VS Code | `appsectarium setup --agent vscode --source-root .` | Open a Copilot harness session and select the installed `appsectarium` skill. |
 
-Setup installs a user-level filesystem copy and configures the server, which can also expose the skill over MCP. In Codex CLI 0.172.0-alpha.2, invoking `$appsectarium` with both available loaded the installed skill and left the MCP tools available. An explicit MCP resource read added the MCP copy as a tool result. With MCP alone, the named invocation loaded no skill body.
+For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. Add `--json` for automation. A failing check exits with status 2 and prints the registration issue and the command to rerun setup. Builds that predate project setup use `appsectarium setup --agent codex --source-root .` for Codex.
 
-A same-name workspace skill can make the named invocation ambiguous. In the Codex test, selecting an exact skill file loaded that copy. The activation probe uses an isolated profile and a local test model endpoint to verify the actual requests Codex sends. [Run the activation test](https://github.com/dotnetarium/appsectarium/blob/main/tests/README.md#codex-skill-activation)
+> Use Appsectarium in Value mode to review my local changes against HEAD. Cite the source that decides each finding, account for the changed files, and save the review and a Markdown report. Tell me the report path and what remains open.
 
-## Install the skill and connect the scanner
+Expect a Markdown report path and a close receipt, source citations for decided questions, and a list of remaining checks and coverage limits. Even a run with zero scanner leads accounts for changed paths. Keep the receipt and review data for a follow-up. [Review modes and reports](review.md) · [Resume a saved review](review-memory.md)
 
-Install Appsectarium from NuGet or extract the complete ZIP somewhere outside the checkout. Then run setup from the checkout. On Windows, invoke `appsectarium.exe` when calling the file directly. [Install Appsectarium](dotnet-preview.md)
+## Choose where to register MCP
+
+**Codex project setup** writes `.codex/config.toml` with an `appsectarium` command on PATH and an exact version pin. Start Codex in the trusted checkout or one of its subdirectories. The MCP server binds to the workspace with that registration and prints its resolved checkout during initialization. On Windows, put the directory containing the native `appsectarium.exe` from the ZIP on PATH for project setup. Review the configuration diff before sharing it with your team. Teammates install the pinned version and run setup in the checkout to install the matching skill in their own profiles. Existing project settings and custom Appsectarium entries are preserved. [Codex MCP](https://developers.openai.com/codex/mcp)
+
+**User setup** is the default. It keeps one `appsectarium` server per agent profile. Rerun setup when changing checkouts. Use `--project-run FILE` at this scope to add `review_status` for that saved review.
+
+| Agent | User configuration | Installed skill |
+| --- | --- | --- |
+| Codex | `~/.codex/config.toml`, using the Codex CLI on PATH | `~/.agents/skills/appsectarium` |
+| Claude Code | `~/.claude.json` | `~/.claude/skills/appsectarium` |
+| VS Code Copilot | `~/.copilot/mcp-config.json` | `~/.copilot/skills/appsectarium` |
+
+A profile has one managed filesystem skill. If your workspaces pin different releases, install the matching skill before switching between them and run `--check`. If a workspace also has a separate copy of the same skill, select the intended skill by its file in Codex. Use `--install-only` to install the skill and print the configuration for manual registration. `--profile-home DIR` sets up or checks an isolated agent profile. [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [VS Code MCP](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) · [Codex activation tests](https://github.com/dotnetarium/appsectarium/blob/main/tests/README.md#codex-skill-activation)
+
+### Try the Codex onboarding plugin
+
+From a checkout of Appsectarium that includes the pilot, register its marketplace and install the onboarding skill.
 
 ```sh
-appsectarium setup --agent codex --source-root .
+codex plugin marketplace add /path/to/appsectarium
+codex plugin add appsectarium-onboarding@dotnetarium
 ```
 
-| Agent | Setup option | User configuration |
-| --- | --- | --- |
-| Codex | `--agent codex` | Uses the Codex CLI on PATH and installs the skill under `~/.agents/skills`. |
-| Claude Code | `--agent claude` | Adds an entry to `~/.claude.json` and installs the skill under `~/.claude/skills`. |
-| VS Code with the Copilot harness | `--agent vscode` | Adds an entry to `~/.copilot/mcp-config.json` and installs the skill under `~/.copilot/skills`. |
-
-Each profile has one managed `appsectarium` skill and one managed `appsectarium` server. Rerun setup from the checkout you want to review. Pass `--project-run FILE` to give the server access to that review's status. [Codex MCP](https://developers.openai.com/codex/mcp) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [VS Code MCP](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+Start a fresh Codex session in the checkout you want to review and select `$appsectarium-onboarding:appsectarium-setup`. The plugin guides installation and verification. Select `$appsectarium` from your matching scanner release to run the review. [Codex plugins](https://developers.openai.com/codex/plugins)
 
 ### Update the agent
 
-Update the NuGet tool or replace the complete ZIP installation, then rerun setup from the updated executable for each agent profile you use. Setup replaces the managed skill and updates the same server entry. It removes registrations generated by earlier Appsectarium setup versions. Restart the local MCP server and start a fresh agent conversation so the host loads the updated guidance. [Update Appsectarium](dotnet-preview.md)
+Update the NuGet tool or replace the complete ZIP installation. Rerun setup from the updated executable, using the same agent and scope, then run `--check`. For project registrations, review the new version pin and share it with teammates who use that configuration. Restart MCP and start a fresh agent session. [Update Appsectarium](dotnet-preview.md)
 
-Setup reports the CLI version and `skill_package_sha256`, which covers all bundled skill files. Compare it with `Skill package SHA-256` in the MCP initialization instructions. MCP computes that fingerprint from the bytes it will serve for the session. The `skill_bundle_id` identifies the review runtime and excludes the legacy installer files.
+`setup --check --json` reports the loaded configuration, the registered checkout when known, the result of the handshake, and whether the installed and served skill packages match the CLI. `setup --json` includes `skill_package_sha256` for all bundled skill files and `skill_bundle_id` for runtime-bound reviews.
 
 Setup asks you to move an edited or independently installed skill aside before it can replace that copy. If a workspace provides its own Appsectarium skill or MCP configuration, update that copy or switch the workspace to the managed one.
 
@@ -42,7 +57,9 @@ If the CLI is interrupted while saving a checkpoint, status reports the last com
 
 If an unfinished plan was bound to a previous runtime, claim a fresh attempt with the updated version. Keep the same repository key, stream, and deployment so the new plan can load applicable facts and model checks. The earlier attempt and its decisions stay readable in review history. [Start a new attempt after an update](review-cli.md#start-a-new-attempt-after-an-update)
 
-Use `--install-only` to install the skill and print the server configuration for manual registration. Replace the existing Appsectarium command in your client with the printed command. For an isolated agent profile, `--profile-home DIR` treats that directory as the user home for setup and writes the corresponding profile paths inside it.
+## Load skills through MCP
+
+On hosts that support Skills over MCP, the server advertises the bundled `appsectarium` skill, its description, and file digests. The host fetches instructions and references as needed. In the VS Code Copilot harness, enable `chat.agentHost.mcpSkills.enabled`, start a new session, and select `/appsectarium:appsectarium`. The host asks for approval before loading the skill. The setting is experimental and off by default. [Skills over MCP specification](https://modelcontextprotocol.io/seps/2640-skills-extension) · [VS Code Skills over MCP](https://code.visualstudio.com/docs/agent-customization/agent-skills#_use-skills-from-an-mcp-server)
 
 ## Configure stdio manually
 
@@ -52,7 +69,7 @@ For another MCP client, use the absolute path to the installed executable as the
 appsectarium mcp stdio --source-root /path/to/checkout
 ```
 
-Select `appsectarium` through your host's skill discovery. The MCP tools provide evidence and status. The skill uses the CLI to plan reviews and save decisions and review memory.
+Select the bundled filesystem skill or use Skills over MCP on a supported host. The MCP tools provide evidence and status.
 
 | Tool | Use |
 | --- | --- |

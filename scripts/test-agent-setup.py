@@ -10,12 +10,89 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-def invoke(*command, check=True, env=None):
+def invoke(*command, check=True, env=None, cwd=None):
     result = subprocess.run([str(arg) for arg in command], capture_output=True,
-                            text=True, encoding="utf-8", timeout=30, env=env)
+                            text=True, encoding="utf-8", timeout=30, env=env, cwd=cwd)
     if check and result.returncode != 0:
         raise RuntimeError(f"{command!r} failed with exit code {result.returncode}: {result.stderr.strip()}")
     return result
+
+
+def check_workspace_setup(scanner, root):
+    profile = root / "workspace profile"
+    env = {**os.environ, "PATH": str(scanner.parent) + os.pathsep + os.environ.get("PATH", "")}
+    check_server = runpy.run_path(str(Path(__file__).with_name("test-local-mcp.py")))["check_server"]
+    kept_settings = b'# existing settings\n[mcp_servers.other]\nurl = "https://example.invalid/mcp"\n'
+
+    def setup(source, *args, check=True):
+        return invoke(scanner, "setup", "--agent", "codex", "--source-root", source, "--profile-home", profile,
+                      "--scope", "project", "--json", *args, check=check, env=env)
+
+    first = root / "first checkout"
+    first.mkdir()
+    missing = setup(first, "--check", check=False)
+    assert missing.returncode == 2 and not json.loads(missing.stdout)["registered"]
+    assert not profile.exists() and not (first / ".codex").exists()
+
+    entries = []
+    for source in [first, root / "second checkout café"]:
+        nested = source / "src"
+        nested.mkdir(parents=True)
+        (source / ".git").mkdir()
+        (source / "Example.cs").write_text(f'// {source.name}\n', encoding="utf-8")
+        (source / ".codex").mkdir()
+        config = source / ".codex/config.toml"
+        config.write_bytes(kept_settings)
+        result = json.loads(setup(source).stdout)
+        updated = config.read_bytes()
+        assert updated.startswith(kept_settings) and str(root).encode() not in updated
+        assert result["scope"] == "project" and result["server"]["command"] == "appsectarium"
+        assert json.loads(setup(source).stdout) == result and config.read_bytes() == updated
+        entries.append((source, result, config, updated))
+
+    for source, result, config, original in entries:
+        healthy = json.loads(setup(source, "--check").stdout)
+        assert healthy["ready"] and healthy["mcp_connected"] and healthy["served_skill_matches"]
+        assert Path(healthy["registered_source_root"]) == source and config.read_bytes() == original
+        server_args = result["server"]["args"]
+
+        def verify(send, hello):
+            binding = next(line for line in hello["instructions"].splitlines() if line.startswith("Bound checkout: "))
+            assert Path(json.loads(binding.removeprefix("Bound checkout: "))) == source
+            excerpt = send("tools/call", {"name": "source_excerpt", "arguments": {"path": "Example.cs", "start_line": 1, "end_line": 1}})
+            assert source.name in json.dumps(excerpt["structuredContent"], ensure_ascii=False), excerpt
+
+        check_server([scanner, *server_args], {"scan_candidates", "source_excerpt"}, verify, cwd=source / "src")
+    assert entries[0][3] == entries[1][3]
+    assert not (profile / ".codex/config.toml").exists()
+
+    source, result, config, original = entries[0]
+    server_args = result["server"]["args"]
+    nested = source / "src"
+    (nested / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    refused = invoke(scanner, *server_args, cwd=nested, check=False)
+    assert refused.returncode == 2 and "No Appsectarium Codex workspace registration" in refused.stderr
+    refused = invoke(scanner, *server_args[:-1], "9.8.7", cwd=source, check=False)
+    assert refused.returncode == 2 and "requires Appsectarium 9.8.7" in refused.stderr
+
+    config.write_bytes(original.replace(result["version"].encode(), b"9.8.7"))
+    pinned = setup(source, "--check", check=False)
+    assert pinned.returncode == 2 and "pins Appsectarium 9.8.7" in pinned.stdout
+    setup(source)
+    assert config.read_bytes() == original
+    custom = original.replace(b'command = "appsectarium"', b'command = "custom-scanner"')
+    config.write_bytes(custom)
+    denied = setup(source, check=False)
+    assert denied.returncode == 2 and config.read_bytes() == custom
+
+    stale_config = profile / ".claude.json"
+    stale_server = {"type": "stdio", "command": str(root / "removed version" / scanner.name),
+                    "args": ["mcp", "stdio", "--source-root", str(source)]}
+    stale_config.write_text(json.dumps({"mcpServers": {"appsectarium": stale_server}}), encoding="utf-8")
+    stale = invoke(scanner, "setup", "--agent", "claude", "--source-root", source, "--profile-home", profile,
+                   "--check", "--json", check=False, env=env)
+    assert stale.returncode == 2 and "registered executable is missing" in stale.stdout
+    assert json.loads(stale_config.read_text(encoding="utf-8"))["mcpServers"]["appsectarium"] == stale_server
 
 
 def check(scanner, root, validate_links):
@@ -79,6 +156,9 @@ def check(scanner, root, validate_links):
         before = config.read_bytes()
         assert setup(agent) == installed
         assert before == config.read_bytes()
+        status = json.loads(invoke(scanner, "setup", "--agent", agent, "--source-root", source,
+                                   "--profile-home", profile, "--check", "--json").stdout)
+        assert status["ready"] and status["mcp_connected"] and status["installed_skill_matches"], status
 
     codex = setup("codex", install_only=True)
     assert not Path(codex["config"]).exists()
@@ -220,6 +300,7 @@ def check(scanner, root, validate_links):
     assert refused.returncode == 2 and "unmanaged or edited skill" in refused.stderr, refused
     assert active.read_bytes() == edited
     assert list(source.iterdir()) == [example]
+    check_workspace_setup(scanner, root)
 
 
 if __name__ == "__main__":

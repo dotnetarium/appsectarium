@@ -30,11 +30,13 @@ For a one-off run, use `dnx appsectarium@VERSION --yes -- --version`. Use a perm
 
 The single tool package contains all four native builds. The .NET installer selects the executable for your platform. Use the per-platform ZIP for a smaller download.
 
+For Codex project setup on Windows, use the native executable from the ZIP on PATH. For any host, run `appsectarium setup --help` to check which setup options your installed build supports. [First review with an agent](local-mcp.md#run-your-first-review)
+
 To install from the GitHub release bundle or a preview, put `appsectarium.VERSION.nupkg` in a directory and add `--source DIR` to the install command. CI uploads the preview as the `appsectarium-dotnet-tool` artifact.
 
 ## Update Appsectarium
 
-For a global NuGet installation, run `dotnet tool update --global appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for each agent profile, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
+For a global NuGet installation, run `dotnet tool update --global appsectarium`. For a tool path, update with the same `--tool-path`. For a ZIP, replace the installation directory with the complete new archive contents. Run `appsectarium --version`, repeat setup for the agent and scope you chose, and restart the agent session. [Update the agent](local-mcp.md#update-the-agent)
 
 ## Check the archive
 

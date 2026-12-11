@@ -432,9 +432,9 @@ def check(scanner, root):
     check_handoff(cli, save, root, source, config, project, model)
 
 
-def check_server(server_args, tool_names, verify, **options):
+def check_server(server_args, tool_names, verify, *, cwd=None, **options):
     with TemporaryFile() as stderr, subprocess.Popen(
-        server_args,
+        server_args, cwd=cwd,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
     ) as server:
         try:

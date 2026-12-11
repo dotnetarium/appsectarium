@@ -12,20 +12,37 @@ internal static partial class Program
 {
     private const string SetupServerName = "appsectarium";
 
-    private static void RunSetup(ReadOnlySpan<string> args)
+    private const string SetupHelp = """
+        appsectarium setup --agent codex|claude|vscode --source-root DIR [--scope user|project]
+                          [--project-run FILE] [--profile-home DIR] [--check | --install-only] [--json]
+
+        --scope user     Register one checkout in your agent profile (default).
+        --scope project  For Codex, write a version-pinned workspace MCP entry in .codex/config.toml.
+        --check          Inspect the selected registration and test the MCP handshake without changing setup.
+        --install-only   Install the skill and print the MCP configuration for manual registration.
+        --project-run   Bind a saved review to a user-scoped server.
+        --profile-home   Use an isolated agent profile rooted at this directory.
+        --json           Print machine-readable output.
+        """;
+
+    private static int RunSetup(ReadOnlySpan<string> args)
     {
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
-        bool installOnly = false;
-        if (args.IsEmpty || args is ["--help" or "-h"])
+        var flags = new HashSet<string>(StringComparer.Ordinal);
+        if (args.IsEmpty || args is ["help" or "--help" or "-h"])
         {
-            Console.WriteLine(Help);
-            return;
+            Console.WriteLine(SetupHelp);
+            return 0;
         }
         for (int i = 0; i < args.Length; i++)
         {
             string option = args[i];
-            if (option == "--install-only" && !installOnly) { installOnly = true; continue; }
-            if (option is not ("--agent" or "--source-root" or "--project-run" or "--profile-home"))
+            if (option is "--install-only" or "--check" or "--json")
+            {
+                if (!flags.Add(option)) throw new ArgumentException($"Duplicate argument {option}");
+                continue;
+            }
+            if (option is not ("--agent" or "--source-root" or "--project-run" or "--profile-home" or "--scope"))
                 throw new ArgumentException($"Unexpected argument {option}");
             if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
                 throw new ArgumentException($"Missing value for {option}");
@@ -34,6 +51,15 @@ internal static partial class Program
 
         string agent = RequireOption(options, "--agent");
         if (agent is not ("codex" or "claude" or "vscode")) throw new ArgumentException("--agent must be codex, claude, or vscode");
+        string scope = options.GetValueOrDefault("--scope", "user");
+        if (scope is not ("user" or "project")) throw new ArgumentException("--scope must be user or project");
+        bool workspace = scope == "project";
+        if (workspace && agent != "codex") throw new ArgumentException("Project setup is available for Codex");
+        if (workspace && options.ContainsKey("--project-run")) throw new ArgumentException("Use --scope user to bind a saved review with --project-run");
+        bool installOnly = flags.Contains("--install-only"), check = flags.Contains("--check");
+        if (check && installOnly) throw new ArgumentException("Choose either --check or --install-only");
+        // Preserve setup's original machine output when a caller captures stdout.
+        bool json = flags.Contains("--json") || installOnly || (!check && Console.IsOutputRedirected);
         var (root, project) = ResolveMcpBinding(options);
         string executable = ChangedPaths.Resolve(Environment.ProcessPath ?? throw new IOException("Cannot locate the executable"));
         string skill = PackagedSkillPath;
@@ -55,6 +81,7 @@ internal static partial class Program
         }, "skills", PackagedSkillName);
         string config = agent switch
         {
+            "codex" when workspace => CodexWorkspaceConfig(root),
             "claude" when profile == null && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"))
                 => Path.Combine(claudeHome, ".claude.json"),
             "claude" => Path.Combine(home, ".claude.json"),
@@ -64,18 +91,45 @@ internal static partial class Program
         string state = Path.Combine(home, ".appsectarium", "setup");
         ProjectReceipt.Outside(root, active);
         ProjectReceipt.Outside(root, state);
-        if (!installOnly) ProjectReceipt.Outside(root, config);
+        if (!installOnly && !workspace) ProjectReceipt.Outside(root, config);
 
         string skillId = ReviewBundles.SkillBundleId(skill, legacy: true);
-        string[] commandArgs = project == null ? ["mcp", "stdio", "--source-root", root]
+        string packageDigest = skillId[(skillId.IndexOf(':') + 1)..];
+        string[] commandArgs = workspace ? CodexWorkspaceArgs(Scanner.EngineVersion)
+            : project == null ? ["mcp", "stdio", "--source-root", root]
             : ["mcp", "stdio", "--source-root", root, "--project-run", project];
         var server = new JsonObject
         {
             ["type"] = "stdio",
-            ["command"] = executable,
+            ["command"] = workspace ? SetupServerName : executable,
             ["args"] = new JsonArray(commandArgs.Select(x => (JsonNode)x).ToArray())
         };
         if (agent == "vscode") server["tools"] = new JsonArray("*");
+
+        var result = new JsonObject
+        {
+            ["agent"] = agent,
+            ["scope"] = scope,
+            ["source_root"] = root,
+            ["server_name"] = SetupServerName,
+            ["registered"] = !installOnly,
+            ["config"] = config,
+            ["skill"] = active,
+            ["skill_root"] = skill,
+            ["version"] = Scanner.EngineVersion,
+            ["skill_bundle_id"] = ReviewBundles.SkillBundleId(skill),
+            ["skill_package_sha256"] = packageDigest,
+            ["server"] = server
+        };
+        if (check)
+        {
+            List<string> repair = [executable, "setup", "--agent", agent, "--source-root", root];
+            if (workspace) repair.AddRange(["--scope", scope]);
+            if (project != null) repair.AddRange(["--project-run", project]);
+            if (profile != null) repair.AddRange(["--profile-home", home]);
+            var target = new SetupTarget(agent, root, config, active, workspace, executable, commandArgs);
+            return CheckSetup(target, result, packageDigest, repair, json);
+        }
 
         Directory.CreateDirectory(state);
         using var setupLock = new FileStream(Path.Combine(state, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -85,25 +139,22 @@ internal static partial class Program
         InstallSetupSkill(skill, skillId, active, state, receipt, () =>
         {
             if (installOnly) return;
-            if (agent == "codex") removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
+            if (workspace) RegisterCodexWorkspace(config);
+            else if (agent == "codex") removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
             else RegisterJson(config, server);
         });
         removeOldServers?.Invoke();
         RemoveLegacySetupSkill(root, active, state);
 
-        Console.WriteLine(new JsonObject
+        if (json) Console.WriteLine(result.ToJsonString(OutputContext.Default.Options));
+        else
         {
-            ["agent"] = agent,
-            ["server_name"] = SetupServerName,
-            ["registered"] = !installOnly,
-            ["config"] = config,
-            ["skill"] = active,
-            ["skill_root"] = skill,
-            ["version"] = Scanner.EngineVersion,
-            ["skill_bundle_id"] = ReviewBundles.SkillBundleId(skill),
-            ["skill_package_sha256"] = skillId[(skillId.IndexOf(':') + 1)..],
-            ["server"] = server
-        }.ToJsonString(OutputContext.Default.Options));
+            Console.WriteLine($"Configured Appsectarium {Scanner.EngineVersion} for {SetupAgentName(agent)} ({scope}).");
+            Console.WriteLine($"Checkout: {root}\nConfiguration: {config}\nSkill: {active}");
+            if (workspace) Console.WriteLine("Use a trusted Codex workspace and put the pinned Appsectarium release on PATH.");
+            Console.WriteLine("Start a fresh agent session to load the skill and MCP registration.");
+        }
+        return 0;
 
         string AgentHome(string variable, string fallback)
         {
@@ -111,6 +162,11 @@ internal static partial class Program
             return string.IsNullOrWhiteSpace(configured) ? Path.Combine(home, fallback) : Path.GetFullPath(configured);
         }
     }
+
+    private static string SetupAgentName(string agent) => agent switch
+    {
+        "codex" => "Codex", "claude" => "Claude Code", _ => "VS Code Copilot"
+    };
 
     private static bool WasArchivedBySetup(string state, string skillId, string name)
     {
@@ -244,12 +300,17 @@ internal static partial class Program
             !name.AsSpan(prefix.Length).ContainsAnyExcept("0123456789abcdef") && IsSetupServer(entry);
     }
 
-    private static void RegisterJson(string path, JsonObject server)
+    private static string? ReadSetupConfig(string path)
     {
         var kind = ChangedPaths.Kind(path);
         if (kind is not (PathKind.Missing or PathKind.File))
             throw new IOException($"Expected a regular agent configuration file at {path}");
-        string? previous = kind == PathKind.File ? File.ReadAllText(path) : null;
+        return kind == PathKind.File ? File.ReadAllText(path) : null;
+    }
+
+    private static void RegisterJson(string path, JsonObject server)
+    {
+        string? previous = ReadSetupConfig(path);
         var config = previous == null ? new JsonObject()
             : JsonNode.Parse(previous) as JsonObject ?? throw new InvalidDataException($"Expected a JSON object in {path}");
         if (config["mcpServers"] == null) config["mcpServers"] = new JsonObject();
@@ -274,7 +335,11 @@ internal static partial class Program
         }
         foreach (var (name, _) in servers.Where(entry => IsLegacySetupServer(entry.Key, entry.Value)).ToArray())
             changed |= servers.Remove(name);
-        if (!changed) return;
+        if (changed) WriteSetupConfig(path, previous, config.ToJsonString(OutputContext.Default.Options) + Environment.NewLine);
+    }
+
+    private static void WriteSetupConfig(string path, string? previous, string updated)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -283,7 +348,7 @@ internal static partial class Program
             if (!OperatingSystem.IsWindows())
                 options.UnixCreateMode = previous == null ? UnixFileMode.UserRead | UnixFileMode.UserWrite : File.GetUnixFileMode(path);
             using (var writer = new StreamWriter(new FileStream(stage, options)))
-                writer.WriteLine(config.ToJsonString(OutputContext.Default.Options));
+                writer.Write(updated);
             if ((previous == null && ChangedPaths.Kind(path) != PathKind.Missing)
                 || (previous != null && (ChangedPaths.Kind(path) != PathKind.File || File.ReadAllText(path) != previous)))
                 throw new IOException($"Agent configuration changed during setup. Retry setup for {path}");

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "appsectarium-onboarding",
+  "version": "0.1.0",
+  "description": "Set up and verify a local Appsectarium review in Codex.",
+  "repository": "https://github.com/dotnetarium/appsectarium",
+  "license": "Apache-2.0",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/appsectarium-setup/SKILL.md",
+      "interface": {
+        "displayName": "Appsectarium Setup",
+        "shortDescription": "Connect Codex to a local Appsectarium release.",
+        "developerName": "Dotnetarium",
+        "category": "Productivity"
+      }
+    }
+  }
+}

@@ -222,7 +222,7 @@ index 4b9b61b5c4bde7614933905d9ad1c858da2d1824..fd123654ae5a5e0144b275796cfcfd5c
  usage to date. The original limits govern the extension. Recover an interrupted
  continuation with `--resume-from` and its exact expanded plan and original
 diff --git a/scripts/release-files.json b/scripts/release-files.json
-index 5187360987cb7b81823e3110f936fd0d2f12b439..92828ebf53eea438b94e6980241b40b9d51498b9 100644
+index 5187360..a944922 100644
 --- a/scripts/release-files.json
 +++ b/scripts/release-files.json
 @@ -40,6 +40,7 @@
@@ -233,6 +233,14 @@ index 5187360987cb7b81823e3110f936fd0d2f12b439..92828ebf53eea438b94e6980241b40b9
    "scripts/review_source_recovery.py",
    "scripts/review_domains.py",
    "scripts/review_work.py",
+@@ -118,6 +119,7 @@
+   "skills/mehscan-security/references/frontend-source-scope.md",
+   "skills/mehscan-security/references/html-output-review.md",
+   "skills/mehscan-security/references/pattern-sweep.md",
++  "skills/mehscan-security/references/question-guidance.md",
+   "skills/mehscan-security/references/review-planning.md",
+   "skills/mehscan-security/references/domain-review.md",
+   "skills/mehscan-security/references/work-goals.md",
 diff --git a/scripts/review_context.py b/scripts/review_context.py
 index 2e31e8464c6077842e9a69320a3deaf7d26afceb..de3c6a1b311caea2056fd5b426462e8899e85d51 100644
 --- a/scripts/review_context.py
@@ -726,10 +734,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2..dd54af3 100644
+index b0b70f2..089e60f 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,290 @@
+@@ -1,307 +1,252 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -778,6 +786,17 @@ index b0b70f2..dd54af3 100644
 +and [research API](references/worker-api.md) with the authorized profiles and
 +budget. The [compiled runtime contract](references/runtime-review.md) governs
 +exact-ID worker tasks, with controller-owned finalization.
++
++## Start a Value review
++
++1. Confirm the checkout, source scope, and any named questions. When using MCP,
++   compare its bound checkout with the requested source. Use the supplied local
++   executable, or the executable reported by the matching MCP server.
++2. For a first review, use Value and follow the
++   [invoking-session workflow](references/host-review.md). For local changes or a
++   PR, start with [Changed review](references/changed-review.md).
++3. Save the review and report. Give the user the report and close receipt paths,
++   deciding source citations, scope limits, and questions still open.
 +
 +## New scan or repository-wide review
 +
@@ -1051,6 +1070,56 @@ index b0b70f2..dd54af3 100644
 -ready to write decisions. Consult [commands](references/commands.md) only for
 -an operation not covered by these guides. A supplied subset remains a scoped
 -review, not a complete application assessment.
+-
+-## Load guidance for the actual question
+-
+-Start with the common workflow and the bundle's bucket. Load additional guidance
+-when the actual operation needs a different relationship; the category is not
+-limited to the scanner's CWE or bucket. A safe primitive can coexist with a
+-separate authority/state question. Keep those claims distinct.
+-
+-| Question encountered | Additional reference / worker guidance name |
+-| --- | --- |
+-| SQL text, bound values, dynamic identifiers, wrappers | [SQL query](references/categories/sql-query.md), `sql-query` |
+-| Operator objects, NoSQL selectors, executable predicates | [Structured queries](references/categories/structured-query.md), `structured-query` |
+-| Process launch, shell text, dynamic evaluation | [Process and code](references/categories/process-code.md), `process-code` |
+-| Files, archives, SSRF, redirects, template paths | [Files and network](references/categories/file-network.md), `file-network` |
+-| Object/function/property permissions, ownership, tenancy, delegated authority | [Authorization](references/buckets/authorization.md), `authorization` |
+-| Issuance, recovery, expiry, rotation, revocation | [Credential lifecycle](references/categories/credential-lifecycle.md), `credential-lifecycle` |
+-| Generic updates, generated CRUD, sensitive writable fields | [Mass assignment](references/categories/mass-assignment.md), `mass-assignment` |
+-| Business-logic bypass, payment/approval, replay, batch allowances or state reconciliation | [Workflow and state](references/categories/workflow-state.md), `workflow-state` |
+-| Stored/reflected/DOM interpretation and trust bypasses | [HTML output](references/html-output-review.md), `html-output` |
+-| Angular pipes, inputs, dialogs and trust-marking handoffs | [Angular output](references/angular-output-review.md), `angular-output` |
+-| XML, YAML, deserialization, expansion and resource bounds | [Parser/resource effects](references/categories/parser-resource.md), `parser-resource` |
+-| Decoder internals, streaming progress, collection work, object graphs or construction hooks | [Deserialization source-review checks](references/deserialization-checks.md), `deserialization-libraries` |
+-| Crypto, hashing, randomness, cookies, CORS | [Crypto/configuration](references/buckets/crypto-configuration.md), `crypto-configuration` |
+-| C/C++ bounds, lifetime and ownership | [Native memory](references/buckets/native-memory.md), `native-memory` |
+-| Rust safe APIs, Cargo/configuration applicability and soundness | [Rust review](references/rust-security.md), `rust-security` |
+-| Rust unsafe memory, panic cleanup, Send/Sync, FFI and pinning | [Rust memory](references/rust-memory.md), `rust-memory` |
+-| Rust parser/resource bounds, archives, protocols and credentials | [Rust boundaries](references/rust-boundaries.md), `rust-boundaries` |
+-| Rust application entry points, attacker prerequisites or candidate verification | [Rust attack scenarios](references/rust-attack-surfaces.md), `rust-attack-surfaces` |
+-
+-In worker mode, the initial contract already contains relevant shared/bucket
+-guidance. Use `guidance` with the exact catalog name for a needed additional guide;
+-do not request every reference or reread a supplied one. Guides are trusted
+-instructions, not application evidence. Record actual source and unresolved facts
+-normally. The [execution trace guide](references/execution-trace.md) explains how
+-to inspect review progress and separate mechanical completion from review quality.
+-When a Value or Comprehensive result has an important verdict with a concrete
+-proof question, recommend **Fast** as the first audit. It selects a bounded queue
+-from first-pass notes and explicit applicability or impact signals. **Full** is
+-for an explicitly requested independent audit of every claim in the chosen scope.
+-For either audit, read [second-pass review](references/second-pass-review.md).
+-Reopen a named source check when new evidence can answer its deciding question.
+-Keep its original answer and record what changed. For a distinct flow or effect that needs
+-coverage, use [scoped flow follow-up](references/review-planning.md#scoped-flow-follow-up)
+-within the authorized scope and budget.
+-
+-Finish the requested first-pass scope and present findings, grouped root causes,
+-pending facts, coverage limits and recorded usage before proposing more work.
+-Use `finding-groups.md` for proposed causal families with every member's
+-conditions. Raw issue labels and proposed group counts are different measures;
+-neither is an independently adjudicated vulnerability total. The
 +Find the original request under `requests/` using the manifest. Choose the first
 +matching case for your initial view.
 +
@@ -1105,105 +1174,10 @@ index b0b70f2..dd54af3 100644
 +Record the concrete prerequisite and producer/consumer observations once in the
 +final draft. They remain unvalidated. Keep research turns in the existing
 +progress fields and distinct questions in the source-lead channel.
-
- ## Load guidance for the actual question
-
--Start with the common workflow and the bundle's bucket. Load additional guidance
--when the actual operation needs a different relationship; the category is not
--limited to the scanner's CWE or bucket. A safe primitive can coexist with a
--separate authority/state question. Keep those claims distinct.
--
--| Question encountered | Additional reference / worker guidance name |
-+Start with the workflow and bucket for the selected relationship. Use a different
-+guide if the actual operation calls for it, regardless of the scanner's CWE.
-+Keep distinct authority or state questions separate from a verified safe primitive.
 +
-+For ordinary parser or decoder usage, start with native questions and
-+[parser/resource guidance](references/categories/parser-resource.md). Bind the API,
-+effective configuration, hooks, input and consumer. Load deeper guidance for a
-+concrete unresolved implementation fact. For a library implementation or custom
-+serializer, converter, decoder or parser, start with
-+[deserialization source-review checks](references/deserialization-checks.md) and
-+follow the language or format route, even with zero native candidates. For XML
-+implementation or custom processing, use [XML parser checks](references/xml-parser-checks.md)
-+and the relevant platform section. These checks use source reasoning without
-+running the target.
++## Find guidance for a source question
 +
-+For Rust, start with [Rust security review](references/rust-security.md), even
-+with zero native candidates. Select the memory, boundary or application guide
-+for the actual question. Verify the application boundary, caller, guard and effect.
-+
-+| Deciding question | Additional reference and worker guidance name |
- | --- | --- |
--| SQL text, bound values, dynamic identifiers, wrappers | [SQL query](references/categories/sql-query.md), `sql-query` |
--| Operator objects, NoSQL selectors, executable predicates | [Structured queries](references/categories/structured-query.md), `structured-query` |
--| Process launch, shell text, dynamic evaluation | [Process and code](references/categories/process-code.md), `process-code` |
--| Files, archives, SSRF, redirects, template paths | [Files and network](references/categories/file-network.md), `file-network` |
--| Object/function/property permissions, ownership, tenancy, delegated authority | [Authorization](references/buckets/authorization.md), `authorization` |
--| Issuance, recovery, expiry, rotation, revocation | [Credential lifecycle](references/categories/credential-lifecycle.md), `credential-lifecycle` |
--| Generic updates, generated CRUD, sensitive writable fields | [Mass assignment](references/categories/mass-assignment.md), `mass-assignment` |
--| Business-logic bypass, payment/approval, replay, batch allowances or state reconciliation | [Workflow and state](references/categories/workflow-state.md), `workflow-state` |
--| Stored/reflected/DOM interpretation and trust bypasses | [HTML output](references/html-output-review.md), `html-output` |
--| Angular pipes, inputs, dialogs and trust-marking handoffs | [Angular output](references/angular-output-review.md), `angular-output` |
--| XML, YAML, deserialization, expansion and resource bounds | [Parser/resource effects](references/categories/parser-resource.md), `parser-resource` |
--| Decoder internals, streaming progress, collection work, object graphs or construction hooks | [Deserialization source-review checks](references/deserialization-checks.md), `deserialization-libraries` |
--| Crypto, hashing, randomness, cookies, CORS | [Crypto/configuration](references/buckets/crypto-configuration.md), `crypto-configuration` |
--| C/C++ bounds, lifetime and ownership | [Native memory](references/buckets/native-memory.md), `native-memory` |
--| Rust safe APIs, Cargo/configuration applicability and soundness | [Rust review](references/rust-security.md), `rust-security` |
--| Rust unsafe memory, panic cleanup, Send/Sync, FFI and pinning | [Rust memory](references/rust-memory.md), `rust-memory` |
--| Rust parser/resource bounds, archives, protocols and credentials | [Rust boundaries](references/rust-boundaries.md), `rust-boundaries` |
--| Rust application entry points, attacker prerequisites or candidate verification | [Rust attack scenarios](references/rust-attack-surfaces.md), `rust-attack-surfaces` |
--
--In worker mode, the initial contract already contains relevant shared/bucket
--guidance. Use `guidance` with the exact catalog name for a needed additional guide;
--do not request every reference or reread a supplied one. Guides are trusted
--instructions, not application evidence. Record actual source and unresolved facts
--normally. The [execution trace guide](references/execution-trace.md) explains how
--to inspect review progress and separate mechanical completion from review quality.
--When a Value or Comprehensive result has an important verdict with a concrete
--proof question, recommend **Fast** as the first audit. It selects a bounded queue
--from first-pass notes and explicit applicability or impact signals. **Full** is
--for an explicitly requested independent audit of every claim in the chosen scope.
--For either audit, read [second-pass review](references/second-pass-review.md).
--Reopen a named source check when new evidence can answer its deciding question.
--Keep its original answer and record what changed. For a distinct flow or effect that needs
--coverage, use [scoped flow follow-up](references/review-planning.md#scoped-flow-follow-up)
--within the authorized scope and budget.
--
--Finish the requested first-pass scope and present findings, grouped root causes,
--pending facts, coverage limits and recorded usage before proposing more work.
--Use `finding-groups.md` for proposed causal families with every member's
--conditions. Raw issue labels and proposed group counts are different measures;
--neither is an independently adjudicated vulnerability total. The
-+| SQL text, bound values, dynamic identifiers or wrappers | [SQL query](references/categories/sql-query.md), `sql-query` |
-+| Operator objects, NoSQL selectors or executable predicates | [Structured queries](references/categories/structured-query.md), `structured-query` |
-+| Process launch, shell text or dynamic evaluation | [Process and code](references/categories/process-code.md), `process-code` |
-+| Files, archives, SSRF, redirects or template paths | [Files and network](references/categories/file-network.md), `file-network` |
-+| Composed path/root guards or platform-dependent containment | [Path selection](references/path-selection-review.md), `path-selection` |
-+| Object/function/property permissions, ownership, tenancy or delegated authority | [Authorization](references/buckets/authorization.md), `authorization` |
-+| Issuance, recovery, expiry, rotation or revocation | [Credential lifecycle](references/categories/credential-lifecycle.md), `credential-lifecycle` |
-+| JWT, session or API-key issuance/acceptance, expiry or cached identity | [Token review](references/token-review.md), `token-review` |
-+| Generic updates, generated CRUD or sensitive writable fields | [Mass assignment](references/categories/mass-assignment.md), `mass-assignment` |
-+| Workflow state, payment/approval, replay, batch allowances or reconciliation | [Workflow and state](references/categories/workflow-state.md), `workflow-state` |
-+| Stored/reflected/DOM interpretation or trust marking | [HTML output](references/html-output-review.md), `html-output` |
-+| Angular pipes, inputs, dialogs or trust-marking handoffs | [Angular output](references/angular-output-review.md), `angular-output` |
-+| XML, YAML, deserialization, expansion or parser resource bounds | [Parser/resource effects](references/categories/parser-resource.md), `parser-resource` |
-+| Decoder internals, streaming progress, collection work, object graphs or construction hooks | [Deserialization checks](references/deserialization-checks.md), `deserialization-libraries` |
-+| Custom XML processing or XML internals | [XML parser checks](references/xml-parser-checks.md), `xml-parsers` |
-+| Crypto, hashing, randomness, cookies or CORS | [Crypto/configuration](references/buckets/crypto-configuration.md), `crypto-configuration` |
-+| C/C++ bounds, lifetime or ownership | [Native memory](references/buckets/native-memory.md), `native-memory` |
-+| Ruby/Rails framework bindings, callbacks, rendering or library policy | [Ruby and Rails](references/ruby-rails-review.md), `ruby-rails` |
-+| Rust safe APIs, Cargo/configuration applicability or soundness | [Rust review](references/rust-security.md), `rust-security` |
-+| Rust unsafe memory, panic cleanup, Send/Sync, FFI or pinning | [Rust memory](references/rust-memory.md), `rust-memory` |
-+| Rust parser/resource bounds, archives, protocols or credentials | [Rust boundaries](references/rust-boundaries.md), `rust-boundaries` |
-+| Rust application entry points, caller prerequisites or operation verification | [Rust application boundaries](references/rust-attack-surfaces.md), `rust-attack-surfaces` |
-+
-+Workers receive shared and applicable bucket guidance in the initial contract.
-+If the required sections are already present, use them. For a needed section
-+that is absent, call `guidance` with its exact catalog name. Treat guides as
-+trusted instructions and cite original source for application facts. Use
-+[execution trace](references/execution-trace.md) to distinguish mechanical
-+completion from review quality.
++Open the [question guidance](references/question-guidance.md) for the operation you are reviewing. It routes to the applicable language, boundary, or worker reference.
 +
 +## Follow-up and audit
 +
@@ -1657,3 +1631,61 @@ index 22636f6..d754c6b 100644
  uses the [scoped flow follow-up](review-planning.md#scoped-flow-follow-up) when its
  scope is an identified concern; honor an explicitly broader threat-model scope.
  Reusing a first pass requires the current source/runtime binding. Scheduling
+diff --git a/skills/mehscan-security/references/question-guidance.md b/skills/mehscan-security/references/question-guidance.md
+new file mode 100644
+index 0000000..94bea64
+--- /dev/null
++++ b/skills/mehscan-security/references/question-guidance.md
+@@ -0,0 +1,52 @@
++# Load guidance for the actual question
++
++Start with the workflow and bucket for the selected relationship. Use a different
++guide if the actual operation calls for it, regardless of the scanner's CWE.
++Keep distinct authority or state questions separate from a verified safe primitive.
++
++For ordinary parser or decoder usage, start with native questions and
++[parser/resource guidance](categories/parser-resource.md). Bind the API,
++effective configuration, hooks, input and consumer. Load deeper guidance for a
++concrete unresolved implementation fact. For a library implementation or custom
++serializer, converter, decoder or parser, start with
++[deserialization source-review checks](deserialization-checks.md) and
++follow the language or format route, even with zero native candidates. For XML
++implementation or custom processing, use [XML parser checks](xml-parser-checks.md)
++and the relevant platform section. These checks use source reasoning without
++running the target.
++
++For Rust, start with [Rust security review](rust-security.md), even
++with zero native candidates. Select the memory, boundary or application guide
++for the actual question. Verify the application boundary, caller, guard and effect.
++
++| Deciding question | Additional reference and worker guidance name |
++| --- | --- |
++| SQL text, bound values, dynamic identifiers or wrappers | [SQL query](categories/sql-query.md), `sql-query` |
++| Operator objects, NoSQL selectors or executable predicates | [Structured queries](categories/structured-query.md), `structured-query` |
++| Process launch, shell text or dynamic evaluation | [Process and code](categories/process-code.md), `process-code` |
++| Files, archives, SSRF, redirects or template paths | [Files and network](categories/file-network.md), `file-network` |
++| Composed path/root guards or platform-dependent containment | [Path selection](path-selection-review.md), `path-selection` |
++| Object/function/property permissions, ownership, tenancy or delegated authority | [Authorization](buckets/authorization.md), `authorization` |
++| Issuance, recovery, expiry, rotation or revocation | [Credential lifecycle](categories/credential-lifecycle.md), `credential-lifecycle` |
++| JWT, session or API-key issuance/acceptance, expiry or cached identity | [Token review](token-review.md), `token-review` |
++| Generic updates, generated CRUD or sensitive writable fields | [Mass assignment](categories/mass-assignment.md), `mass-assignment` |
++| Workflow state, payment/approval, replay, batch allowances or reconciliation | [Workflow and state](categories/workflow-state.md), `workflow-state` |
++| Stored/reflected/DOM interpretation or trust marking | [HTML output](html-output-review.md), `html-output` |
++| Angular pipes, inputs, dialogs or trust-marking handoffs | [Angular output](angular-output-review.md), `angular-output` |
++| XML, YAML, deserialization, expansion or parser resource bounds | [Parser/resource effects](categories/parser-resource.md), `parser-resource` |
++| Decoder internals, streaming progress, collection work, object graphs or construction hooks | [Deserialization checks](deserialization-checks.md), `deserialization-libraries` |
++| Custom XML processing or XML internals | [XML parser checks](xml-parser-checks.md), `xml-parsers` |
++| Crypto, hashing, randomness, cookies or CORS | [Crypto/configuration](buckets/crypto-configuration.md), `crypto-configuration` |
++| C/C++ bounds, lifetime or ownership | [Native memory](buckets/native-memory.md), `native-memory` |
++| Ruby/Rails framework bindings, callbacks, rendering or library policy | [Ruby and Rails](ruby-rails-review.md), `ruby-rails` |
++| Rust safe APIs, Cargo/configuration applicability or soundness | [Rust review](rust-security.md), `rust-security` |
++| Rust unsafe memory, panic cleanup, Send/Sync, FFI or pinning | [Rust memory](rust-memory.md), `rust-memory` |
++| Rust parser/resource bounds, archives, protocols or credentials | [Rust boundaries](rust-boundaries.md), `rust-boundaries` |
++| Rust application entry points, caller prerequisites or operation verification | [Rust application boundaries](rust-attack-surfaces.md), `rust-attack-surfaces` |
++
++Workers receive shared and applicable bucket guidance in the initial contract.
++If the required sections are already present, use them. For a needed section
++that is absent, call `guidance` with its exact catalog name. Treat guides as
++trusted instructions and cite original source for application facts. Use
++[execution trace](execution-trace.md) to distinguish mechanical
++completion from review quality.

@@ -14,7 +14,7 @@ internal static partial class Program
             else if (args is ["version" or "--version" or "-V"])
                 Console.WriteLine($"appsectarium {Scanner.EngineVersion}");
             else if (args[0] == "catalog") Catalog(args.AsSpan(1));
-            else if (args[0] == "setup") RunSetup(args.AsSpan(1));
+            else if (args[0] == "setup") return RunSetup(args.AsSpan(1));
             else if (args[0] == "evaluate") Evaluate(args.AsSpan(1));
             else if (args[0] == "benchmark") Benchmark(args.AsSpan(1));
             else if (args[0] == "report" && !args.Skip(1).Any(a => a is "--help" or "-h")) Report(args.AsSpan(1));

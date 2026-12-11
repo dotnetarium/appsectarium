@@ -18,6 +18,8 @@ The local server exposes that same tree through SEP-2640. The host discovers the
 
 The setup command uses the Codex CLI and writes the native user configuration for Claude Code and the Copilot harness in VS Code. The archive contains the skill's linked guides so a copied skill can open them offline. The extracted-package test checks the copied files, reference links, stable registration across upgrades, and discovery of the updated skill after restarting MCP. [Agent setup](local-mcp.md)
 
+Codex can also use a workspace registration with a pinned Appsectarium version. `setup --check` inspects the requested registration and tests its MCP handshake. The Codex onboarding plugin helps users install a matching release and verify setup. The release remains the source of the review skill. [Project setup and plugin pilot](local-mcp.md#choose-where-to-register-mcp)
+
 Done when setup works on clean profiles for the three agents and an upgrade leaves one current registration. Start a fresh attempt with the updated runtime and verify that prior review history and applicable facts remain available. Exercise a Value review and open its follow-up and audit references from the installed skill.
 
 ## Milestone 3. Publish ZIP and NuGet releases

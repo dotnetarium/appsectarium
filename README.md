@@ -21,15 +21,7 @@ The second command includes staged, unstaged, and unignored untracked changes. C
 
 ## Review with a coding agent
 
-Install the skill and connect the local scanner from the checkout you want to review.
-
-```sh
-appsectarium setup --agent codex --source-root .
-```
-
-Use `claude` for Claude Code or `vscode` for the Copilot harness in VS Code. The skill loads on demand from the local installation or through Skills over MCP on supported hosts. Give your agent the repository, the review scope, and any questions to check. [Agent setup](docs/local-mcp.md)
-
-> Use the Appsectarium security skill to review this repository in Value mode. Check whether updates to an account require the caller to own it. Cite the deciding source and save the review.
+Connect Appsectarium to Codex, Claude Code, or the Copilot harness in VS Code. The quickstart takes you from connecting the scanner through saving and reopening your first review. [First review with an agent](docs/local-mcp.md#run-your-first-review)
 
 - **Value** starts with the strongest scanner leads and any named checks you asked for.
 - **Comprehensive** widens the review to more of the agreed scope. A follow-up can save its threat model, including flows, checks, and the evidence that settled them.
