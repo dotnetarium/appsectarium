@@ -13,13 +13,13 @@ internal static partial class Program
         return Path.Combine(directory, "config.toml");
     }
 
-    private static void RegisterCodexWorkspace(string path, bool updatePin)
+    private static Action PrepareCodexWorkspace(string path, bool updatePin)
     {
         string? previous = ReadSetupConfig(path);
         var entry = ReadCodexEntry(previous, path);
         string? version = CodexWorkspaceVersion(entry);
         VerifyWorkspacePin(path, version, updatePin);
-        if (version == Scanner.EngineVersion) return;
+        if (version == Scanner.EngineVersion) return PrepareSetupConfig(path, previous, null);
 
         string newline = previous?.Contains("\r\n", StringComparison.Ordinal) == true ? "\r\n" : "\n";
         string added = WorkspaceEntry(Scanner.EngineVersion, newline);
@@ -36,7 +36,7 @@ internal static partial class Program
         }
         if (CodexWorkspaceVersion(ReadCodexEntry(updated, path)) != Scanner.EngineVersion)
             throw new IOException($"Could not verify the Appsectarium MCP entry in {path}");
-        WriteSetupConfig(path, previous, updated);
+        return PrepareSetupConfig(path, previous, updated);
 
         static string WorkspaceEntry(string pin, string newline) => string.Join(newline,
             "# Appsectarium workspace setup", "[mcp_servers.appsectarium]", "command = \"appsectarium\"",

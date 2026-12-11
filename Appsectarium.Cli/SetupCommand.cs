@@ -135,21 +135,17 @@ internal static partial class Program
             return CheckSetup(target, result, packageDigest, repair, json);
         }
 
-        if (workspace && !installOnly)
-            VerifyWorkspacePin(config, ReadSetupEntry(config, codex, workspace: true)?.WorkspaceVersion, updatePin);
+        Action? removeOldServers = null;
+        Action register = installOnly ? static () => { }
+            : !codex ? PrepareJsonSetup(config, server, workspace, updatePin)
+            : workspace ? PrepareCodexWorkspace(config, updatePin)
+            : () => removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
 
         Directory.CreateDirectory(state);
         using var setupLock = new FileStream(Path.Combine(state, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         string profileKey = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(active)));
         string receipt = Path.Combine(state, profileKey + ".skill");
-        Action? removeOldServers = null;
-        InstallSetupSkill(skill, skillId, active, state, receipt, () =>
-        {
-            if (installOnly) return;
-            if (!codex) RegisterJson(config, server, workspace, updatePin);
-            else if (workspace) RegisterCodexWorkspace(config, updatePin);
-            else removeOldServers = RegisterCodex(codexHome, executable, commandArgs);
-        });
+        InstallSetupSkill(skill, skillId, active, state, receipt, register);
         removeOldServers?.Invoke();
         RemoveLegacySetupSkill(root, active, state);
 
@@ -284,14 +280,11 @@ internal static partial class Program
 
     private static bool IsSetupServer(JsonNode? entry)
     {
-        if (entry is not JsonObject server || server["type"] is not JsonValue type ||
-            !type.TryGetValue<string>(out var transport) || transport != "stdio" ||
-            server["command"] is not JsonValue commandValue || !commandValue.TryGetValue<string>(out var command) ||
-            !Path.IsPathFullyQualified(command) ||
-            Path.GetFileName(command) is not ("appsectarium" or "appsectarium.exe") ||
-            server["args"] is not JsonArray args || args.Any(item => item is not JsonValue value || !value.TryGetValue<string>(out _)))
+        if (entry is not JsonObject server || SetupJsonText(server["type"]) != "stdio" ||
+            SetupJsonText(server["command"]) is not { } command || !Path.IsPathFullyQualified(command) ||
+            Path.GetFileName(command) is not ("appsectarium" or "appsectarium.exe"))
             return false;
-        return args.Select(item => item!.GetValue<string>()).ToArray() switch
+        return SetupJsonStrings(server["args"]) switch
         {
             ["mcp", "stdio", "--source-root", var root] => Path.IsPathFullyQualified(root),
             ["mcp", "stdio", "--source-root", var root, "--project-run", var project] =>
@@ -315,7 +308,7 @@ internal static partial class Program
         return kind == PathKind.File ? File.ReadAllText(path) : null;
     }
 
-    private static void RegisterJson(string path, JsonObject server, bool workspace, bool updatePin)
+    private static Action PrepareJsonSetup(string path, JsonObject server, bool workspace, bool updatePin)
     {
         string? previous = ReadSetupConfig(path);
         var config = previous == null ? new JsonObject()
@@ -345,26 +338,35 @@ internal static partial class Program
         if (!workspace)
             foreach (var (name, _) in servers.Where(entry => IsLegacySetupServer(entry.Key, entry.Value)).ToArray())
                 changed |= servers.Remove(name);
-        if (changed) WriteSetupConfig(path, previous, config.ToJsonString(OutputContext.Default.Options) + Environment.NewLine);
+        return PrepareSetupConfig(path, previous, changed ? config.ToJsonString(OutputContext.Default.Options) + Environment.NewLine : null);
     }
 
-    private static void WriteSetupConfig(string path, string? previous, string updated)
+    private static Action PrepareSetupConfig(string path, string? previous, string? updated)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        return updated == null ? VerifyOriginalConfig : Publish;
+
+        void VerifyOriginalConfig()
         {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-            if (!OperatingSystem.IsWindows())
-                options.UnixCreateMode = previous == null ? UnixFileMode.UserRead | UnixFileMode.UserWrite : File.GetUnixFileMode(path);
-            using (var writer = new StreamWriter(new FileStream(stage, options)))
-                writer.Write(updated);
-            if ((previous == null && ChangedPaths.Kind(path) != PathKind.Missing)
-                || (previous != null && (ChangedPaths.Kind(path) != PathKind.File || File.ReadAllText(path) != previous)))
+            if (ReadSetupConfig(path) != previous)
                 throw new IOException($"Agent configuration changed during setup. Retry setup for {path}");
-            File.Move(stage, path, overwrite: previous != null);
         }
-        finally { File.Delete(stage); }
+
+        void Publish()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string stage = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+                if (!OperatingSystem.IsWindows())
+                    options.UnixCreateMode = previous == null ? UnixFileMode.UserRead | UnixFileMode.UserWrite : File.GetUnixFileMode(path);
+                using (var writer = new StreamWriter(new FileStream(stage, options)))
+                    writer.Write(updated);
+                VerifyOriginalConfig();
+                File.Move(stage, path, overwrite: previous != null);
+            }
+            finally { File.Delete(stage); }
+        }
     }
 
     private static Action RegisterCodex(string home, string executable, string[] args)

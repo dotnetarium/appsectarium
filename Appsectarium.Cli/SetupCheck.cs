@@ -1,9 +1,9 @@
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Appsectarium.Reporting;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
 
 namespace Appsectarium;
 
@@ -27,36 +27,30 @@ internal static partial class Program
         bool pinMismatch = workspaceVersion != null && workspaceVersion != Scanner.EngineVersion;
         string? registeredRoot = null, command = null;
         string[]? registeredArgs = entry?.Args;
-        if (entry != null)
+        if (entry is { Enabled: false }) issues.Add("The MCP server is disabled in the agent configuration.");
+        else if (workspaceVersion != null)
         {
-            if (!entry.Enabled) issues.Add("The MCP server is disabled in the agent configuration.");
-            else if (target.Workspace)
-            {
-                if (workspaceVersion == null) issues.Add("The workspace has a custom Appsectarium MCP entry.");
-                else
-                {
-                    registeredRoot = target.Root;
-                    if (pinMismatch)
-                        issues.Add($"The workspace pins Appsectarium {workspaceVersion}. Run setup with that release to keep the pin.");
-                    else if ((command = FindWorkspaceLauncher()) == null)
-                        issues.Add($"Put the native Appsectarium executable on PATH, for example from {Path.GetDirectoryName(target.Executable)}.");
-                }
-            }
-            else if (registeredArgs is ["mcp", "stdio", "--source-root", var root, ..] && Path.IsPathFullyQualified(root))
-            {
-                registeredRoot = root;
-                // A general setup check accepts an existing saved review on the same checkout.
-                bool sameBinding = registeredArgs.SequenceEqual(target.Args) || target.Args.Length == 4 &&
-                    registeredArgs is [_, _, _, _, "--project-run", var project] && Path.IsPathFullyQualified(project) && root == target.Root;
-                if (!sameBinding) issues.Add($"The MCP server is bound to {root} or a different saved review.");
-                if (entry.Command != target.Executable)
-                    issues.Add(entry.Command != null && File.Exists(entry.Command)
-                        ? $"The registration points to a different executable at {entry.Command}."
-                        : $"The registered executable is missing at {entry.Command ?? "the configured path"}.");
-                else if (sameBinding) command = target.Executable;
-            }
-            else issues.Add("The agent has a custom Appsectarium MCP entry.");
+            registeredRoot = target.Root;
+            if (pinMismatch)
+                issues.Add($"The workspace pins Appsectarium {workspaceVersion}. Run setup with that release to keep the pin.");
+            else if ((command = FindWorkspaceLauncher()) == null)
+                issues.Add($"Put the native Appsectarium executable on PATH, for example from {Path.GetDirectoryName(target.Executable)}.");
         }
+        else if (!target.Workspace && entry != null && registeredArgs is ["mcp", "stdio", "--source-root", var root, ..]
+            && Path.IsPathFullyQualified(root))
+        {
+            registeredRoot = root;
+            // A general setup check accepts an existing saved review on the same checkout.
+            bool sameBinding = registeredArgs.SequenceEqual(target.Args) || target.Args.Length == 4 &&
+                registeredArgs is [_, _, _, _, "--project-run", var project] && Path.IsPathFullyQualified(project) && root == target.Root;
+            if (!sameBinding) issues.Add($"The MCP server is bound to {root} or a different saved review.");
+            if (entry.Command != target.Executable)
+                issues.Add(entry.Command != null && File.Exists(entry.Command)
+                    ? $"The registration points to a different executable at {entry.Command}."
+                    : $"The registered executable is missing at {entry.Command ?? "the configured path"}.");
+            else if (sameBinding) command = target.Executable;
+        }
+        else if (entry != null) issues.Add($"The {(target.Workspace ? "workspace" : "agent")} has a custom Appsectarium MCP entry.");
 
         bool installedSkillMatches = false;
         try
@@ -78,7 +72,7 @@ internal static partial class Program
             try
             {
                 ProjectReceipt.Outside(target.Root, command);
-                (string version, string instructions) = ProbeSetupMcp(command, registeredArgs, target.Root);
+                (string version, string instructions) = ProbeSetupMcp(command, registeredArgs, target.Root).GetAwaiter().GetResult();
                 handshake = "passed";
                 servedSkillMatches = instructions.Contains(McpPackageDigestLine(packageDigest), StringComparison.Ordinal);
                 if (version != Scanner.EngineVersion) issues.Add($"MCP is serving Appsectarium {version}, expected {Scanner.EngineVersion}.");
@@ -86,9 +80,13 @@ internal static partial class Program
                     issues.Add("The MCP server did not confirm the expected checkout.");
                 if (!servedSkillMatches) issues.Add("MCP is serving a skill that differs from the skill bundled with this release.");
             }
-            catch (Exception error) when (error is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException or JsonException or OperationCanceledException)
+            catch (Exception error) when (error is McpException or Win32Exception or IOException or InvalidDataException
+                or UnauthorizedAccessException or JsonException or OperationCanceledException or TimeoutException)
             {
-                issues.Add($"Could not initialize the registered MCP executable: {error.Message}");
+                string detail = error is ClientTransportClosedException
+                    { Details: StdioClientCompletionDetails { StandardErrorTail: { Count: > 0 } stderr } }
+                    ? string.Join(Environment.NewLine, stderr) : error.Message;
+                issues.Add($"Could not initialize the registered MCP executable: {detail}");
             }
         }
 
@@ -161,45 +159,23 @@ internal static partial class Program
         return null;
     }
 
-    private static (string Version, string Instructions) ProbeSetupMcp(string command, string[] args, string root)
+    private static async Task<(string Version, string Instructions)> ProbeSetupMcp(string command, string[] args, string root)
     {
-        var start = new ProcessStartInfo(command)
+        var transport = new StdioClientTransport(new()
         {
-            UseShellExecute = false, WorkingDirectory = root,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8
-        };
-        foreach (string arg in args) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new IOException("Could not start MCP");
-        var diagnostics = process.StandardError.ReadToEndAsync();
-        try
+            Command = command, Arguments = args, WorkingDirectory = root,
+            ShutdownTimeout = TimeSpan.FromMilliseconds(500)
+        });
+        await using var client = await McpClient.CreateAsync(transport, new()
         {
-            process.StandardInput.WriteLine("""
-                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"appsectarium-setup-check","version":"1"}}}
-                """);
-            process.StandardInput.Flush();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            string? line;
-            try { line = process.StandardOutput.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) { throw new IOException("MCP initialization timed out"); }
-            if (line == null)
-            {
-                string message = diagnostics.Wait(500) ? diagnostics.Result.Trim() : "";
-                throw new IOException(message.Length == 0 ? "MCP exited before replying" : message);
-            }
-            var response = JsonNode.Parse(line) as JsonObject;
-            if (response?["result"] is not JsonObject initialization || initialization["serverInfo"] is not JsonObject info ||
-                info["name"] is not JsonValue name || !name.TryGetValue<string>(out var serverName) || serverName != SetupServerName ||
-                info["version"] is not JsonValue version || !version.TryGetValue<string>(out var versionText) ||
-                initialization["instructions"] is not JsonValue instructions || !instructions.TryGetValue<string>(out var text))
-                throw new IOException("The executable did not return an Appsectarium MCP initialization response");
-            return (versionText, text);
-        }
-        finally
-        {
-            process.StandardInput.Close();
-            if (!process.WaitForExit(500)) process.Kill(entireProcessTree: true);
-        }
+            ClientInfo = new() { Name = "appsectarium-setup-check", Version = "1" },
+            ProtocolVersion = "2025-11-25",
+            InitializationTimeout = TimeSpan.FromSeconds(10)
+        });
+        if (client.ServerInfo is not { Name: SetupServerName, Version: { } version }
+            || client.ServerInstructions is not { } instructions)
+            throw new IOException("The executable did not return an Appsectarium MCP initialization response");
+        return (version, instructions);
     }
 
     private static string FormatSetupCommand(IEnumerable<string> args) => OperatingSystem.IsWindows()

@@ -106,7 +106,16 @@ def check_workspace_setup(scanner, root):
     stale = invoke(scanner, "setup", "--agent", "claude", "--source-root", source, "--profile-home", profile,
                    "--check", "--json", check=False, env=env)
     assert stale.returncode == 2 and "registered executable is missing" in stale.stdout
-    assert json.loads(stale_config.read_text(encoding="utf-8"))["mcpServers"]["appsectarium"] == stale_server
+    stale_text = stale_config.read_bytes()
+    failed_server = {**stale_server, "command": str(scanner),
+                     "args": [*stale_server["args"], "--project-run", str(root / "missing project-run.json")]}
+    stale_config.write_text(json.dumps({"mcpServers": {"appsectarium": failed_server}}), encoding="utf-8")
+    failure = invoke(scanner, "setup", "--agent", "claude", "--source-root", source, "--profile-home", profile,
+                     "--check", "--json", check=False, env=env)
+    report = json.loads(failure.stdout)
+    assert failure.returncode == 2 and not report["mcp_connected"], report
+    assert any("missing project-run.json" in issue for issue in report["issues"]), report
+    stale_config.write_bytes(stale_text)
 
     # Both JSON-based hosts share a portable registration and keep their own skill copy.
     for source, _, codex_config, _ in entries:
