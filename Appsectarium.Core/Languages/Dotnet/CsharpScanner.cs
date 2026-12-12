@@ -106,7 +106,7 @@ internal static class CsharpScanner
             }
             if (document == null) return;
             using (context.Profile?.Measure("symbol_rules")) document.CollectHttp();
-            if (handoffs != null) handoffs[i] = document.ReadHandoffs(i);
+            if (handoffs != null) handoffs[i] = document.ReadHandoffs(i, fileImports);
             if (models != null)
                 using (context.Profile?.Measure("csharp_model_context")) models[i] = document.ReadEfModel();
             if (selected != null && !selected.Contains(files[i].Relative)) { documents[i] = null; return; }

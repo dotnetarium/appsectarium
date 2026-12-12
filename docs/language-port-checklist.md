@@ -18,6 +18,8 @@ The [Java](java-parity-audit.md), [C# and Razor](dotnet-parity-audit.md), and [J
 
 ## Test that moving a declaration preserves the result
 
+For call tracking, run the [cross-language parity checks](cross-file-coverage.md#parity-checks-for-another-language) at each supported call depth.
+
 - Run the same rule with the declaration next to the use and in a sibling file. Check the observation at the call site, its operand captures, and any traced path or fixed-operand proof. Compare the relevant fields, since the source range can move when the layout changes.
 - Include a same-name declaration from a different scope or package. When both declarations can enter the index and the scanner cannot disambiguate them, verify that it leaves the binding unresolved. [Test setup](../tests/README.md) · [Go cross-file tests](../tests/Appsectarium.Tests/Languages/Go/GoScanTests.cs)
 

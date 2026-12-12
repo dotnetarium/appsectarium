@@ -89,8 +89,10 @@ internal sealed partial class CsharpDocument
                     (best, path) = (n, followed);
             protections ??= pathProtections;
             if (path == null) continue;
+            string? uncertainty = null;
+            if (input.RuleId == Forwarded && Text(best) == name && !CarriesParameter(scope, best, name, out uncertainty)) continue;
             if (sink.Capability == "redirect" && RedirectPresence(target, scope) is {} presence) path = [.. path, presence];
-            AddInputPath(input, sink, [.. path, Alias(best, "ASP.NET-bound parameter " + name)], conditional, protections);
+            AddInputPath(input, sink, [.. path, Alias(best, "ASP.NET-bound parameter " + name)], conditional, protections, uncertainty);
         }
     }
 
@@ -107,6 +109,8 @@ internal sealed partial class CsharpDocument
     private void AddInputPath(DotnetEvidence input, DotnetEvidence sink, PathStep[] aliases, bool conditional = false, DotnetEvidence[]? protections = null,
         string? reason = null, string[]? cwes = null)
     {
+        if (input.RuleId == Forwarded)
+            reason ??= input.Tags.FirstOrDefault(tag => tag is UncertainWrite or UncertainCall);
         string state = protections != null ? "Protected" : conditional || reason != null ? "Unknown" : aliases.Length == 0 ? "Direct" : "Propagated";
         var protectionSteps = protections?.Select(e => new PathStep("protection", e.Location, e.Id)) ?? [];
         Location sourceLocation = input.RuleId == Forwarded ? input.Captures!["controller_source"].Location : input.Location;
