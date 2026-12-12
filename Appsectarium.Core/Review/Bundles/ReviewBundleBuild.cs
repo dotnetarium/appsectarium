@@ -8,7 +8,8 @@ namespace Appsectarium;
 internal readonly record struct BundleOptions(
     string? Inventory = null, string[]? ReviewIds = null, string? Ledger = null,
     string? RepositoryKey = null, string? SourceRepositoryKey = null,
-    string? ScopeLabel = null, string? Project = null, string? Revision = null, string? ClaimProof = null, string? ProjectRun = null);
+    string? ScopeLabel = null, string? Project = null, string? Revision = null, string? ClaimProof = null, string? ProjectRun = null,
+    int? CsharpHops = null);
 
 internal static partial class ReviewBundles
 {
@@ -24,6 +25,7 @@ internal static partial class ReviewBundles
             Require(options.Ledger == null && options.ClaimProof == null, "--ledger and --claim-proof require a selected inventory");
             return null;
         }
+        Require(options.CsharpHops == null, "--csharp-hops requires a new scan");
         Require(options.RepositoryKey == null && options.SourceRepositoryKey == null && total == null,
             "Selected reviews inherit their inventory identity and review budget");
         var cache = ReadInventoryCache(directory, root, out var fingerprint);
@@ -57,7 +59,7 @@ internal static partial class ReviewBundles
         if (boundProject != null) Require(selection!.Fingerprint == Str(boundProject["inventory_fingerprint"]), "Review bundle inventory differs from its project receipt");
         if (selection != null) profile?.Finish("inventory_validation");
         var job = BuildJobs(root, null, 0, context, material, options.RepositoryKey,
-            options.SourceRepositoryKey, false, out string source, selection, profile);
+            options.SourceRepositoryKey, false, out string source, selection, profile, options.CsharpHops ?? CsharpScanner.DefaultHops);
         long jobsMs = profile?.ElapsedMilliseconds ?? 0;
         var items = Objects(job["reviews"]).Concat(Objects(job["observation_reviews"])).Select(BundleReview).ToArray();
         if (options.ClaimProof != null) AttachClaimProof(root, options.ClaimProof, items);

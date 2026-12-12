@@ -47,11 +47,14 @@ internal static partial class ReviewBundles
     {
         if (!Flag(cache["portable_input_fingerprint"])) return Digest(WireJson(cache));
         // v38 includes a compatibility field in the digest, in declaration order.
-        var binding = (JsonObject)cache.DeepClone();
-        binding["scan"]!["root"] = ".";
-        foreach (var row in Objects(binding["scan"]!["coverage"]!["cwe"]))
+        // Project just these two values while writing. The source cache stays untouched.
+        var root = cache["scan"]!["root"]!;
+        var cwe = cache["scan"]!["coverage"]!["cwe"];
+        var portable = cwe?.DeepClone();
+        foreach (var row in Objects(portable))
             if (row["level"] == null) row.Insert(1, "level", (JsonNode)"partial");
-        return Digest(WireJson(binding));
+        return Digest(WireJson(cache, pretty: false, value =>
+            value == root ? (JsonNode)"." : value == cwe ? portable : value));
     }
 
     private const string SourceQuestionRule = "model-discovered-security-question";

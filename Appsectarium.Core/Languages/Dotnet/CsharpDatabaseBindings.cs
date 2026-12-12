@@ -88,6 +88,8 @@ internal sealed partial class CsharpDocument
                 if (value < 0) return false;
                 for (int i = value; i < tree[value].Next; i++)
                     if (Kind(i) == "object_creation_expression") return MatchesReceiverType(Text(tree.Field(i, "type")), expected);
+                // For reassigned commands, keep the declared type and resolve the mode separately.
+                if (expected == ReceiverType.Command && !decl) continue;
                 string alias = Text(value).Trim();
                 return depth < 4 && type == "var" && alias != name && Identifier(alias) && TypedReceiver(n, alias, expected, depth + 1);
             }

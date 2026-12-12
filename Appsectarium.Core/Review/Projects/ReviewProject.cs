@@ -55,7 +55,7 @@ internal static partial class ReviewBundles
     }
 
     public static JsonObject PrepareProject(string root, string configPath, string output, string? stream, string? baseline, string? artifact,
-        string? mode, bool pull, string? baseInventory, string? deployment = null, string? syntaxCachePath = null)
+        string? mode, bool pull, string? baseInventory, string? deployment = null, string? syntaxCachePath = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         root = BoundRoot(root);
         Require(Directory.Exists(root), "Project preparation requires a source directory");
@@ -93,7 +93,7 @@ internal static partial class ReviewBundles
         PrivateDirectory(staged);
         try
         {
-            var cache = InitialInventory(root, false, null, key, null, out _, syntax: syntax);
+            var cache = InitialInventory(root, false, null, key, null, out _, syntax: syntax, csharpHops: csharpHops);
             string input = InventoryFingerprint(cache);
             var snapshot = CaptureSources(root, cache, input);
             string folder = StateFolder(snapshot.Repository);

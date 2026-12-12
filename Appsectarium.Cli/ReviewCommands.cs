@@ -35,7 +35,7 @@ internal static partial class Program
             case "review-jobs" or "review-tasks":
                 Write(ReviewBundles.BuildJobs(root, ReadNonNegativeSetting(options, "--limit", 100), ReadNonNegativeSetting(options, "--offset", 0), ReadNonNegativeSetting(options, "--context-lines", 8),
                     ReadReviewFlag(options, "--include-review-material"), options.GetValueOrDefault("--repository-key"), options.GetValueOrDefault("--source-repository-key"),
-                    command == "review-tasks"), OutputContext.Default.JsonObject);
+                    command == "review-tasks", ReadCsharpHops(options)), OutputContext.Default.JsonObject);
                 return;
 
             case "review-facts":
@@ -113,13 +113,14 @@ internal static partial class Program
         if (options.TryGetValue("--continue-from", out var previous))
         {
             if (changes != null) throw new ArgumentException("Continuation reuses the cached change scope");
+            if (options.ContainsKey("--csharp-hops")) throw new ArgumentException("--csharp-hops requires a new scan");
             if (syntaxCache != null) throw new ArgumentException("--syntax-cache requires a new scan");
             result = ReviewBundles.ContinueMarkers(root, previous, ReadPositiveNumber(options, "--marker-page"), output, material, key, sourceKey);
         }
         else
         {
             if (options.ContainsKey("--marker-page")) throw new ArgumentException("--marker-page requires --continue-from");
-            result = ReviewBundles.CreateInventory(root, output, material ?? false, changes, key, sourceKey, out scanTime, timing, syntaxCache);
+            result = ReviewBundles.CreateInventory(root, output, material ?? false, changes, key, sourceKey, out scanTime, timing, syntaxCache, ReadCsharpHops(options));
         }
         if (timing != null)
             WriteTimings(new() { ["scan"] = timing.Result(), ["native_milliseconds"] = 0,

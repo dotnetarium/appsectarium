@@ -22,6 +22,7 @@ internal static partial class ReviewBundles
         }
         private sealed record Assignment(string Owner, string Property, string Value, string? Carrier, Method Method, Site Site);
 
+        private readonly Dictionary<(string Path, string ModelProperty, string Context), (JsonObject[] Facts, bool Limited)> producerFacts = [];
         private readonly List<Property> properties = [];
         private readonly List<Assignment> assignments = [];
         private readonly List<Method> methods = [];
@@ -160,36 +161,62 @@ internal static partial class ReviewBundles
                         if (Element(p.Type) is {} related) owners.Add(related);
                     break;
                 }
+            bool explicitModel = type != null && receiver == "Model";
             owners.IntersectWith(declared);
-            return owners.Count > 0 ? owners.Order(StringComparer.Ordinal) : declared.Length == 1 ? declared : [];
+            return owners.Count > 0 ? owners.Order(StringComparer.Ordinal) : !explicitModel && declared.Length == 1 ? declared : [];
         }
 
-        internal bool AddFacts(JsonObject anchor, string view, List<JsonObject> result)
+        internal static bool HasProperty(string expression) => Terminal(expression) != null;
+
+        internal bool AddFacts(JsonObject anchor, SourceText source, List<JsonObject> result)
         {
-            string expression = CaptureText(anchor, "html")!.Trim();
+            string expression = CaptureText(anchor, "html")!;
+            string path = EvidencePath(anchor);
             if (Terminal(expression) is not {} property) return false;
+            string? declared = RazorFact(anchor, "local_operand_origin");
+            var key = (path, declared ?? "", RazorFact(anchor, "output_context") ?? "");
+            if (declared != null && producerFacts.TryGetValue(key, out var cached))
+            {
+                // Only the source excerpts are shared. Keep the render location and decision per site.
+                result.Add(EvidenceFact("raw_output_sink", declared, anchor));
+                result.AddRange(cached.Facts.Select(f => (JsonObject)f.DeepClone()));
+                return cached.Limited;
+            }
+
+            string view = Encoding.UTF8.GetString(source.Bytes);
             bool truncated = false;
             foreach (string owner in Owners(expression, property, view))
             {
-                var facts = new List<JsonObject> { EvidenceFact("raw_output_sink", $"{owner}.{property}", anchor) };
-                foreach (var p in properties.Where(p => p.Owner == owner && p.Name == property))
-                    facts.Add(SyntaxFact("model_property", $"{owner}.{property}: {p.Type}", p.Site));
+                string member = $"{owner}.{property}";
+                var declarations = properties.Where(p => p.Owner == owner && p.Name == property).ToArray();
+                bool direct = declared == member && expression == "Model." + property && declarations.Length == 1 &&
+                    definitions.Count(d => d.IsType && d.Name == owner) == 1;
+                if (declared != null && !direct) continue;
+                var facts = declarations.Select(p => SyntaxFact("model_property", $"{member}: {p.Type}", p.Site)).ToList();
+                bool stored = false;
                 foreach (var a in assignments.Where(a => a.Owner == owner && a.Property == property))
                 {
-                    facts.Add(SyntaxFact("property_assignment", $"{owner}.{property} <- {a.Value}", a.Site));
-                    if (Source(a.Site.Location.Path, a.Method.Name, a.Value) is {} source)
-                        facts.Add(EvidenceFact("bound_remote_input", a.Value, source));
-                    else AddCallerSource(a, facts);
-                    if (a.Carrier == null) continue;
-                    if (a.Method.Persist(a.Carrier) is {} local)
-                        facts.Add(SyntaxFact("persistence_call_observed", $"{owner} persisted in {a.Method.Name}", local.Site));
-                    else AddHandoff(a, facts);
+                    var writer = new List<JsonObject> { SyntaxFact("property_assignment", $"{member} <- {a.Value}", a.Site) };
+                    if (Source(a.Site.Location.Path, a.Method.Name, a.Value) is {} inputFact)
+                        writer.Add(EvidenceFact("bound_remote_input", a.Value, inputFact));
+                    else AddCallerSource(a, writer);
+                    if (a.Carrier != null)
+                    {
+                        if (a.Method.Persist(a.Carrier) is {} local)
+                            writer.Add(SyntaxFact("persistence_call_observed", $"{owner} persisted in {a.Method.Name}", local.Site));
+                        else AddHandoff(a, writer);
+                    }
+                    // Do not combine an input on one assignment with persistence on another.
+                    stored |= writer.Any(f => Str(f["role"]) == "bound_remote_input") &&
+                        writer.Any(f => Str(f["role"]) == "persistence_call_observed");
+                    facts.AddRange(writer);
                 }
-                if (facts.Any(f => Str(f["role"]) == "bound_remote_input") && facts.Any(f => Str(f["role"]) == "persistence_call_observed"))
-                {
-                    result.AddRange(facts);
-                    truncated |= Retrieval(EvidencePath(anchor), view, result);
-                }
+                if (!direct && !stored) continue;
+                bool limited = stored && Retrieval(path, view, facts);
+                truncated |= limited;
+                if (direct) producerFacts[key] = ([.. facts], limited);
+                result.Add(EvidenceFact("raw_output_sink", member, anchor));
+                result.AddRange(facts);
             }
             return truncated;
         }

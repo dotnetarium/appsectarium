@@ -113,7 +113,7 @@ internal static partial class ReviewBundles
 
     private static string WireJson(JsonNode node) => WireJson(node, pretty: false);
 
-    private static string WireJson(JsonNode node, bool pretty)
+    private static string WireJson(JsonNode node, bool pretty, Func<JsonNode?, JsonNode?>? project = null)
     {
         var text = new StringBuilder();
         Write(node);
@@ -134,7 +134,7 @@ internal static partial class ReviewBundles
                     Indent(depth + 1);
                     ChangedSnapshot.AppendJsonString(text, name);
                     text.Append(pretty ? ": " : ":");
-                    Write(item, depth + 1);
+                    Write(project == null ? item : project(item), depth + 1);
                 }
                 if (index > 0) Indent(depth);
                 text.Append('}');
@@ -152,6 +152,8 @@ internal static partial class ReviewBundles
                 text.Append(']');
             }
             else if (value is JsonValue scalar && scalar.TryGetValue<string>(out string? s)) ChangedSnapshot.AppendJsonString(text, s);
+            else if (value is JsonValue number && number.TryGetValue<ulong>(out var n) && !number.TryGetValue<JsonElement>(out _))
+                text.Append(CultureInfo.InvariantCulture, $"{n}");
             else text.Append(value?.ToJsonString() ?? "null");
         }
     }

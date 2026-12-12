@@ -7,6 +7,9 @@ internal static partial class Program
     private static string RequireOption(Dictionary<string, string> options, string name) =>
         options.TryGetValue(name, out string? value) ? value : throw new ArgumentException($"Expected {name}");
 
+    private static int ReadCsharpHops(Dictionary<string, string> options) =>
+        CsharpScanner.ValidateHops(ReadNonNegativeSetting(options, "--csharp-hops", CsharpScanner.DefaultHops));
+
     private static int ReadPositiveNumber(Dictionary<string, string> options, string name, int? fallback = null)
     {
         if (!options.ContainsKey(name) && fallback.HasValue) return fallback.Value;
@@ -41,7 +44,8 @@ internal static partial class Program
         SourceRepositoryKey: options.GetValueOrDefault("--source-repository-key"),
         ScopeLabel: options.GetValueOrDefault("--scope-label"),
         Project: options.GetValueOrDefault("--project"),
-        Revision: options.GetValueOrDefault("--revision"), ClaimProof: options.GetValueOrDefault("--claim-proof"), ProjectRun: options.GetValueOrDefault("--project-run"));
+        Revision: options.GetValueOrDefault("--revision"), ClaimProof: options.GetValueOrDefault("--claim-proof"), ProjectRun: options.GetValueOrDefault("--project-run"),
+        CsharpHops: options.ContainsKey("--csharp-hops") ? ReadCsharpHops(options) : null);
 
     private static InventoryQuery ReadInventoryQuery(Dictionary<string, string> options)
     {
@@ -58,13 +62,13 @@ internal static partial class Program
     private static string[] AllowedOptions(string command) => command switch
     {
         "mcp-stdio" => ["--source-root", "--project-run", "--workspace-root", "--expected-version", "--workspace-config"],
-        "scan" => ["--timings", "--format", "--include-tests", "--jobs", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base"],
+        "scan" => ["--csharp-hops", "--timings", "--format", "--include-tests", "--jobs", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base"],
         "source" => ["--path", "--start-line", "--end-line"],
         "source-review-admit" => ["--inventory", "--input", "--source-plan", "--output"],
         "source-review-check" => ["--inventory", "--input", "--source-plan"],
         "source-review-plan" => ["--close-receipt", "--inventory", "--review-ids", "--include-supporting-source"],
         "review-facts" => ["--inventory", "--notes", "--facts", "--output", "--contract", "--runtime"],
-        "review-inventory" => ["--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base", "--continue-from", "--marker-page", "--output", "--repository-key", "--source-repository-key", "--include-review-material", "--timings", "--syntax-cache"],
+        "review-inventory" => ["--csharp-hops", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base", "--continue-from", "--marker-page", "--output", "--repository-key", "--source-repository-key", "--include-review-material", "--timings", "--syntax-cache"],
         "state-work" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--review-ids", "--resume-only", "--assignment", "--read-completed-assignment", "--skill-root", "--provider-contract", "--memory-mode", "--memory-store", "--deployment"],
         "state-allocate" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--work-package", "--worker", "--reserve-calls", "--operation-key", "--skill-root", "--provider-contract", "--memory-mode", "--memory-store", "--deployment"],
         "state-release" => ["--project-run", "--claim","--store", "--stream", "--repository-key", "--generation", "--owner", "--operation-key", "--assignment"],
@@ -108,11 +112,11 @@ internal static partial class Program
         "memory-sync-status" or "memory-sync-push" or "memory-sync-init" or "memory-sync-pull" or "memory-sync-checkpoint" => ["--replica", "--remote", "--repository-key", "--source-root"],
         "memory-sync-context" => ["--replica", "--remote", "--repository-key", "--source-root", "--inventory", "--stream"],
         "memory-snapshot" => ["--source-root", "--inventory", "--store", "--base"],
-        "project-prepare" => ["--config", "--output", "--stream", "--base", "--artifact", "--pull", "--base-inventory", "--memory-mode", "--deployment", "--syntax-cache"],
+        "project-prepare" => ["--csharp-hops", "--config", "--output", "--stream", "--base", "--artifact", "--pull", "--base-inventory", "--memory-mode", "--deployment", "--syntax-cache"],
         "project-bind" => ["--source-root", "--inventory", "--stream", "--store", "--memory-store", "--memory-mode", "--deployment"],
         "project-resolve" => ["--project-run"],
-        "review-bundles" => ["--context-lines", "--max-bytes", "--max-reviews", "--max-total-reviews", "--output", "--inventory", "--review-ids", "--ledger", "--timings", "--include-review-material", "--repository-key", "--source-repository-key", "--scope-label", "--project", "--revision", "--claim-proof", "--project-run"],
-        "review-jobs" or "review-tasks" => ["--context-lines", "--limit", "--offset", "--include-review-material", "--repository-key", "--source-repository-key"],
+        "review-bundles" => ["--csharp-hops", "--context-lines", "--max-bytes", "--max-reviews", "--max-total-reviews", "--output", "--inventory", "--review-ids", "--ledger", "--timings", "--include-review-material", "--repository-key", "--source-repository-key", "--scope-label", "--project", "--revision", "--claim-proof", "--project-run"],
+        "review-jobs" or "review-tasks" => ["--csharp-hops", "--context-lines", "--limit", "--offset", "--include-review-material", "--repository-key", "--source-repository-key"],
         "review-ledger" => ["--inventory", "--history", "--output"],
         "review-inventory-list" => ["--inventory", "--ledger", "--selection", "--capability", "--cwe", "--path-prefix",
             "--contract", "--operand-kind", "--group-by", "--offset", "--limit"],
@@ -129,10 +133,10 @@ internal static partial class Program
         "outline" => ["--path"],
         "import-targets" => ["--path"],
         "export-target" => ["--path", "--name"],
-        "enclosing" => ["--evidence-id"],
-        "funnel" => [],
-        "evidence" => ["--kind", "--capability", "--language", "--path", "--limit"],
-        "units" => ["--kind", "--capability", "--language", "--path", "--limit", "--context-lines"],
+        "enclosing" => ["--csharp-hops", "--evidence-id"],
+        "funnel" => ["--csharp-hops"],
+        "evidence" => ["--csharp-hops", "--kind", "--capability", "--language", "--path", "--limit"],
+        "units" => ["--csharp-hops", "--kind", "--capability", "--language", "--path", "--limit", "--context-lines"],
         "enclosing-at" => ["--path", "--line"],
         "imports" or "paths" => ["--name", "--limit"],
         "references" => ["--symbol", "--path", "--path-prefix", "--limit", "--summary"],

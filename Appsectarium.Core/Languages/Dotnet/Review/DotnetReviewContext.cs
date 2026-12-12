@@ -25,8 +25,10 @@ internal static partial class ReviewBundles
                 V(f, "role") == "query" && V(f, "kind") == "semantic_definition") is {} producer)
                 facts.Add(SourceFact("query_producer_context", GroupSymbol(anchor), producer["location"]!, Start(producer), End(producer),
                     null, "mehscan csharp-query-summary 1", ref truncated, margin: 2));
-            if (V(anchor, "rule_id") == "csharp-razor-html-raw-output" && anchor["captures"]?["html"] != null)
-                truncated |= storedModel.Value.AddFacts(anchor, System.Text.Encoding.UTF8.GetString(sources[path].Bytes), facts);
+            if (Razor.PositionFor(V(anchor, "rule_id")) is {} position &&
+                (position == RazorPosition.Text || RazorFact(anchor, "local_operand_origin") != null) &&
+                CaptureText(anchor, "html") is {} expression && RazorStoredModel.HasProperty(expression))
+                truncated |= storedModel.Value.AddFacts(anchor, sources[path], facts);
             return new(truncated, false);
         }
     }

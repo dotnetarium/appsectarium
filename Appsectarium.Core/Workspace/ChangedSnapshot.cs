@@ -160,6 +160,11 @@ internal sealed record ChangedSnapshot(string Mode, ChangeComparison? Comparison
     internal static void AppendJsonString(StringBuilder json, string value)
     {
         json.Append('"');
+        if (value.AsSpan().IndexOfAnyInRange('\0', '\u001f') < 0 && !value.AsSpan().ContainsAny('"', '\\'))
+        {
+            json.Append(value).Append('"');
+            return;
+        }
         foreach (char c in value)
         {
             switch (c)

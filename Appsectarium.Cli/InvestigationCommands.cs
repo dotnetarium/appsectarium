@@ -28,16 +28,16 @@ internal static partial class Program
             {
                 var filter = ScanInvestigation.Filter(options.TryGetValue("--language", out var lang) ? ParseLanguage(lang).ToString().ToLowerInvariant() : null,
                     options.GetValueOrDefault("--kind"), options.GetValueOrDefault("--capability"), options.GetValueOrDefault("--path"));
-                var index = new ScanInvestigation(repo);
+                var index = new ScanInvestigation(repo, ReadCsharpHops(options));
                 if (command == "evidence") return index.Evidence(filter, ReadPositiveNumber(options, "--limit", 200));
                 int context = options.TryGetValue("--context-lines", out var value) ? int.TryParse(value, out int n) ? n : -1 : 20;
                 return index.Units(filter, ReadPositiveNumber(options, "--limit", 25), context);
             }, OutputContext.Default.JsonObject);
         }
         else if (command == "enclosing")
-            Emit(() => new ScanInvestigation(repo).EnclosingById(RequireOption(options, "--evidence-id")), OutputContext.Default.QueryEnclosing);
+            Emit(() => new ScanInvestigation(repo, ReadCsharpHops(options)).EnclosingById(RequireOption(options, "--evidence-id")), OutputContext.Default.QueryEnclosing);
         else if (command == "funnel")
-            Write(new ScanInvestigation(repo).Funnel(), OutputContext.Default.JsonObject);
+            Write(new ScanInvestigation(repo, ReadCsharpHops(options)).Funnel(), OutputContext.Default.JsonObject);
         else if (command == "rust-advisories")
         {
             if (!bool.TryParse(options.GetValueOrDefault("--include-informational", "true"), out bool include))

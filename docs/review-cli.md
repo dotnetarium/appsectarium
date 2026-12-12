@@ -11,15 +11,18 @@ Appsectarium can open inventories, ledgers, and review requests produced by v0.1
 ```sh
 appsectarium investigate review-inventory-list --inventory inventory-dir --ledger ledger.json --selection value
 appsectarium investigate review-inventory-list --inventory inventory-dir --group-by implementation --limit 20
+appsectarium investigate review-inventory-list --inventory inventory-dir --selection comprehensive --group-by handoff
 appsectarium investigate review-jobs ./app --limit 20 --offset 0
 appsectarium investigate review-tasks ./app --context-lines 4
 appsectarium investigate review-bundles ./app --output ./review-run
 appsectarium investigate review-bundles ./app --inventory ./inventory --review-ids "$review_id" --output ./chunk
 ```
 
-Jobs list a page of reviews. Tasks show individual evidence questions. Bundles write a manifest, request files, a source binding, and a response directory. Limit request size with `--max-reviews` and `--max-bytes`. Use `--max-total-reviews` on a full run to reserve capacity across families and record deferred IDs. Selected runs inherit their inventory's repository identity, source scope, and material policy, and check the fingerprint before writing. Pass `--ledger` with a selection to check for finalized decisions. Use `--timings true` for phase details.
+Jobs list a page of reviews. Tasks show individual evidence questions. Bundles write a manifest, request files, a source binding, and a response directory. Limit request size with `--max-reviews` and `--max-bytes`. Use `--max-total-reviews` on a full run to reserve capacity across families and record deferred IDs. Selected runs inherit their inventory's repository identity, source scope, and material policy, and check the fingerprint before writing. Pass `--ledger` with a selection to check for finalized decisions. Use `--timings true` for phase details. On a fresh `review-inventory` run, standard error reports scan normalization, entry construction, cache normalization, fingerprinting and writing under `scan.inventory_microseconds`. These phases follow the source scan. The optional `scan.csharp_handoff_stops` section explains where binding stopped.
 
 Filter the inventory by capability, CWE, path prefix, operand kind, or contract. Group by contract to find shared evidence questions or by implementation to plan source reads. A ledger must match both inventory fingerprints and the entry count. Value omits completed entries and reopens deferred questions when relevant dependencies or observations change.
+
+Use `--group-by handoff` to read [converging C# paths](https://github.com/dotnetarium/appsectarium/blob/main/docs/cross-file-coverage.md#grouping-converging-calls) together. This optional view reads the matching `scan-cache.json`. Filters, ledger decisions and the selected queue apply before grouping. Page by group with `next_offset`. Use `matching_review_count` to count the individual reviews. A representative helps locate shared code. Check and record each member independently.
 
 ```sh
 appsectarium investigate review-bundle-list --bundle request.json
@@ -63,6 +66,38 @@ Use `investigate source-review-plan ROOT --inventory DIR` for bounded assignment
 Use `investigate source-review-check ROOT --inventory DIR --input admission.json` to check a proposal and its citations. Save admitted questions with `investigate source-review-admit ROOT --inventory DIR --input admission.json --output NEW_DIR`. The output includes the derived inventory, coverage, scan cache, and IDs for the new questions. Both commands accept a separate `--source-plan FILE`.
 
 Use `investigate review-facts ROOT --inventory DIR --notes notes.json --output facts.json` to attach notes with a contract, statement, source citations, and remaining checks. Reopen with `--facts facts.json` to verify citations, or add `--contract` to select a set. Use `--runtime observations.json` in place of `--notes` for supplied Kotlin deployment observations. Ktor and Spring observations bind to the exact review, fingerprint, and cited source hashes. [Kotlin observation format](https://github.com/dotnetarium/appsectarium/blob/main/docs/kotlin-parity-audit.md#kotlin-runtime-observations)
+
+### SQL review evidence
+
+When a scan includes SQL files or SQL query observations, read `sql_assessment` in `overview.json`. Its `observed` counts cover the inventory snapshot, including fixed procedure names that have left both queues. Its `open_checks` are shared questions. They add no per-call reviews and survive closure of a caller's procedure-name question.
+
+| Contract | Evidence to check |
+| --- | --- |
+| `sql:procedure_body` | When routine evidence exists, compare the source and deployed definition and review how the routine constructs statements. |
+| `sql:value_binding` | Verify the provider's actual treatment of values at every execution boundary. |
+| `sql:identifier_mapping` | Compare selectable names and sort options with the application's approved choices for that caller. |
+| `sql:stored_data` | Trace who can write stored values, where they are read and how later statements use them. |
+| `sql:permissions` | Compare the effective database principal, execution context and grants with the access policy. |
+
+For example, save the following as `notes.json` for an inventory whose source contains the cited declaration.
+
+```json
+{
+  "facts": [{
+    "contract": "sql:procedure_body",
+    "statement": "The source declares the Titles routine.",
+    "citations": [{"path": "Library.sql", "start_line": 1, "end_line": 1}],
+    "remaining_checks": ["Confirm the deployed definition and execution context."]
+  }]
+}
+```
+
+```sh
+appsectarium investigate review-facts ROOT --inventory DIR --notes notes.json --output facts.json
+appsectarium investigate review-facts ROOT --inventory DIR --facts facts.json --contract sql:procedure_body
+```
+
+The returned assessment marks `evidence_recorded` for checks with valid citations in the returned facts. The original overview stays unchanged. Reuse checks source and scanner fingerprints and the cited excerpts. A note can cover just one routine, so each question stays open for the reviewer to assess across the snapshot.
 
 ## Track and record work
 

@@ -49,21 +49,21 @@ internal static class Scanner
         return new(".", "declarative_pattern_matches", files, scope);
     }
 
-    public static EvidenceReport Evidence(Repository repo, bool includeTests, int jobs, ChangeRequest? request, ScanProfile? profile = null, bool deferLocationFilter = false)
+    public static EvidenceReport Evidence(Repository repo, bool includeTests, int jobs, ChangeRequest? request, ScanProfile? profile = null, bool deferLocationFilter = false, int csharpHops = CsharpScanner.DefaultHops)
     {
         using var timer = profile?.Measure("scan");
         List<SourceFile> files;
         using (profile?.Measure("discovery")) files = repo.Discover(includeTests: includeTests);
-        return Evidence(files, includeTests, jobs, request, deferLocationFilter, profile);
+        return Evidence(files, includeTests, jobs, request, deferLocationFilter, profile, csharpHops: csharpHops);
     }
 
     internal static EvidenceReport Evidence(List<SourceFile> discovered, bool includeTests, int jobs, ChangeRequest? request, bool deferLocationFilter,
-        ScanProfile? profile = null, bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null)
+        ScanProfile? profile = null, bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         var (selected, scope) = Select(discovered, includeTests, request);
         profile?.SelectWorkers(jobs, selected);
         var analysisScope = deferLocationFilter && scope?.ResultPolicy == "changed_locations" ? null : scope;
-        return LanguageScan.Run(selected, new(discovered, analysisScope, jobs, includeTests, profile, includeReviewQuestions, csharpSyntax), scope);
+        return LanguageScan.Run(selected, new(discovered, analysisScope, jobs, includeTests, profile, includeReviewQuestions, csharpSyntax, csharpHops), scope);
     }
 
     private static (SourceFile[], ImpactScope?) Select(List<SourceFile> discovered, bool includeTests, ChangeRequest? request)

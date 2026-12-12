@@ -24,9 +24,11 @@ internal static partial class Program
         appsectarium evaluate score|review-score [ROOT] [--manifest PATH] --responses PATH
         appsectarium evaluate memory-prepare|memory-score [ROOT] --manifest PATH [--responses PATH]
         appsectarium benchmark [ROOT] [--manifest PATH] [--include-optional] [--format text|json]
-        appsectarium scan [ROOT] [--format text|matches|matches-text|evidence|json|candidates|sarif-candidates] [--include-tests] [--jobs N] [--timings]
+        appsectarium scan [ROOT] [--format text|matches|matches-text|evidence|json|candidates|sarif-candidates] [--include-tests] [--jobs N] [--timings] [--csharp-hops N]
                      [--changed-from REV | --files-from FILE] [--diff-mode full|impact|files]
                      [--target REV] [--merge-base]
+        --csharp-hops N follows 2 to 7 C# calls per input (default 3). Also supported by investigate units, evidence, enclosing and funnel.
+        Higher limits may increase scan time and review volume. Saved inventories keep their original depth.
         appsectarium state claim --store DIR --stream NAME --inventory DIR --source-root ROOT --attempt-id ID --expected-generation N --operation-key KEY [--retry true]
         appsectarium state record --store DIR --stream NAME --inventory DIR --source-root ROOT --run DIR --generation N --owner TOKEN --operation-key KEY
                              [--supersessions FILE] [--reviewer NAME] [--allow-partial true] [--memory-store FILE | --memory-mode temporary]
@@ -81,7 +83,7 @@ internal static partial class Program
         appsectarium memory sync init|pull|push|status|checkpoint --replica FILE --remote URL --repository-key KEY --source-root ROOT
         appsectarium memory sync context --replica FILE --remote URL --repository-key KEY --source-root ROOT --inventory DIR --stream NAME
         appsectarium memory snapshot --source-root ROOT --inventory DIR [--store FILE] [--base SNAPSHOT]
-        appsectarium project prepare ROOT --config FILE --output NEW_DIR [--stream NAME] [--base SNAPSHOT [--base-inventory FINGERPRINT]] [--pull true|false] [--artifact LABEL] [--memory-mode persistent|temporary] [--syntax-cache DIR]
+        appsectarium project prepare ROOT --config FILE --output NEW_DIR [--stream NAME] [--base SNAPSHOT [--base-inventory FINGERPRINT]] [--pull true|false] [--artifact LABEL] [--memory-mode persistent|temporary] [--syntax-cache DIR] [--csharp-hops N]
         appsectarium project bind --source-root ROOT --inventory DIR --stream NAME [--store DIR] [--memory-store FILE | --memory-mode temporary]
         appsectarium project resolve --project-run FILE
         appsectarium investigate funnel [ROOT]
@@ -107,17 +109,17 @@ internal static partial class Program
         appsectarium investigate source-review-plan --close-receipt FILE [--include-supporting-source true|false]
         appsectarium investigate source-review-plan [ROOT] --inventory DIR [--review-ids ID,ID] [--include-supporting-source true|false]
         appsectarium investigate review-facts [ROOT] --inventory DIR (--notes INPUT --output FILE | --runtime INPUT --output FILE | --facts FILE) [--contract KEY]
-        appsectarium investigate review-inventory [ROOT] --output DIR [--changed-from REF | --files-from FILE] [--diff-mode files|impact|full] [--syntax-cache DIR]
+        appsectarium investigate review-inventory [ROOT] --output DIR [--changed-from REF | --files-from FILE] [--diff-mode files|impact|full] [--syntax-cache DIR] [--csharp-hops N]
         appsectarium investigate review-inventory [ROOT] --continue-from DIR --marker-page N --output DIR
-        appsectarium investigate review-bundles [ROOT] --output DIR [--max-bytes N] [--max-reviews N] [--max-total-reviews N]
+        appsectarium investigate review-bundles [ROOT] --output DIR [--csharp-hops N] [--max-bytes N] [--max-reviews N] [--max-total-reviews N]
         appsectarium investigate review-bundles [ROOT] --inventory DIR --review-ids ID,ID --output DIR [--claim-proof FILE]
         appsectarium investigate review-bundles --project-run FILE --review-ids ID,ID --output DIR [--claim-proof FILE]
-        appsectarium investigate review-jobs|review-tasks [ROOT] [--context-lines N] [--limit N] [--offset N]
+        appsectarium investigate review-jobs|review-tasks [ROOT] [--csharp-hops N] [--context-lines N] [--limit N] [--offset N]
                          [--include-review-material true|false] [--repository-key KEY] [--source-repository-key KEY]
         appsectarium investigate review-ledger --inventory DIR --history RUN_ROOT[,RUN_ROOT] --output FILE
         appsectarium investigate review-inventory-list --inventory DIR [--ledger FILE] [--selection all|value|deferred|comprehensive|excluded]
                          [--capability NAME] [--cwe CWE] [--path-prefix PATH] [--contract KEY] [--operand-kind KIND]
-                         [--group-by contract|implementation] [--offset N] [--limit N]
+                         [--group-by contract|implementation|handoff] [--offset N] [--limit N]
         appsectarium investigate review-card --bundle FILE --review-id ID
         appsectarium investigate review-sweep --bundle FILE
         appsectarium investigate review-bundle-list --bundle FILE

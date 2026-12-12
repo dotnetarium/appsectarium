@@ -52,6 +52,7 @@ internal static class FindingContract
             using var input = typeof(FindingContract).Assembly.GetManifestResourceStream("review-inventory.schema.json")!;
             using var contracts = JsonDocument.Parse(input);
             foreach (var entry in contracts.RootElement.GetProperty("$defs").EnumerateObject()) readers.Add(entry.Name, Compile(entry.Value));
+            readers.Add("InitialInventoryFields", Record(contracts.RootElement.GetProperty("$defs").GetProperty("ReviewInventory"), omitScan: true));
         }
         return readers.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -142,9 +143,9 @@ internal static class FindingContract
             }
         }
 
-        Reader Record(JsonElement schema, bool skipDecisions = false)
+        Reader Record(JsonElement schema, bool skipDecisions = false, bool omitScan = false)
         {
-            var members = schema.GetProperty("properties").EnumerateObject().Select((p, i) =>
+            var members = schema.GetProperty("properties").EnumerateObject().Where(p => !omitScan || !p.NameEquals("scan")).Select((p, i) =>
             {
                 p.Value.TryGetProperty("default", out var fallback);
                 return new Member(p.Name, i, Compile(p.Value), fallback.ValueKind == JsonValueKind.Undefined ? default : fallback.Clone(),
@@ -158,6 +159,18 @@ internal static class FindingContract
             {
                 if (value.ValueKind != JsonValueKind.Object) throw Invalid("object");
                 var result = retain ? new JsonObject() : null;
+                // Stage by contract index so wire order doesn't require rebuilding every object.
+                var fields = retain && wireOrder ? new JsonNode?[members.Length] : null;
+                ulong present = 0;
+                void Set(Member member, JsonNode? node)
+                {
+                    if (fields == null) result![member.Name] = node;
+                    else
+                    {
+                        fields[member.Index] = node;
+                        present |= 1UL << member.Index;
+                    }
+                }
                 ulong pending = mask;
                 foreach (var pair in value.EnumerateObject())
                 {
@@ -173,20 +186,22 @@ internal static class FindingContract
                     JsonNode? node;
                     try { node = member.Read(pair.Value, keep); }
                     catch (InvalidDataException e) { throw new InvalidDataException($"{member.Name}: {e.Message}", e); }
-                    if (keep && !(member.OmitDefault && IsDefault(node, member.Default))) result![member.Name] = node;
+                    if (keep && !(member.OmitDefault && IsDefault(node, member.Default))) Set(member, node);
                 }
                 while (pending != 0)
                 {
                     var member = members[BitOperations.TrailingZeroCount(pending)];
                     pending &= pending - 1;
                     if (member.Default.ValueKind == JsonValueKind.Undefined) throw new InvalidDataException($"Missing finding report field {member.Name}");
-                    if (retain && !member.OmitDefault) result![member.Name] = member.Read(member.Default, true);
+                    if (retain && !member.OmitDefault) Set(member, member.Read(member.Default, true));
                 }
-                if (!wireOrder || result == null) return result;
-                var ordered = new JsonObject();
-                foreach (var member in members)
-                    if (result.Remove(member.Name, out var valueNode)) ordered[member.Name] = valueNode;
-                return ordered;
+                while (present != 0)
+                {
+                    int index = BitOperations.TrailingZeroCount(present);
+                    result![members[index].Name] = fields![index];
+                    present &= present - 1;
+                }
+                return result;
             };
         }
     }

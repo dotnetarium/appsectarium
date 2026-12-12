@@ -148,8 +148,9 @@ def smoke(extracted, binary, reviewer, version, catalog, env):
 
 
 def smoke_agents(executable, reviewer, env):
-    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-local-mcp.py"), str(executable)],
-                   check=True, timeout=120, env=env)
+    for script in ("test-review-continuity.py", "test-local-mcp.py"):
+        subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / script), str(executable)],
+                       check=True, timeout=120, env=env)
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-agent-setup.py"), str(executable),
                     str(reviewer / "scripts/test-installed-review.py")],
                    check=True, timeout=120, env=env)

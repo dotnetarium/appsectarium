@@ -65,11 +65,14 @@ internal sealed partial class CsharpDocument
         // Multiple supported rules can observe the same request expression. Keep the
         // widest source for each sink, state and CWE family, as the reference does.
         if (Paths.Count < 2) return;
-        var groups = new Dictionary<(string, string, string), List<int>>();
+        // Handoffs already group equivalent sites. Keep distinct projections and parameter slots.
+        var forwarded = Evidence.Where(e => e.RuleId == Forwarded).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+        var groups = new Dictionary<(string, string, string, string?), List<int>>();
         var kept = new List<DirectPath>(Paths.Count);
         foreach (var path in Paths)
         {
-            var key = (path.SinkEvidenceId, path.State, string.Join(',', path.CweCandidates));
+            var key = (path.SinkEvidenceId, path.State, string.Join(',', path.CweCandidates),
+                forwarded.Contains(path.SourceEvidenceId) ? path.SourceEvidenceId : null);
             if (!groups.TryGetValue(key, out var indices)) groups.Add(key, indices = []);
             var span = path.Steps[0].Location;
             int index = indices.FindIndex(i => Nested(span, kept[i].Steps[0].Location));
@@ -137,7 +140,7 @@ internal sealed partial class CsharpDocument
             {
                 string kind = Kind(ancestor);
                 if (kind.Contains("if_") || kind is "try_statement" or "catch_clause") frames.Add(child);
-                else if (kind.Contains("for_") || kind.Contains("while_") || kind is "conditional_expression" or "do_statement" or "switch_statement" or "switch_expression") return null;
+                else if (kind.Contains("for_") || kind.Contains("while_") || kind is "foreach_statement" or "conditional_expression" or "do_statement" or "switch_statement" or "switch_expression") return null;
                 child = ancestor;
             }
             frames.Reverse();

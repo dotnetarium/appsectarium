@@ -3,6 +3,8 @@ namespace Appsectarium;
 internal sealed partial class CsharpDocument
 {
     private static readonly string[] OriginChecks = ["receiver_or_constructor_contract", "statement_ownership", "execution_and_access_policy"];
+    private static readonly string[] QuerySlots = ["sql", "param", "transaction", "buffered", "commandTimeout", "commandType"];
+    private static readonly string[] ExecuteSlots = ["sql", "param", "transaction", "commandTimeout", "commandType"];
     private static readonly string[] CommandSlots = ["commandText", "parameters", "transaction", "commandTimeout", "commandType", "flags", "cancellationToken"];
     private OperandFact OriginFact(string role, int node, string value) =>
         new(role, "local_operand_origin", source.Locate(tree[node].Start, tree[node].End), value, OriginChecks);
@@ -38,42 +40,70 @@ internal sealed partial class CsharpDocument
         return value;
     }
 
-    private int DapperDefinition(int site, int query, Dictionary<string, SourceMatch> captures, List<OperandFact> facts)
+    private int DapperCommand(int site, string method, int argument, int query, Dictionary<string, SourceMatch> captures,
+        List<OperandFact> facts, out SqlMode mode)
     {
-        int producer = Kind(query) == "identifier" ? DbLocalOrigin(site, query, Text(query), "query", captures, facts) : query;
-        if (producer < 0) return -1;
-        if (Kind(query) == "identifier" && SqlStableLocalInitializer(query) != producer)
+        mode = SqlMode.Unknown;
+        int local = Kind(query) == "identifier" ? SqlLocalDeclaration(query) : -1;
+        int producer = local >= 0 ? Initializer(local) : query;
+        bool definition = Name(argument) == "command" || Kind(producer) == "object_creation_expression" &&
+            Terminal(TypeName(Text(tree.Field(producer, "type")))) == "CommandDefinition";
+        if (definition)
         {
-            facts.Add(BoundaryFact("query", query, "command_definition_lifetime"));
-            return -1;
+            if (Kind(query) == "identifier")
+            {
+                producer = DbLocalOrigin(site, query, Text(query), "query", captures, facts);
+                if (producer < 0) return -1;
+                if (SqlStableLocalInitializer(query) != producer)
+                {
+                    facts.Add(BoundaryFact("query", query, "command_definition_lifetime"));
+                    return -1;
+                }
+            }
+            string? reason = null;
+            if (Kind(producer) != "object_creation_expression") reason = "command_definition_constructor";
+            else if (!TypeIs(TypeName(Text(tree.Field(producer, "type"))), "Dapper.CommandDefinition") ||
+                usings.Any(u => u.StartsWith("usingCommandDefinition=", StringComparison.Ordinal) ||
+                    u.StartsWith("globalusingCommandDefinition=", StringComparison.Ordinal))) reason = "command_definition_identity";
+            else if (tree[producer].End - tree[producer].Start > 2048) reason = "oversized_operand_initializer";
+            if (reason != null) { facts.Add(BoundaryFact("query", producer, reason)); return -1; }
         }
-        string? reason = null;
-        if (Kind(producer) != "object_creation_expression") reason = "command_definition_constructor";
-        else if (declaredTypes.Contains("CommandDefinition") || usings.Any(u => u.StartsWith("usingCommandDefinition=", StringComparison.Ordinal) ||
-            u.StartsWith("globalusingCommandDefinition=", StringComparison.Ordinal)) || Text(tree.Field(producer, "type")) is not ("CommandDefinition" or "Dapper.CommandDefinition"))
-            reason = "command_definition_identity";
-        else if (tree[producer].End - tree[producer].Start > 2048) reason = "oversized_operand_initializer";
-        if (reason != null) { facts.Add(BoundaryFact("query", producer, reason)); return -1; }
+
+        // Only synchronous Query has a buffered parameter in its single-result signature.
+        var signature = definition ? CommandSlots : method == "Query" ? QuerySlots : ExecuteSlots;
+        int args = tree.Field(definition ? producer : site, "arguments");
         var slots = new Dictionary<string, int>(StringComparer.Ordinal);
-        int args = tree.Field(producer, "arguments"), index = 0;
-        bool invalid = args < 0;
+        bool reordered = false;
         foreach (int arg in Named(args).Where(n => Kind(n) != "comment"))
         {
             string slot = Name(arg);
-            if (slot.Length == 0) slot = index < CommandSlots.Length ? CommandSlots[index] : "";
-            int value = Named(arg).LastOrDefault(n => Kind(n) != "comment", -1);
-            if (Kind(arg) != "argument" || !CommandSlots.Contains(slot) || tree.Children(arg).Any(n => Kind(n) is "ref" or "in" or "out") ||
-                value < 0 || !slots.TryAdd(slot, value)) { invalid = true; break; }
-            index++;
+            string positional = slots.Count < signature.Length ? signature[slots.Count] : "";
+            if (slot.Length == 0 && !reordered) slot = positional;
+            reordered |= slot != positional;
+            int value = SqlExpression(arg);
+            if (Kind(arg) != "argument" || !signature.Contains(slot) || tree.Children(arg).Any(n => Kind(n) is "ref" or "in" or "out") ||
+                value < 0 || !slots.TryAdd(slot, value))
+            {
+                facts.Add(BoundaryFact("query", query, definition ? "command_definition_arguments" : "dapper_overload"));
+                return -1;
+            }
         }
-        if (invalid) { facts.Add(BoundaryFact("query", producer, "command_definition_arguments")); return -1; }
-        if (!slots.TryGetValue("commandText", out int sql)) { facts.Add(BoundaryFact("query", producer, "command_text_slot")); return -1; }
+        if (!slots.TryGetValue(signature[0], out int sql)) { facts.Add(BoundaryFact("query", query, "command_text_slot")); return -1; }
+        if (slots.TryGetValue(signature[1], out int parameters) && Kind(parameters) != "null_literal")
+            captures["query_values"] = Capture(parameters);
+        if (slots.TryGetValue("commandType", out int commandType))
+        {
+            captures["query_command_type"] = Capture(commandType);
+            mode = ReadSqlMode(commandType);
+        }
+        else mode = SqlMode.Text;
+        if (mode == SqlMode.Text && captures.ContainsKey("query_values") && DapperNamesMatch(sql, parameters))
+            facts.Add(new("query_values", "query_structure", Capture(parameters).Location, MatchedSqlNames,
+                ["driver_and_overload_contract", "runtime_parameter_binding"]));
+        if (!definition) return -1;
         captures["query_text"] = Capture(sql);
-        if (slots.TryGetValue("parameters", out int parameters)) captures["query_values"] = Capture(parameters);
-        if (slots.TryGetValue("commandType", out int mode)) captures["query_command_type"] = Capture(mode);
-        bool fixedText = Kind(sql) is "string_literal" or "verbatim_string_literal" or "raw_string_literal";
         facts.Add(new("query", "query_structure", source.Locate(tree[sql].Start, tree[sql].End),
-            fixedText ? slots.ContainsKey("parameters") ? "fixed_text_with_values" : "fixed_text" : "nonliteral_text",
+            SqlStringLiteral(sql) ? captures.ContainsKey("query_values") ? "fixed_text_with_values" : "fixed_text" : "nonliteral_text",
             ["driver_and_overload_contract", "effective_command_type", "parameter_behavior", "data_access_policy"]));
         return sql;
     }

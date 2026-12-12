@@ -28,6 +28,22 @@ Structural queries use the managed parser and ast-grep matcher over UTF-8. Cross
 | Serialization and execution | Legacy formatter types and their project compatibility settings, typed System.Text.Json, request-selected XML serializer types, Json.NET settings, XML resolvers, process executable and arguments, PowerShell, CodeDOM, and supported standalone serializers. |
 | Destinations and controls | HTTP request destinations and dispatch, redirect controls, supported encoding, cookie and token configuration, CORS and proxies, identity, key derivation, encryption, and JWT signing. |
 
+For supported Dapper calls, `CommandDefinition` and ADO.NET commands, the scanner checks explicit command mode separately from command text and parameter values. When the name resolves to a single fixed string, the review inventory records `fixed_csharp_procedure_name_only` in `admission_audit.closed_operands`. Both Value and Comprehensive skip that selection question. The proof applies only to the name at that call. The procedure body, parameter use and access policy remain unassessed.
+
+The proof accepts literals and supported combinations of stable string bindings. A caller choosing between two different literals can still select a procedure, so that question remains open. Unknown explicit modes, reassigned names and appended text also remain open. ADO.NET mode binding checks direct initializers and adjacent assignments in the same block. See [SQL syntax coverage](scanning.md#sql-syntax-coverage) for the separate SQL file summary.
+
+For literal Dapper text and simple inline anonymous objects, `dapper_placeholder_names_match` records an exact, case-sensitive match between visible `@name` placeholders and supplied property names. A separate argument alone earns no match. Driver behavior and runtime binding still need evidence. A supported conditional or switch with identifier-shaped literal results can supply `fixed_identifier_choices`. Confirm each choice against the application's approved mapping and caller permissions. Neither observation closes a review. See [SQL review evidence](review-cli.md#sql-review-evidence).
+
+### Razor output reviews
+
+Each `@Html.Raw` review uses the control linked to that output ID, expression and source range. Nearby controls remain visible in source excerpts. The review checks the exact output context, including attribute quoting, URL policy, JavaScript strings, template literals and JSON embedded in scripts. An observed encoder or serializer still requires verification of its identity, options and final use.
+
+In HTML text, a complete expression made of ordinary or verbatim string literals, parentheses and string concatenation can close the fixed-value question in both queues. The inventory records `fixed_razor_string_expression` in `admission_audit.closed_operands` for these compositions. Plain literals remain validation evidence. An expression containing a model value stays open even when it begins and ends with quotes.
+
+`review-inventory-list --group-by implementation` keeps separate review IDs. Within one view, repeated direct `Model.Property` reads with a simple `@model` declaration can share a navigation group for the same output context. When the model and property declarations match uniquely, the renderer reuses their source facts within the review batch. Check each use separately. These facts establish neither a runtime storage path nor an encoding guarantee.
+
+### Interpreting C# evidence
+
 Inspect a path's recorded steps before relying on a `protected` label. An encoder can be associated with the same input elsewhere in the method. Paths through supported service and repository calls cite each call site and receiving parameter. Paths with branch-dependent evidence or unresolved bindings carry uncertainty. Parse recovery can report intact code while the coverage row stays `parse_failed`. C# review bundles can include routes, authorization settings, helpers and call sites, scoped project imports, and Razor model assignments or retrieval code. [C# and Razor audit](https://github.com/dotnetarium/appsectarium/blob/main/docs/dotnet-parity-audit.md)
 
 ## Ruby and Rails

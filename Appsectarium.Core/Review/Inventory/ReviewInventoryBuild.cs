@@ -10,19 +10,21 @@ internal static partial class ReviewBundles
     private static readonly string[] AdmissionDispositions = ["path_owned", "observation_admitted", "safely_suppressed", "duplicate_superseded", "inventory_only", "context_only", "excluded_review_material", "unclassified"];
 
     public static JsonObject CreateInventory(string root, string output, bool material, ChangeRequest? changes, string? key, string? sourceKey,
-        out TimeSpan scanTime, ScanProfile? timing = null, string? syntaxCachePath = null)
+        out TimeSpan scanTime, ScanProfile? timing = null, string? syntaxCachePath = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         root = BoundRoot(root);
         var syntax = CsharpSyntaxCache.Open(root, syntaxCachePath);
-        var cache = InitialInventory(root, material, changes, key, sourceKey, out scanTime, timing: timing, syntax: syntax);
-        WriteNewInventory(output, root, cache, InventoryFingerprint(cache), allowExisting: true);
+        var cache = InitialInventory(root, material, changes, key, sourceKey, out scanTime, timing: timing, syntax: syntax, csharpHops: csharpHops);
+        string fingerprint;
+        using (timing?.Measure("inventory_fingerprint")) fingerprint = InventoryFingerprint(cache);
+        using (timing?.Measure("inventory_write")) WriteNewInventory(output, root, cache, fingerprint, allowExisting: true);
         var receipt = new JsonObject { ["overview"] = Path.Combine(output, "overview.json"), ["inventory"] = Path.Combine(output, "inventory.json"), ["review_count"] = cache["entries"]!.AsArray().Count };
         if (syntax != null) receipt["syntax_cache"] = syntax.Summary();
         return receipt;
     }
 
     private static JsonObject InitialInventory(string root, bool material, ChangeRequest? changes, string? key, string? sourceKey,
-        out TimeSpan scanTime, ReviewJobInputs? job = null, ScanProfile? timing = null, CsharpSyntaxCache? syntax = null)
+        out TimeSpan scanTime, ReviewJobInputs? job = null, ScanProfile? timing = null, CsharpSyntaxCache? syntax = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         var repository = new Repository(root);
         if (job == null && key == null && sourceKey == null && changes == null && Directory.Exists(root))
@@ -33,15 +35,16 @@ internal static partial class ReviewBundles
             if (!git) key = "mehscan-local-folder:v1:" + Digest(root);
         }
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var scan = ScanReport.Read(repository, false, Math.Min(32, Environment.ProcessorCount), changes, timing, includeReviewQuestions: true, csharpSyntax: syntax);
+        var scan = ScanReport.Read(repository, false, Math.Min(32, Environment.ProcessorCount), changes, timing, includeReviewQuestions: true, csharpSyntax: syntax, csharpHops: csharpHops);
         scanTime = System.Diagnostics.Stopwatch.GetElapsedTime(started);
         job?.Profile?.Finish("scan");
         scan["root"] = root;
-        scan = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(scan, OutputContext.Default.JsonObject), "ScanResult");
+        using (timing?.Measure("inventory_normalize_scan"))
+            scan = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(scan, OutputContext.Default.JsonObject), "ScanResult");
         var files = repository.Discover().ToDictionary(f => f.Relative);
         var catalog = SourceCatalog(root, files.Values, key, sourceKey, out var fingerprint);
         var cache = new JsonObject { ["identity_catalog"] = catalog, ["schema_version"] = "38", ["portable_input_fingerprint"] = true,
-            ["source_fingerprint"] = fingerprint, ["include_review_material"] = material, ["scan"] = scan };
+            ["source_fingerprint"] = fingerprint, ["include_review_material"] = material };
         if (CatalogPack.Current.Revision != CatalogPack.LegacyRevision) cache["rule_catalog_revision"] = CatalogPack.Current.Revision;
         var languages = scan["coverage"]!["languages"]!;
         if (HasAnalyzedLanguage(languages["rust"]))
@@ -51,8 +54,13 @@ internal static partial class ReviewBundles
         if (languages["cpp"] != null)
             cache["cpp_effect_revision"] = NativeEvidence.ReviewRevision;
         job?.Profile?.Finish("source_load");
-        BuildReviewEntries(files, scan, catalog, cache, material, job);
-        return FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject));
+        using (timing?.Measure("inventory_entries"))
+            BuildReviewEntries(files, scan, catalog, cache, material, job);
+        using (timing?.Measure("inventory_normalize_cache"))
+            cache = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject), "InitialInventoryFields");
+        // The scan has already passed the contract. Enrichment fields follow it only on subsequent updates.
+        cache["scan"] = scan;
+        return cache;
     }
 
     private static string EvidencePath(JsonNode e) => Str(e["location"]!["path"])!;
@@ -183,6 +191,7 @@ internal static partial class ReviewBundles
                 string path = EvidencePath(anchor);
                 bool exactQuerySite = Str(anchor["capability"]) == "database_query" &&
                     (files[path].Language is AstGrep.Language.Java or AstGrep.Language.Kotlin or AstGrep.Language.Python or AstGrep.Language.Php or AstGrep.Language.Go or AstGrep.Language.Rust or AstGrep.Language.C or AstGrep.Language.Cpp || Tagged(anchor, CsharpDocument.SqlOperandResearchTag) ||
+                     CsharpCommandTarget(anchor) ||
                      Tagged(anchor, JavaScriptDocument.SdkQueryResearchTag) && Words(anchor, "cwe_candidates").SequenceEqual(["CWE-89"]));
                 bool duplicate = covered || (sink && CoveredByPath(anchor, pathSinks[path], exactQuerySite)) || Superseded(anchor, local);
                 bool suppressed = duplicate || FixedOperand(anchor) || FixedJavaScriptOperand(anchor) || (Str(anchor["rule_id"]) == "csharp-cookie-httponly-flag" && CaptureText(anchor, "http_only") == "true");

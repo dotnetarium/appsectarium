@@ -29,6 +29,34 @@ internal static class Razor
     public static readonly string[] RuleIds = [.. Outputs.Values.SelectMany(r => new[] { r.Sink, r.Literal }),
         .. Controls.Values, JsonControl, Markup, LiteralMarkup];
 
+    internal const string FixedTextProof = "fixed_razor_string_expression";
+    internal static RazorPosition? PositionFor(string? rule)
+    {
+        if (rule?.StartsWith(Prefix, StringComparison.Ordinal) == true)
+            foreach (var (position, rules) in Outputs)
+                if (rules.Sink == rule) return position;
+        return null;
+    }
+
+    internal static bool Compatible(RazorPosition position, string rule) =>
+        rule == JsonControl ? position == ScriptCode : Controls.Any(c => c.Key.Item1 == position && c.Value == rule);
+
+    private static OperandFact[] OutputFacts(TemplateDocument doc, Slice argument, RazorContext output,
+        string expression, bool fixedText, string? encoder, string? serializer, string? model)
+    {
+        var site = doc.Locate(argument);
+        List<OperandFact> facts = [new("html", "output_context", site, output.Detail, ["verify_render_context"])];
+        if (fixedText)
+            facts.Add(new("html", "operand_boundary", site, expression, [FixedTextProof]));
+        else if ((serializer ?? encoder) is {} helper)
+            facts.Add(new("html", "encoding_call", site, $"{helper}:{expression[..expression.IndexOf('(')].Trim()}:{output.Detail}",
+                ["callable_identity", "options", "final_transformation"]));
+        else if (model != null && expression.StartsWith("Model.", StringComparison.Ordinal) && expression.Length > 6 &&
+            expression[6..].All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            facts.Add(new("html", "local_operand_origin", site, model + expression[5..], ["model_binding", "writer_identity"]));
+        return [.. facts];
+    }
+
     public static void Collect(TemplateDocument doc)
     {
         RazorBindings? bindings = null;
@@ -56,26 +84,34 @@ internal static class Razor
                 consumed = close + 1;
                 string expression = doc.Value(argument);
                 var output = context.At(start);
-                bool literal = Literal(expression.Trim());
-                var binding = !literal && expression.Contains('(')
-                    ? (bindings ??= new(doc.Text)).Identify(expression, !markup && output.Position == ScriptCode)
-                    : default;
-                var tags = Tags(output, literal, binding.Encoder);
+                bool single = false;
+                bool fixedStrings = !markup && RazorBindings.FixedStrings(expression, out single);
+                bool literal = markup ? Literal(expression.Trim()) : fixedStrings && single;
+                bool fixedText = fixedStrings && !single && output.Position == Text;
+                var binding = !literal && !fixedText && expression.Contains('(')
+                    ? (bindings ??= new(doc.Text)).Identify(expression, !markup && output.Position == ScriptCode) : default;
+                if (!markup && expression.StartsWith("Model.", StringComparison.Ordinal)) bindings ??= new(doc.Text);
+                var tags = Tags(output, literal || fixedText, binding.Encoder);
                 if (markup) tags.Add("blazor-markupstring");
                 var rules = Outputs[output.Position];
                 string rule = (markup, literal) switch { (true, true) => LiteralMarkup, (true, false) => Markup,
                     (false, true) => rules.Literal, _ => rules.Sink };
                 var range = new Slice(start, consumed);
                 string engine = !markup && output.Position == Text ? "mehscan razor-escape-hatch 1" : "mehscan razor-escape-hatch 2";
-                var sink = doc.Add(range, argument, rule, literal ? "validation" : "sink", "html_output", "html", tags, engine);
+                var facts = markup || literal ? null : OutputFacts(doc, argument, output, expression, fixedText, binding.Encoder, binding.Serializer, bindings?.DeclaredModel);
+                var sink = doc.Add(range, argument, rule, literal ? "validation" : "sink", "html_output", "html", tags, engine, facts: facts);
                 if (markup || literal) continue;
                 if (binding.Encoder is {} encoder && Controls.TryGetValue((output.Position, encoder), out var control))
                 {
-                    List<string> evidenceTags = output.Position != Url ? ["context-matched-encoder"] :
-                        [encoder == "html" ? "attribute-encoding-control-present" : "url-component-encoding-only",
-                            "url-scheme-validation-unresolved"];
-                    evidenceTags.AddRange(["aspnet-core", "razor", output.Tag, "encoder:" + encoder,
-                        output.Position == Url ? "recommendation:review-url-policy" : "recommendation:control-present"]);
+                    List<string> evidenceTags = output.Position switch
+                    {
+                        Url => [encoder == "html" ? "attribute-encoding-control-present" : "url-component-encoding-only",
+                            "url-scheme-validation-unresolved", "recommendation:review-url-policy"],
+                        HtmlAttribute when output.Delimiter == default => ["encoding-context-unresolved", "recommendation:review-output-context"],
+                        ScriptString when output.Delimiter == '`' => ["encoding-context-unresolved", "recommendation:review-output-context"],
+                        _ => ["context-matched-encoder", "recommendation:control-present"]
+                    };
+                    evidenceTags.AddRange(["aspnet-core", "razor", output.Tag, "encoder:" + encoder]);
                     doc.Add(range, argument, control, "validation", "html_encoding", "encoded_value", evidenceTags,
                         "mehscan razor-escape-hatch 2", [sink.Id]);
                 }
@@ -106,7 +142,11 @@ internal static class Razor
         List<string> tags = ["aspnet-core", "razor", "explicit-raw-html",
             literal ? "trusted-literal" : "stored-content-provenance-unresolved",
             literal ? "recommendation:control-present" : "recommendation:review-data-provenance"];
-        if (ctx.Position == Text) return tags;
+        if (ctx.Position == Text)
+        {
+            if (encoder != null && encoder != "html") tags.Add("wrong-context-encoder:" + encoder);
+            return tags;
+        }
         tags.Add(ctx.Tag);
         if (ctx.Attribute != null) tags.Add("attribute:" + ctx.Attribute);
         if (literal) return tags;

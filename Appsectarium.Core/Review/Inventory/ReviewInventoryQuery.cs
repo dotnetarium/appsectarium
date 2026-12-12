@@ -46,7 +46,7 @@ internal static partial class ReviewBundles
         string selection = query.Selection ?? "all";
         if (selection is not ("all" or "value" or "comprehensive" or "excluded" or "deferred")) throw new ArgumentException("Invalid --selection");
         string? grouping = query.Grouping, operand = query.OperandKind;
-        if (grouping is not (null or "contract" or "implementation")) throw new ArgumentException("Invalid --group-by");
+        if (grouping is not (null or "contract" or "implementation" or "handoff")) throw new ArgumentException("Invalid --group-by");
         if (operand is not (null or "fixed_code_relative_path" or "fixed_filesystem_path" or "temporary_filesystem_path" or
             "immutable_filesystem_operand" or "encoded_html_operand" or "shared_outbound_destination" or "shared_filesystem_producer" or
             "configured_root_path" or "repository_code_target" or "output_context" or "encoding_call" or "local_operand_origin" or
@@ -97,6 +97,7 @@ internal static partial class ReviewBundles
             var report = grouping switch
             {
                 "contract" => ContractQueue(matched, inventory, offset, limit),
+                "handoff" => HandoffQueue(directory, matched, inventory, offset, limit),
                 "implementation" => ImplementationQueue(matched, inventory, offset, limit),
                 _ => new JsonObject
                 {
@@ -184,13 +185,75 @@ internal static partial class ReviewBundles
         return found;
     }
 
+    // Group only for navigation, after scope, queue and ledger filtering. Every route keeps
+    // its own review ID, binding, evidence and verdict, including the representative.
+    private static JsonObject HandoffQueue(string directory, List<JsonObject> entries, JsonObject inventory, ulong offset, int limit)
+    {
+        var cache = Reporting.FindingContract.ReadInventory(Read(Path.Combine(directory, "scan-cache.json")));
+        Require(InventoryFingerprint(cache) == Str(inventory["input_fingerprint"]), "Inventory summary does not match cache");
+        var scan = cache["scan"]!;
+        var sources = Objects(scan["evidence"]).Where(e => Str(e["rule_id"]) == CsharpDocument.Forwarded)
+            .ToDictionary(e => Str(e["id"])!);
+        var keys = new Dictionary<string, (string Key, JsonNode Origin, JsonNode Target, int Hops)>(StringComparer.Ordinal);
+        foreach (var path in Objects(scan["security_paths"]))
+        {
+            if (Str(path["state"]) != "propagated" || !sources.TryGetValue(Str(path["source_evidence_id"])!, out var source) ||
+                source["captures"] is not JsonObject captures || captures["controller_source"]?["location"] is not {} origin ||
+                captures["parameter"]?["location"] is not {} target) continue;
+
+            // Match the exact input, receiving parameter and operation. Preserve the order
+            // of member projections and intermediate parameter names across the chain.
+            var shape = new JsonArray(Copy(origin), Copy(target), Copy(path["sink_evidence_id"]), Copy(path["uncertainty_reasons"]));
+            int hops = 0;
+            while (captures.ContainsKey(CsharpDocument.HandoffRole(hops) + "_call"))
+            {
+                string role = CsharpDocument.HandoffRole(hops++);
+                shape.Add(Copy(captures[role + "_parameter"]?["text"]));
+                shape.Add(Copy(captures[role + "_member"]?["text"]));
+            }
+            if (hops > 0)
+                keys["review-" + Str(path["id"])![5..]] = (shape.ToJsonString(), origin, target, hops);
+        }
+
+        string Id(JsonObject e) => Str(e["review_id"])!;
+        var groups = entries.GroupBy(e => keys.TryGetValue(Id(e), out var match) ? match.Key : Id(e))
+            .Select(g => g.OrderBy(Id, StringComparer.Ordinal).ToArray())
+            .OrderByDescending(g => g.Length).ThenBy(g => Id(g[0]), StringComparer.Ordinal).ToList();
+        var page = Page(groups, offset, limit).Select(group =>
+        {
+            var first = group[0];
+            var row = Pick(first, "path", "line", "symbol", "capability", "cwe_candidates", "evidence_strength");
+            if (keys.TryGetValue(Id(first), out var match))
+            {
+                row["input_location"] = Copy(match.Origin);
+                row["parameter_location"] = Copy(match.Target);
+                row["hops"] = match.Hops;
+            }
+            row["grouping_basis"] = group.Length > 1 ? "csharp_input_to_operation" : "individual_review";
+            row["verified"] = false;
+            row["representative_review_id"] = Id(first);
+            row["review_count"] = group.Length;
+            row["review_ids"] = JsonStrings(group.Select(Id));
+            return row;
+        });
+        var report = Queue(page, groups.Count, inventory, entries.Count, offset);
+        report["grouping"] = "handoff";
+        report["group_count"] = groups.Count;
+        return report;
+    }
+
     private static JsonObject ImplementationQueue(List<JsonObject> entries, JsonObject inventory, ulong offset, int limit)
     {
         var order = ChangedSnapshot.PathOrder;
+        // Group repeated direct model reads within a view for navigation only. An unknown
+        // producer stays site-specific even when the view and output rule match.
+        static (string?, string?) RazorGroup(JsonObject e) =>
+            Razor.PositionFor(Str(e["rule_id"])) == null ? default :
+            (RazorFact(e, "output_context"), RazorFact(e, "local_operand_origin") ?? Str(e["review_id"]));
         var groups = entries.Select(e => (Entry: e, Loc: OperationLocation(e))).GroupBy(row =>
             (Path: Str(row.Entry["path"]), Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
              Start: Num(row.Loc?["start"]?["byte_offset"]), End: Num(row.Loc?["end"]?["byte_offset"]),
-             Capability: Str(row.Entry["capability"]), Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
+             Razor: RazorGroup(row.Entry), Capability: Str(row.Entry["capability"]), Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
             .Select(group => group.OrderBy(row => Num(row.Entry["line"]))
                 .ThenBy(row => Str(row.Entry["review_id"]) ?? "", order).ToArray())
             .OrderByDescending(rows => rows.Length).ThenBy(rows => Str(rows[0].Entry["path"]) ?? "", order)

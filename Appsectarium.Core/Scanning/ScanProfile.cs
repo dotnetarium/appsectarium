@@ -22,6 +22,11 @@ internal sealed class ScanProfile
     internal Interval Measure(string phase) => new(this, phase);
     private void Add(string phase, long ticks) => elapsed.AddOrUpdate(phase, ticks, (_, prior) => prior + ticks);
     internal void Count(string field, int n) => counts.AddOrUpdate(field, n, (_, prior) => prior + n);
+    // Resolution runs once, after the parallel file pass. Count a shared call once per reason.
+    private readonly HashSet<(Location Call, int Argument, string Reason)> handoffStops = [];
+    internal void HandoffStop(CsharpDocument.HandoffCall call, string reason) =>
+        handoffStops.Add((call.Call, call.Argument, reason));
+
     private bool hasParsedInputs;
     internal void SelectWorkers(int jobs, SourceFile[] files)
     {
@@ -52,6 +57,24 @@ internal sealed class ScanProfile
             analysis[name] = counts.GetValueOrDefault(name);
         }
         scan["file_analysis"] = analysis;
+        if (handoffStops.Count > 0)
+        {
+            var stops = new JsonObject();
+            foreach (var group in handoffStops.GroupBy(s => s.Reason).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var examples = new JsonArray();
+                foreach (var site in group.OrderBy(s => s.Call.Path, StringComparer.Ordinal)
+                    .ThenBy(s => s.Call.Start.ByteOffset).ThenBy(s => s.Argument).Take(3))
+                    examples.Add((JsonNode)new JsonObject { ["path"] = site.Call.Path, ["line"] = site.Call.Start.Line,
+                        ["column"] = site.Call.Start.Column, ["argument"] = site.Argument + 1 });
+                stops[group.Key] = new JsonObject { ["count"] = group.Count(), ["examples"] = examples };
+            }
+            scan["csharp_handoff_stops"] = stops;
+        }
+        var inventory = new JsonObject();
+        foreach (string name in new[] { "normalize_scan", "entries", "normalize_cache", "fingerprint", "write" })
+            if (elapsed.ContainsKey("inventory_" + name)) inventory[name] = Micros("inventory_" + name);
+        if (inventory.Count > 0) scan["inventory_microseconds"] = inventory;
         return scan;
     }
 }

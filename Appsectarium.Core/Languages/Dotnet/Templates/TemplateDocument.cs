@@ -82,17 +82,18 @@ internal sealed class TemplateDocument
         }
     }
 
+    internal Location Locate(Slice range) => new(Path, Position(range.Start), Position(range.End));
+
     public DotnetEvidence Add(Slice range, Slice argument, string rule, string kind, string capability, string role,
-        List<string> tags, string engine, string[]? related = null)
+        List<string> tags, string engine, string[]? related = null, OperandFact[]? facts = null)
     {
-        var location = new Location(Path, Position(range.Start), Position(range.End));
-        var capture = new SourceMatch(Value(argument), new(Path, Position(argument.Start), Position(argument.End)));
+        var location = Locate(range);
+        var capture = new SourceMatch(Value(argument), Locate(argument));
         string id = EvidenceId.For(Path, rule, location.Start.ByteOffset, location.End.ByteOffset);
-        string value = capture.Text.Trim().TrimStart('@');
-        if (kind == "sink" && tags.Contains("explicit-raw-html") && !(value.StartsWith('"') && value.EndsWith('"')))
+        if (kind == "sink" && tags.Contains("explicit-raw-html") && !tags.Contains("trusted-literal"))
             tags.Add("review-origin:decision-critical");
         var item = new DotnetEvidence(id, rule, kind, capability, location, Symbol, new() { [role] = capture },
-            ["CWE-79"], [.. tags], "high", new("textual", engine, 1), Unknown, related);
+            ["CWE-79"], [.. tags], "high", new("textual", engine, 1), facts == null ? Unknown : Unknown with { OperandFacts = facts }, related);
         Evidence.Add(item);
         return item;
     }

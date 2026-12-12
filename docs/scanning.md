@@ -45,6 +45,17 @@ Read the coverage rows to see which files were analyzed, skipped, unreadable, or
 
 For a reproducible handoff, save the JSON report, source revision or snapshot, and exact scan command. Record the scanner version with `appsectarium --version` and the catalog revision and digest with `appsectarium catalog info`. Change and file-list reports also record their scope and changed-content fingerprint.
 
+### SQL syntax coverage
+
+For eligible `.sql` files, `scan --format json` reports two sets of lexical counts. Review inventories copy both to `overview.json`. Test and migration directories are excluded by default. Use `--include-tests` to include them.
+
+- `coverage.tsql_syntax` retains the file totals across all dialects and counts T-SQL execution forms, including named and variable calls, parenthesized batches, `sp_executesql` and unclassified calls.
+- `coverage.sql_syntax` counts routine declarations, `CALL`, `EXECUTE IMMEDIATE`, `EXECUTE … USING` and `PREPARE … FROM`. An initial qualified name such as `dbo.ListTitles;` counts only as a possible implicit call. A bare `EXECUTE name` without dialect evidence is ambiguous.
+
+File classification uses syntax clues and filename suffixes such as `.tsql.sql`, `.pgsql.sql`, `.mysql.sql` and `.oracle.sql`. Check `mixed_files` and `undetermined_files` before interpreting the totals. Counts skip comments and quoted content, with a bounded pass over dollar-quoted PL/pgSQL routine bodies. The `USING` check looks ahead up to 64 tokens. `unsupported_forms` counts recognized gaps such as unhandled routine languages. Other syntax may go unrecognized.
+
+The file limit is 2 MiB of UTF-8 text. Check `files_skipped` for unreadable or unsupported inputs. Unterminated quotes or block comments contribute partial counts and increment `incomplete_files`. A zero count cannot establish that a behavior is absent. Execution syntax alone establishes neither parameter binding nor a security verdict. See [SQL review evidence](review-cli.md#sql-review-evidence) for the separate assessment.
+
 ## Look up specific evidence
 
 ```sh

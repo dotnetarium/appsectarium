@@ -21,17 +21,17 @@ internal static partial class ReviewBundles
         internal ReviewBuildProfile? Profile;
     }
 
-    public static JsonObject BuildJobs(string root, int limit, int offset, int context, bool material, string? key, string? sourceKey, bool tasks) =>
-        BuildJobs(root, limit, offset, context, material, key, sourceKey, tasks, out _);
+    public static JsonObject BuildJobs(string root, int limit, int offset, int context, bool material, string? key, string? sourceKey, bool tasks, int csharpHops = CsharpScanner.DefaultHops) =>
+        BuildJobs(root, limit, offset, context, material, key, sourceKey, tasks, out _, csharpHops: csharpHops);
 
-    private static JsonObject BuildJobs(string root, int? limit, int offset, int context, bool material, string? key, string? sourceKey, bool tasks, out string sourceFingerprint, JobSelection? selection = null, ReviewBuildProfile? profile = null)
+    private static JsonObject BuildJobs(string root, int? limit, int offset, int context, bool material, string? key, string? sourceKey, bool tasks, out string sourceFingerprint, JobSelection? selection = null, ReviewBuildProfile? profile = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         Require((limit is null or >= 1 and <= 100) && context is >= 0 and <= 100 && offset >= 0, "Review limit must be 1–100, context 0–100, and offset nonnegative");
         root = BoundRoot(root);
         ValidateRepositoryKeys(key, sourceKey);
         var inputs = new ReviewJobInputs { Root = root, Profile = profile };
         JsonObject cache;
-        if (selection == null) cache = InitialInventory(root, material, null, null, null, out _, inputs);
+        if (selection == null) cache = InitialInventory(root, material, null, null, null, out _, inputs, csharpHops: csharpHops);
         else
         {
             material = Flag(selection.Cache["include_review_material"]);
