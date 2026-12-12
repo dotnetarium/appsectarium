@@ -66,6 +66,7 @@ internal static partial class Program
                     "target": {"type": "string", "description": "Git target revision matching the clean checkout's HEAD."},
                     "merge_base": {"type": "boolean", "default": false},
                     "diff_mode": {"type": "string", "enum": ["full", "impact", "files"]},
+                    "csharp_hops": {"type": "integer", "minimum": 2, "maximum": 7, "default": 3, "description": "Maximum C# calls followed per input. Deeper scans can produce many more reviews."},
                     "include_tests": {"type": "boolean", "default": false}
                   },
                   "additionalProperties": false
@@ -75,7 +76,8 @@ internal static partial class Program
                     var repo = new Repository(root);
                     var changes = ChangeRequest.Read(repo, args.Text("changed_from"), null, args.Text("target"),
                         args.Flag("merge_base"), args.Text("diff_mode"), "full");
-                    var scan = ScanReport.Read(repo, args.Flag("include_tests"), Math.Min(32, Environment.ProcessorCount), changes);
+                    var scan = ScanReport.Read(repo, args.Flag("include_tests"), Math.Min(32, Environment.ProcessorCount), changes,
+                        csharpHops: args.PositiveInteger("csharp_hops", CsharpScanner.DefaultHops));
                     return JsonSerializer.SerializeToElement(ScanCandidates.Build(scan), OutputContext.Default.JsonObject);
                 }),
             new LocalMcpTool("source_excerpt", "Read a bounded line range from a repository-relative source path.",
@@ -93,7 +95,7 @@ internal static partial class Program
                 """, args =>
                 {
                     var excerpt = Queries.Source(new Repository(root), args.Text("path") ?? throw new ArgumentException("Expected path"),
-                        args.Line("start_line"), args.Line("end_line"));
+                        args.PositiveInteger("start_line"), args.PositiveInteger("end_line"));
                     return JsonSerializer.SerializeToElement(excerpt, OutputContext.Default.QuerySourceMatch);
                 })
         };
@@ -204,8 +206,11 @@ internal static partial class Program
             };
         }
 
-        public int Line(string key) =>
-            values.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var line) && line > 0
-            ? line : throw new ArgumentException($"Expected a positive integer for {key}");
+        public int PositiveInteger(string key, int? fallback = null)
+        {
+            if (!values.TryGetValue(key, out var value) && fallback.HasValue) return fallback.Value;
+            return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number > 0
+                ? number : throw new ArgumentException($"Expected a positive integer for {key}");
+        }
     }
 }

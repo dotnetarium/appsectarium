@@ -389,6 +389,58 @@ public sealed class CsharpHandoffTests
     }
 
     [Fact]
+    public void HopLimitIsLocalToTheScanAndKeepsShorterPathsStable()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(Layer1 first) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) => first.Run(label);
+            }
+            """);
+        for (int i = 1; i <= 8; i++)
+        {
+            string next = i < 8 ? $", Layer{i + 1} next" : "";
+            string call = i < 8 ? "next.Run(label);" : "";
+            repo.Write($"Layer{i}.cs", $$"""
+                using Microsoft.Extensions.Logging;
+                public class Layer{{i}}(ILogger<Layer{{i}}> logger{{next}}) {
+                    public void Run(string label) { logger.LogWarning(label); {{call}} }
+                }
+                """);
+        }
+        var baseline = repo.Evidence().SecurityPaths!;
+        Assert.Equal(3, baseline.Length);
+        string[] depths = ["two", "three", "four", "five", "six", "seven"];
+        for (int hops = 2; hops <= 7; hops++)
+        {
+            var paths = Scanner.Evidence(repo.Repository, false, 2, null, csharpHops: hops).SecurityPaths!;
+            Assert.Equal(hops, paths.Length);
+            Assert.Contains(paths, p => p.UncertaintyReasons!.Contains(depths[hops - 2] + "_formal_parameter_hops"));
+            Assert.Equal(Math.Min(hops, 3), paths.Select(p => p.Id).Intersect(baseline.Select(p => p.Id)).Count());
+        }
+        Assert.Equal(3, repo.Evidence().SecurityPaths!.Length);
+        foreach (int hops in new[] { 1, 8 })
+            Assert.Throws<ArgumentException>(() => Scanner.Evidence(repo.Repository, false, 1, null, csharpHops: hops));
+    }
+
+    [Fact]
+    public void InventoryRetainsCustomDepthWithSharedSyntaxCache()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("Example.cs", "class Example {}");
+        var syntax = Path.Combine(output.Root, "syntax");
+        foreach (int hops in new[] { 7, 3, 2 })
+        {
+            string inventory = Path.Combine(output.Root, $"inventory-{hops}");
+            ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _, syntaxCachePath: syntax, csharpHops: hops);
+            var scan = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "scan-cache.json")))!["scan"]!;
+            Assert.Equal(hops == 3 ? (int?)null : hops, (int?)scan["coverage"]!["csharp_hops"]);
+        }
+    }
+
+    [Fact]
     public void GroupsRepeatedSitesAcrossThreeCallsAndStopsAtCycles()
     {
         using var repo = new TestRepository();

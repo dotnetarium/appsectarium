@@ -2,9 +2,7 @@ namespace Appsectarium;
 
 internal sealed partial class CsharpDocument
 {
-    private const int MaxHops = 3;
-
-    public static ILookup<int, Handoff> ResolveHandoffs(IEnumerable<HandoffFile> catalogs)
+    public static ILookup<int, Handoff> ResolveHandoffs(IEnumerable<HandoffFile> catalogs, int maxHops)
     {
         var files = catalogs.ToArray();
         var calls = files.SelectMany(f => f.Calls).ToArray();
@@ -38,7 +36,7 @@ internal sealed partial class CsharpDocument
                 if (edge.Target == edge.Primary.Caller || prefix.Any(step => step.Primary.Caller == edge.Target)) continue;
                 HandoffStep[] path = [.. prefix, edge];
                 found.Add(new(path));
-                if (path.Length >= MaxHops) continue;
+                if (path.Length >= maxHops) continue;
                 var key = (edge.Target, edge.Index);
                 if (!cache.TryGetValue(key, out var next)) cache.Add(key, next = Edges(forwards[key]));
                 Visit(next, path);

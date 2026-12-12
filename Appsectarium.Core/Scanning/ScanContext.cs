@@ -1,7 +1,7 @@
 namespace Appsectarium;
 
 internal sealed class ScanContext(List<SourceFile> discovered, ImpactScope? scope, int jobs, bool includeTests, ScanProfile? profile,
-    bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null)
+    bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null, int csharpHops = CsharpScanner.DefaultHops)
 {
     public List<SourceFile> Discovered => discovered;
     public bool IncludeReviewQuestions => includeReviewQuestions;
@@ -9,6 +9,7 @@ internal sealed class ScanContext(List<SourceFile> discovered, ImpactScope? scop
     public bool IsImpactScan => scope?.ResultPolicy == "impact_scope";
     internal IEnumerable<string> ImpactChanges => IsImpactScan ? scope!.ChangedFiles.Select(f => f.Path) : [];
     public ScanProfile? Profile => profile;
+    internal int CsharpHops { get; } = CsharpScanner.ValidateHops(csharpHops);
     internal CsharpSyntaxCache? CsharpSyntax => csharpSyntax;
     internal JavaProject? JavaTypes { get; set; }
     public ParallelOptions Workers { get; } = new() { MaxDegreeOfParallelism = jobs };

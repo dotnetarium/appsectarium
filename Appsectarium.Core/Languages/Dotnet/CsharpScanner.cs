@@ -5,6 +5,11 @@ namespace Appsectarium;
 
 internal static class CsharpScanner
 {
+    internal const int DefaultHops = 3;
+
+    internal static int ValidateHops(int hops) => hops is >= 2 and <= 7 ? hops :
+        throw new ArgumentException("C# handoff depth must be an integer from 2 to 7");
+
     private const string SourceDirectory = "Appsectarium.Core/Languages/Dotnet/";
     private static readonly (string File, string[] Rules)[] RuleOwners =
     [
@@ -119,7 +124,7 @@ internal static class CsharpScanner
             using (context.Profile?.Measure("csharp_model_context"))
                 foreach (var model in models) if (model != null) projectModel.Merge(model);
         }
-        var forwarded = handoffs == null ? null : CsharpDocument.ResolveHandoffs(handoffs.OfType<CsharpDocument.HandoffFile>());
+        var forwarded = handoffs == null ? null : CsharpDocument.ResolveHandoffs(handoffs.OfType<CsharpDocument.HandoffFile>(), context.CsharpHops);
         // Impact selection initially knows only directories and imports. Include the bounded
         // downstream targets of changed callers once their contracts have been resolved.
         if (selected != null && forwarded != null)

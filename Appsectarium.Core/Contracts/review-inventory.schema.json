@@ -37,6 +37,7 @@
           "x-omit-default": true
         },
         "files": {"type": "array", "items": {"$ref": "#/$defs/FileCoverage"}},
+        "csharp_hops": {"type": "integer", "minimum": 2, "maximum": 7, "default": 3, "x-omit-default": true},
         "tsql_syntax": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}, "default": {}, "x-omit-default": true},
         "sql_syntax": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}, "default": {}, "x-omit-default": true},
         "source_configurations": {"type": "object", "additionalProperties": {"$ref": "#/$defs/SourceConfiguration"}, "default": {}, "x-omit-default": true},

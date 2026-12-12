@@ -305,7 +305,7 @@ internal sealed partial class CsharpDocument
     }
 
     private static string HandoffRole(int index) => index switch { 0 => "controller", 1 => "service", _ => $"service{index}" };
-    private static readonly string[] HopNames = ["single", "two", "three", "four", "five"];
+    private static readonly string[] HopNames = ["single", "two", "three", "four", "five", "six", "seven"];
 
     private static string HandoffReason(Dictionary<string, SourceMatch> captures)
     {

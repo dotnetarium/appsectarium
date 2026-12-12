@@ -334,6 +334,16 @@ def check(scanner, root):
 
     def first_session(send, _):
         check_tools(send, expected)
+        for hops in (2, 7):
+            result = call_tool(send, "scan_candidates", {"csharp_hops": hops})
+            assert result["coverage"]["csharp_hops"] == hops
+            assert result == cli("scan", source, "--format", "candidates", "--csharp-hops", hops)
+        for hops in (1, 8, "4", 2.5):
+            invalid = send("tools/call", {"name": "scan_candidates", "arguments": {"csharp_hops": hops}})
+            assert invalid.get("isError") is True, invalid
+        for hops in (1, 8, "x", 2.5):
+            assert run_cli("scan", source, "--csharp-hops", hops).returncode == 2
+        assert call_tool(send, "scan_candidates", {}) == cli("scan", source, "--format", "candidates")
         value = cli("state", "plan-template", *bound, *runtime, "--policy", "value")
         recorded = cli("state", "plan", *owned, "--input", save("value.json", value), *runtime,
                        "--operation-key", "initial-plan")

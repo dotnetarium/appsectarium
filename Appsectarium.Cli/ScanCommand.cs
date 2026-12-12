@@ -8,12 +8,15 @@ internal static partial class Program
         var format = options.GetValueOrDefault("--format", "text");
         if (format is not ("text" or "matches" or "matches-text" or "evidence" or "json" or "candidates" or "sarif" or "sarif-candidates")) throw new ArgumentException("Unknown scan format: " + format);
         bool includeTests = options.ContainsKey("--include-tests");
+        if (format is "matches" or "matches-text" && options.ContainsKey("--csharp-hops"))
+            throw new ArgumentException("--csharp-hops requires a scan with value tracking");
+        int hops = ReadCsharpHops(options);
         int jobs = ReadPositiveNumber(options, "--jobs", Math.Min(32, Environment.ProcessorCount));
         ScanProfile? profile = options.ContainsKey("--timings") ? new() : null;
         var changes = ReadChanges(repo, options, "full");
         if (format is "text" or "json" or "candidates" or "sarif" or "sarif-candidates")
         {
-            var report = ScanReport.Read(repo, includeTests, jobs, changes, profile);
+            var report = ScanReport.Read(repo, includeTests, jobs, changes, profile, csharpHops: hops);
             if (format == "text") ScanReport.WriteSummary(report, Console.Out);
             else
             {
@@ -26,7 +29,7 @@ internal static partial class Program
         }
         if (format == "evidence")
         {
-            var report = Scanner.Evidence(repo, includeTests, jobs, changes, profile, deferLocationFilter: true);
+            var report = Scanner.Evidence(repo, includeTests, jobs, changes, profile, deferLocationFilter: true, csharpHops: hops);
             if (profile != null) WriteTimings(profile.Result());
             if (ScanReport.ProjectChangedEvidence(report) is {} scoped) Write(scoped, OutputContext.Default.JsonObject);
             else Write(report, OutputContext.Default.EvidenceReport);

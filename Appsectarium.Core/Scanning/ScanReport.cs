@@ -7,13 +7,13 @@ namespace Appsectarium;
 internal static class ScanReport
 {
     public static JsonObject Read(Repository repo, bool includeTests, int jobs, ChangeRequest? changes, ScanProfile? profile = null,
-        bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null)
+        bool includeReviewQuestions = false, CsharpSyntaxCache? csharpSyntax = null, int csharpHops = CsharpScanner.DefaultHops)
     {
         using var timer = profile?.Measure("scan");
         List<string> excluded = [];
         List<SourceFile> files;
         using (profile?.Measure("discovery")) files = repo.Discover(includeTests: includeTests, listLinks: true, ignoredSubtrees: excluded);
-        var result = Scanner.Evidence(files.Where(f => !f.IsLink).ToList(), includeTests, jobs, changes, true, profile, includeReviewQuestions, csharpSyntax);
+        var result = Scanner.Evidence(files.Where(f => !f.IsLink).ToList(), includeTests, jobs, changes, true, profile, includeReviewQuestions, csharpSyntax, csharpHops);
         using var finalization = profile?.Measure("finalization");
         JsonArray evidence, paths;
         using (profile?.Measure("report_materialization"))
@@ -26,6 +26,8 @@ internal static class ScanReport
         if (repo.NativeBuildDiagnostic is {} buildDiagnostic)
             diagnostics.Add((JsonNode)new JsonObject { ["level"] = "warning", ["message"] = buildDiagnostic, ["path"] = "compile_commands.json" });
         var coverage = Coverage(files, result, evidence, excluded, !Directory.Exists(repo.Root), includeTests, diagnostics, profile);
+        if (csharpHops != CsharpScanner.DefaultHops && coverage["languages"]?["csharp"] != null)
+            coverage["csharp_hops"] = csharpHops;
         if (result.Configurations is { Count: > 0 } configurations)
             coverage["source_configurations"] = JsonSerializer.SerializeToNode(configurations, OutputContext.Default.DictionaryStringSourceConfiguration);
         if (result.ImpactScope is { ResultPolicy: "changed_locations" } scope)

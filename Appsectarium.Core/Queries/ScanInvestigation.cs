@@ -15,10 +15,10 @@ internal sealed class ScanInvestigation
     private readonly HashSet<string> linked;
     private readonly Dictionary<string, string> outlineFailures = new(StringComparer.Ordinal);
 
-    public ScanInvestigation(Repository repo)
+    public ScanInvestigation(Repository repo, int csharpHops = CsharpScanner.DefaultHops)
     {
         this.repo = repo;
-        scan = ScanReport.Read(repo, false, Environment.ProcessorCount, null);
+        scan = ScanReport.Read(repo, false, Environment.ProcessorCount, null, csharpHops: csharpHops);
         evidence = [.. scan["evidence"]!.AsArray().OfType<JsonObject>()];
         languages = scan["coverage"]!["files"]!.AsArray().ToDictionary(e => (string)e!["path"]!, e => (string?)e!["language"], StringComparer.Ordinal);
         linked = (scan["security_paths"]?.AsArray() ?? []).Select(p => (string)p!["sink_evidence_id"]!).ToHashSet(StringComparer.Ordinal);
