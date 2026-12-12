@@ -11,6 +11,40 @@ public sealed class RazorReviewTests
     private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
 
     [Fact]
+    public void BundleKeepsTheFinalFormatterOptionsAndInitializerAtTheirExactSourceRanges()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        string option = new string('x', 260);
+        repo.Write("Card.cs", $$"""
+            record Card { public string Title { get; set; } }
+            class Builder {
+                async Task Fill(Card card) {
+                    card.Title = await display.FormatAsync(
+                        value, "{{option}}", settings.UseMarkup);
+                    var replacement = await display.FormatAsync(other, false);
+                    if (flag) card.Title = replacement;
+                }
+            }
+            """);
+        repo.Write("Card.cshtml", "@model Card\n" + Raw);
+        string run = Path.Combine(output.Root, "bundles");
+        ReviewBundles.BuildRun(repo.Root, run, 6, false, 128_000, 5, null, new(), null);
+        string request = Assert.Single(Directory.GetFiles(Path.Combine(run, "requests"), "*.json"));
+        var facts = JsonNode.Parse(File.ReadAllText(request))!["reviews"]![0]!["facts"]!.AsArray();
+        var source = File.ReadAllBytes(Path.Combine(repo.Root, "Card.cs"));
+        var calls = facts.Where(f => (string?)f!["role"] is "property_assignment" or "local_value_initializer").ToArray();
+        Assert.Equal(3, calls.Length);
+        foreach (var call in calls)
+        {
+            var loc = call!["location"]!;
+            int start = (int)loc["start"]!["byte_offset"]!, end = (int)loc["end"]!["byte_offset"]!;
+            Assert.Equal(System.Text.Encoding.UTF8.GetString(source, start, end - start), (string?)call["excerpt"]);
+        }
+        Assert.Contains(calls, c => ((string)c!["excerpt"]!).EndsWith("settings.UseMarkup)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void LoopReadsShareWriterCitationsOnlyInsideOneCollectionAndOutputContext()
     {
         using var repo = new TestRepository();

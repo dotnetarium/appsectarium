@@ -83,6 +83,9 @@ internal static partial class ReviewBundles
             string Text(int n) => n < 0 ? "" : Encoding.UTF8.GetString(tree.Text(n));
             string Field(int n, string field) => Text(tree.Field(n, field));
             Site SiteAt(int n) => new(source.Locate(tree[n].Start, tree[n].End), Excerpt(Text(n)));
+            // Preserve the complete argument list. BoundEnrichment handles
+            // oversized and redacted review excerpts before bundle projection.
+            Site CallSite(int n) => new(source.Locate(tree[n].Start, tree[n].End), Text(n));
             int Ancestor(int n, string kind) => tree.Ancestors(n).FirstOrDefault(i => tree.KindName(i) == kind, -1);
             int Value(int n) => tree.Children(n).LastOrDefault(c => tree[c].Named && !tree[c].Extra, -1);
             // Only follow a local initialized in an enclosing block. Drop the
@@ -107,14 +110,14 @@ internal static partial class ReviewBundles
                 {
                     right = Initializer(method, variable, site);
                     if (right < 0) return;
-                    initializer = SiteAt(right);
+                    initializer = CallSite(right);
                 }
                 if (tree.KindName(right) == "await_expression") right = Value(right);
                 if (right < 0 || tree.KindName(right) != "invocation_expression") return;
                 string function = Compact(Field(right, "function"));
                 if (!function.Split('.').All(part => Identifier(part) != null)) return;
                 int parent = tree.Ancestors(method).FirstOrDefault(containers.ContainsKey, -1);
-                producerCalls.Add(new(type, containers.GetValueOrDefault(parent, ""), property, function, SiteAt(site), initializer));
+                producerCalls.Add(new(type, containers.GetValueOrDefault(parent, ""), property, function, CallSite(site), initializer));
             }
             var byMethod = new Dictionary<int, Method>();
             for (int i = 0; i < tree.Count; i++)

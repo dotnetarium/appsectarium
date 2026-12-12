@@ -48,6 +48,10 @@ internal static partial class ReviewBundles
             int bytes = Encoding.UTF8.GetByteCount(text);
             var loc = fact["location"]!;
             if (role == BranchConditionRole && bytes <= BranchConditionExcerptBytes) continue;
+            // Exact writer expressions carry arguments that distinguish otherwise
+            // identical formatter calls. Keep the already bounded, redacted fact.
+            if (role is "property_assignment" or "local_value_initializer" &&
+                Str(fact["provenance"]?["resolution"]) == "ast" && bytes == Offset(loc, "end") - Offset(loc, "start")) continue;
             if (role is "file_content_read_context" or "possible_file_content_writer_context" or "possible_sensitive_content_copy_context" or
                 "possible_sensitive_content_definition_context" or "file_content_search_limit_context" && bytes <= 2048 && fileBytes + bytes <= 3072)
             {
