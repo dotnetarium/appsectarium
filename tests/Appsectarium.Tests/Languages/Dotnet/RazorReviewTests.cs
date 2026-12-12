@@ -1,0 +1,194 @@
+using System.Text.Json.Nodes;
+using Appsectarium.Testing;
+
+namespace Appsectarium.Dotnet.Tests;
+
+public sealed class RazorReviewTests
+{
+    private const string Encoded = "@Html.Raw(System.Text.Encodings.Web.HtmlEncoder.Default.Encode(Model.Title))";
+    private const string Raw = "@Html.Raw(Model.Title)";
+
+    private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
+
+    [Fact]
+    public void NearbyControlsDoNotBecomeEvidenceForAnotherOutput()
+    {
+        using var repo = new TestRepository();
+        foreach (int distance in new[] { 0, 1, 8, 9, 20 })
+        {
+            string gap = " " + new string('\n', distance);
+            repo.Write($"Encoder{distance}.cshtml", "📚" + Encoded + gap + Raw);
+            repo.Write($"Literal{distance}.cshtml", "@Html.Raw(\"Books\")" + gap + Raw);
+            repo.Write($"Json{distance}.cshtml", "<script>let book = @Html.Raw(Json.Serialize(Model.Title));</script>" + gap + Raw);
+        }
+        var jobs = Jobs(repo);
+        Assert.Equal(25, jobs.Count);
+        int plain = 0;
+        foreach (var job in jobs)
+        {
+            var evidence = job!["evidence"]!.AsArray();
+            var anchor = evidence[0]!;
+            if ((string?)anchor["captures"]!["html"]!["text"] == "Model.Title")
+            {
+                plain++;
+                Assert.Single(evidence);
+                Assert.DoesNotContain("control-present", job["review_basis"]!.ToJsonString());
+                Assert.DoesNotContain("Observed Validation", job["decision_facts"]!.ToJsonString());
+                Assert.Contains("What produces", job["open_questions"]![0]!.GetValue<string>());
+            }
+            else
+            {
+                Assert.Equal(2, evidence.Count);
+                Assert.Equal((string?)anchor["id"], (string?)evidence[1]!["related_evidence"]![0]);
+                Assert.Contains("exact expression", job["decision_facts"]!["established"]!.ToJsonString());
+            }
+            Assert.Null(job["decision_facts"]!["effective_controls"]);
+        }
+        Assert.Equal(15, plain);
+    }
+
+    [Fact]
+    public void ExactLinkRequiresTheSameOperandSiteAndContext()
+    {
+        using var repo = new TestRepository();
+        repo.Write("View.cshtml", "Résumé 🌱 " + Encoded + Encoded);
+        var evidence = repo.Scan()["evidence"]!.AsArray();
+        var anchor = evidence.First(e => (string?)e!["kind"] == "sink")!.AsObject();
+        var control = evidence.Single(e => (string?)e!["related_evidence"]?[0] == (string?)anchor["id"])!.AsObject();
+        Assert.True(ReviewBundles.RazorControlFor(anchor, control, RazorPosition.Text));
+        Assert.False(ReviewBundles.RazorControlFor(anchor, control, RazorPosition.Url));
+        var next = evidence.Last(e => (string?)e!["kind"] == "sink")!.AsObject();
+        Assert.False(ReviewBundles.RazorControlFor(next, control, RazorPosition.Text));
+        control["related_evidence"]![0] = next["id"]!.DeepClone();
+        Assert.False(ReviewBundles.RazorControlFor(next, control, RazorPosition.Text));
+        control["location"] = next["location"]!.DeepClone();
+        Assert.False(ReviewBundles.RazorControlFor(next, control, RazorPosition.Text));
+    }
+
+    [Theory]
+    [InlineData("<p>{0}</p>", "entire value")]
+    [InlineData("<h2 title=\"{0}\">", "quoted attribute")]
+    [InlineData("<h2 title={0}>", "unquoted")]
+    [InlineData("<a href=\"{0}\">", "scheme and destination")]
+    [InlineData("<div style=\"{0}\">", "both contexts")]
+    [InlineData("<script>let title = '{0}';</script>", "string delimiters")]
+    [InlineData("<script>let title = `{0}`;</script>", "interpolation boundaries")]
+    [InlineData("<script>let title = {0};</script>", "value shape")]
+    public void RenderContextDrivesTheQuestion(string pattern, string fragment)
+    {
+        using var repo = new TestRepository();
+        repo.Write("View.cshtml", pattern.Replace("{0}", Encoded));
+        var job = Assert.Single(Jobs(repo))!;
+        var question = (string?)job["review_basis"]!["security_question"];
+        Assert.Contains(fragment, question);
+        Assert.Equal(question, (string?)job["open_questions"]![0]);
+        Assert.Equal(question, (string?)job["decision_facts"]!["unresolved"]![0]);
+        if (pattern.Contains("<script>"))
+            Assert.Contains("different output context", job["decision_facts"]!["established"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("<p title={0}>", "HtmlEncoder", "unquoted")]
+    [InlineData("<script>let name = `{0}`;</script>", "JavaScriptEncoder", "template literal")]
+    public void AmbiguousDelimitersDoNotEarnAMatchedControl(string format, string type, string expected)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Card.cshtml", format.Replace("{0}", Encoded.Replace("HtmlEncoder", type)));
+        var job = Assert.Single(Jobs(repo))!;
+        Assert.Contains(expected, (string?)job["title"]);
+        var tags = job["evidence"]![1]!["tags"]!.AsArray().Select(t => (string?)t).ToArray();
+        Assert.Contains("encoding-context-unresolved", tags);
+        Assert.DoesNotContain("context-matched-encoder", tags);
+    }
+
+    [Fact]
+    public void SerializationNeedsItsOwnContractAndShadowedHelpersRemainUnknown()
+    {
+        using var repo = new TestRepository();
+        const string view = "<script>let item = @Html.Raw(Json.Serialize(Model.Title));</script>";
+        repo.Write("Direct.cshtml", view);
+        repo.Write("Custom.cshtml", "@inject CustomFormatter Json\n" + view);
+        var jobs = Jobs(repo);
+        Assert.Equal(2, jobs.Count);
+        Assert.Contains(jobs, j => ((string?)j!["open_questions"]![0])!.Contains("serializer settings"));
+        Assert.Contains(jobs, j => ((string?)j!["open_questions"]![0])!.Contains("value shape"));
+    }
+
+    [Theory]
+    [InlineData("\"Art\"", true, true)]
+    [InlineData("@\"This \"\"book\"\"\"", true, true)]
+    [InlineData("(\"A\" + (\"B\" + \"C\"))", true, false)]
+    [InlineData("\"A\" + Model.Title + \"C\"", false, false)]
+    [InlineData("($\"{Model.Title}\")", false, false)]
+    [InlineData("(\"A\"", false, false)]
+    [InlineData("\"A\" +", false, false)]
+    public void FixedStringProofConsumesEveryTerm(string text, bool fixedValue, bool literal)
+    {
+        Assert.Equal(fixedValue, RazorBindings.FixedStrings(text, out var single));
+        Assert.Equal(literal, fixedValue && single);
+    }
+
+    [Fact]
+    public void OnlyCompleteLiteralExpressionsCloseWithAnExactProof()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        repo.Write("Fixed.cshtml", """@Html.Raw(("Books" + " and " + @"Art"))""");
+        repo.Write("Dynamic.cshtml", """@Html.Raw("Books " + Model.Title + " today")""");
+        repo.Write("Variable.cshtml", """@Html.Raw(("Books " + Model.Title))""");
+        repo.Write("Encoded.cshtml", Encoded);
+        repo.Write("Script.cshtml", """<script>let name = @Html.Raw(("Books"));</script>""");
+        repo.Write("Literal.cshtml", """@Html.Raw("Books")""");
+        var dir = Path.Combine(output.Root, "inv");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var audit = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "inventory.json")))!["admission_audit"]!;
+        var fact = Assert.Single(audit["closed_operands"]!.AsArray())!["operand_fact"]!;
+        Assert.Equal(Razor.FixedTextProof, (string?)fact["remaining_checks"]![0]);
+        Assert.Equal("Fixed.cshtml", (string?)fact["location"]!["path"]);
+        Assert.Equal("(\"Books\" + \" and \" + @\"Art\")", (string?)fact["value"]);
+        foreach (string selection in new[] { "value", "comprehensive" })
+        {
+            var rows = ReviewBundles.InventoryList(dir, new(Selection: selection))["entries"]!.AsArray();
+            Assert.Equal(["Dynamic.cshtml", "Encoded.cshtml", "Script.cshtml", "Variable.cshtml"],
+                rows.Select(r => (string?)r!["path"]).Order().ToArray());
+        }
+    }
+
+    [Fact]
+    public void RepeatedModelReadsRetainSiteIdentityAndOnlyShareCompatibleSourceFacts()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        repo.Write("Book.cs", "class Book { public string Title { get; set; } public string Other { get; set; } }");
+        repo.Write("View.cshtml", $"@model Book\n{Raw} {Raw}\n<h2 title=\"{Raw}\">\n@Html.Raw(Model.Other)\n{Encoded}");
+        var jobs = Jobs(repo);
+        Assert.Equal(5, jobs.Count);
+        var titleReads = jobs.Where(j => (string?)j!["evidence"]![0]!["captures"]!["html"]!["text"] == "Model.Title").ToArray();
+        Assert.Equal(3, titleReads.Length);
+        foreach (var j in titleReads)
+        {
+            var facts = j!["facts"]!.AsArray();
+            var sink = facts.Single(f => (string?)f!["role"] == "raw_output_sink")!;
+            Assert.Equal((string?)j["anchor_evidence_ids"]![0], (string?)sink["evidence_id"]);
+            Assert.Contains(facts, f => (string?)f!["role"] == "model_property" && ((string?)f["symbol"])!.StartsWith("Book.Title"));
+        }
+        string dir = Path.Combine(output.Root, "inv");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var groups = ReviewBundles.InventoryList(dir, new(Grouping: "implementation"))["groups"]!.AsArray();
+        Assert.Equal(4, groups.Count);
+        var pair = Assert.Single(groups, g => (int)g!["review_count"]! == 2)!;
+        Assert.False((bool)pair["verified"]!);
+        Assert.Equal(2, pair["review_ids"]!.AsArray().DistinctBy(v => (string?)v).Count());
+    }
+
+    [Fact]
+    public void AmbiguousOrUnrelatedDeclarationsCannotSupplySharedModelFacts()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Book.cs", "namespace Books { class Book { public string Title { get; set; } } }");
+        repo.Write("Other.cs", "namespace Other { class Book { public string Title { get; set; } } }");
+        repo.Write("One.cshtml", "@model Book\n" + Raw);
+        repo.Write("Two.cshtml", "@model Movie\n" + Raw);
+        Assert.All(Jobs(repo), j => Assert.DoesNotContain(j!["facts"]!.AsArray(), f => (string?)f!["role"] == "model_property"));
+    }
+}

@@ -10,13 +10,22 @@ internal sealed class RazorBindings
     private readonly bool shadowJson;
     private readonly Dictionary<(string, string), bool> typeMatches = [];
 
+    internal string? DeclaredModel { get; }
+
     public RazorBindings(string source)
     {
         this.source = source;
+        bool modelSeen = false;
         foreach (var segment in source.AsSpan().Split('\n'))
         {
             var line = source.AsSpan()[segment].Trim();
-            if (line.StartsWith("@using ", StringComparison.Ordinal))
+            if (line.StartsWith("@model ", StringComparison.Ordinal))
+            {
+                string model = line[7..].Trim().ToString();
+                DeclaredModel = !modelSeen && model.Length > 0 && model.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') ? model : null;
+                modelSeen = true;
+            }
+            else if (line.StartsWith("@using ", StringComparison.Ordinal))
             {
                 encoderImport |= line.SequenceEqual("@using System.Text.Encodings.Web");
                 var binding = line[7..].TrimEnd(';').Trim();
@@ -103,6 +112,41 @@ internal sealed class RazorBindings
         if (c is not ('\'' or '"')) return false;
         quote = c;
         return true;
+    }
+
+    // Consume the entire expression. A first and last quote alone cannot establish a literal.
+    internal static bool FixedStrings(ReadOnlySpan<char> text, out bool single)
+    {
+        single = true;
+        int depth = 0;
+        while (true)
+        {
+            text = text.TrimStart();
+            while (text.StartsWith("("))
+            {
+                depth++;
+                single = false;
+                text = text[1..].TrimStart();
+            }
+            bool verbatim = text.StartsWith("@\"");
+            if (!verbatim && !text.StartsWith("\"")) return false;
+            int i = verbatim ? 2 : 1;
+            for (; i < text.Length; i++)
+            {
+                if (!verbatim && text[i] == '\\') { i++; continue; }
+                if (!verbatim && text[i] is '\r' or '\n') return false;
+                if (text[i] != '"') continue;
+                if (verbatim && i + 1 < text.Length && text[i + 1] == '"') { i++; continue; }
+                break;
+            }
+            if (i >= text.Length) return false;
+            text = text[(i + 1)..].TrimStart();
+            while (depth > 0 && text.StartsWith(")")) { depth--; text = text[1..].TrimStart(); }
+            if (text.IsEmpty) return depth == 0;
+            if (!text.StartsWith("+")) return false;
+            single = false;
+            text = text[1..];
+        }
     }
 
     public static int Close(string text, int open)

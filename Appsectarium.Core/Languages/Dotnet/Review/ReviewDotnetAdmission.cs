@@ -17,7 +17,9 @@ internal static partial class ReviewBundles
         string? capability = Str(e["capability"]), rule = Str(e["rule_id"]);
         if (Str(e["kind"]) != "sink") return null;
         string role;
-        if (capability == "html_output" && rule is "csharp-aspnet-explicit-html-output" or "csharp-html-output" or "php-html-output" && Words(e,"cwe_candidates").SequenceEqual(["CWE-79"])) role = "content";
+        if (capability == "html_output" && Razor.PositionFor(rule) == RazorPosition.Text &&
+            Words(e,"cwe_candidates").SequenceEqual(["CWE-79"])) role = "html";
+        else if (capability == "html_output" && rule is "csharp-aspnet-explicit-html-output" or "csharp-html-output" or "php-html-output" && Words(e,"cwe_candidates").SequenceEqual(["CWE-79"])) role = "content";
         else if (capability is "filesystem_read" or "filesystem_write" && Words(e,"cwe_candidates").SequenceEqual(["CWE-22"]) &&
             !Tagged(e,"file-root:unresolved-options") && e["captures"]?["filesystem_source"] == null) role = "path";
         else if (capability == "database_query" && Words(e,"cwe_candidates").SequenceEqual(["CWE-89"])) role = "query";
@@ -29,6 +31,7 @@ internal static partial class ReviewBundles
                 "encoded_html_operand" => role == "content" && Words(f,"remaining_checks").SequenceEqual(["html_text_context_only"]),
                 "non_html_response" => role == "content" && Words(f,"remaining_checks").SequenceEqual(["explicit_non_html_response"]),
                 "numeric_output" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.NumericOutputProof]),
+                "operand_boundary" when role == "html" => Words(f,"remaining_checks").SequenceEqual([Razor.FixedTextProof]),
                 "operand_boundary" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.FixedOutputProof]),
                 "query_structure" when CsharpCommandTarget(e) => role == "query" &&
                     Tagged(e, "query-role:stored-procedure-name") && !Tagged(e, CsharpDocument.UnknownModeTag) &&

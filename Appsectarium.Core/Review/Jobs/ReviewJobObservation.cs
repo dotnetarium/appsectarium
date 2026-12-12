@@ -11,7 +11,8 @@ internal static partial class ReviewBundles
             string path = EvidencePath(anchor), symbol = GroupSymbol(anchor), kind = V(anchor, "kind");
             bool marker = Tagged(anchor, "review-admission-marker");
             bool conditionalNoSql = Tagged(anchor, JavaScriptDocument.ConditionalNoSqlResearchTag);
-            var items = marker ? [anchor] : groups[(path, symbol)].Where(e => e == anchor || LocalContext(anchor, e))
+            var razorPosition = Razor.PositionFor(V(anchor, "rule_id"));
+            var items = marker ? [anchor] : groups[(path, symbol)].Where(e => e == anchor || LocalContext(anchor, e, razorPosition))
                 .OrderBy(e => Num(e["location"]!["start"]!["byte_offset"])).ThenBy(e => V(e, "rule_id"), ChangedSnapshot.PathOrder).ToArray();
             bool cut = false;
             var facts = new List<JsonObject> { SourceFact("source_context", symbol, anchor["location"]!, items.Min(Start), items.Max(End), null,
@@ -29,6 +30,7 @@ internal static partial class ReviewBundles
             items = [anchor, .. items.Where(e => e != anchor).Take(99)];
 
             input.Profile?.Finish("observation_pre_origin");
+            var razor = razorPosition is {} position ? RazorQuestion(anchor, position, items) : null;
             var origin = DecisionOrigin(anchor, items);
             if (origin != null && JavaScriptAnalysis.Supports(input.Files[path].Language))
                 auxiliary |= javaScriptNames.Value.ExactCallerOrigins(facts, path, symbol, (int)Num(anchor["location"]!["start"]!["byte_offset"])!, origin.Operand);
@@ -36,10 +38,10 @@ internal static partial class ReviewBundles
             var invariant = items.Select(OperationInvariant).FirstOrDefault(v => v != null);
             var rustBoundary = RustBoundaryContract(anchor);
             const string conditionalQuestion = "What does each reachable branch return, and how does the database API interpret the composed predicate?";
-            string title = Str(invariant?["title"]) ?? rustBoundary?.Title ?? origin?.Title ??
+            string title = razor?.Title ?? Str(invariant?["title"]) ?? rustBoundary?.Title ?? origin?.Title ??
                 (conditionalNoSql ? "Review a conditional NoSQL predicate operand" :
                     $"Review non-path {string.Join("/", Sorted(Words(anchor, "cwe_candidates")))} observation for {Capability(anchor).ToLowerInvariant()}");
-            string question = Str(invariant?["security_question"]) ?? rustBoundary?.Question ?? Str(origin?.Policy["security_question"]) ??
+            string question = razor?.Question ?? Str(invariant?["security_question"]) ?? rustBoundary?.Question ?? Str(origin?.Policy["security_question"]) ??
                 (conditionalNoSql ? conditionalQuestion : V(anchor, "capability") == "resource_access" && Words(anchor, "cwe_candidates").Contains("CWE-639") ?
                 "Does this resource selection allow a protected read, disclosure or action beyond the caller's intended authority? Establish the actual effect and applicable policy; a selected key or observable response difference alone is not a bypass." :
                 $"Does the supplied context establish a concrete weakness involving {string.Join(", ", Sorted(items.Select(Capability)))}, rather than only the observed syntax or API boundary?");
@@ -75,7 +77,8 @@ internal static partial class ReviewBundles
             if (resourceState is "public_catalog" or "shared_resource")
                 established.Add($"The selected resource is shared {(resourceState == "public_catalog" ? "public catalog" : "application")} data rather than a user-owned object, affirmatively disproving an object-ownership violation for this exact resource-access review ({resourceBasis}).");
             string? knownOrigin = origin is { Constrained: false } ? RequestOrigin(facts, origin) : null;
-            if (origin != null) established.Add(knownOrigin ?? origin.Fact);
+            if (razor != null) established.Add(razor.Fact);
+            else if (origin != null) established.Add(knownOrigin ?? origin.Fact);
             string excerpt = V(facts[0], "excerpt");
             string? policy = rule switch
             {
@@ -102,7 +105,8 @@ internal static partial class ReviewBundles
                 CaptureText(anchor, "next_state") is {} next && CaptureText(anchor, "state_resource") is {} resource)
                 established.Add($"The bounded {(rule.StartsWith("csharp-", StringComparison.Ordinal) ? "ASP.NET Core" : "Next.js")} classifier established that request field `{field}` supplies next-state expression `{next}` to the state-changing operation for resource `{resource}` at {path}:{Start(anchor)}. This establishes the exact operation relationship; it does not prove which current-to-next transitions policy allows.");
             var open = new List<string>(); var missing = new List<string>();
-            if (Objects(anchor["context"]?["operand_facts"]).Any(f => Str(f["value"]) == CsharpDocument.FixedSqlChoices &&
+            if (razor != null) { open.Add(razor.Question); missing.Add(razor.Question); }
+            else if (Objects(anchor["context"]?["operand_facts"]).Any(f => Str(f["value"]) == CsharpDocument.FixedSqlChoices &&
                 Words(f, "remaining_checks").Contains("approved_identifier_set")))
             {
                 established.Add("The selected SQL name comes from a finite set of identifier-shaped literals.");
@@ -127,7 +131,7 @@ internal static partial class ReviewBundles
             }
             else if (kind == "sink") open.Add(items.Any(e => V(e, "kind") == "source") ?
                 "Does the supplied source influence the security-sensitive sink input? The deterministic engine did not admit a path." : "What is the exact origin of the security-sensitive sink input?");
-            if (origin == null && DynamicHtmlOperand(anchor, facts))
+            if (razor == null && origin == null && DynamicHtmlOperand(anchor, facts))
                 missing.Add($"Does the exact HTML output operand at {path}:{Start(anchor)} come from request-controlled or mutable stored content, and is that value protected for its browser output context? Inspect the producer and rendered binding or response callback before deciding.");
             if (kind == "security_configuration" && cookieOmission == null)
             {
@@ -252,8 +256,10 @@ internal static partial class ReviewBundles
         private static bool Identifier(string s) => s.Length > 0 && (char.IsAsciiLetter(s[0]) || s[0] == '_') &&
             s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && s is not ("this" or "self" or "req" or "request" or "ctx" or "context");
 
-        private static bool LocalContext(JsonObject anchor, JsonObject e)
+        private static bool LocalContext(JsonObject anchor, JsonObject e, RazorPosition? razorPosition)
         {
+            if (razorPosition is {} position && V(e, "kind") == "validation")
+                return RazorControlFor(anchor, e, position);
             if (Words(e, "related_evidence").Contains(V(anchor, "id")) || Words(anchor, "related_evidence").Contains(V(e, "id"))) return !ReviewBoundary(e);
             return V(e, "kind") is "source" or "entrypoint" or "guard" or "sanitizer" or "validation" or "literal" or "resource" &&
                 Start(e) <= End(anchor) + 8 && Start(anchor) <= End(e) + 8;
