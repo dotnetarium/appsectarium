@@ -25,7 +25,7 @@ internal static class ScanReport
         foreach (string message in result.Diagnostics) diagnostics.Add((JsonNode)new JsonObject { ["level"] = "warning", ["message"] = message });
         if (repo.NativeBuildDiagnostic is {} buildDiagnostic)
             diagnostics.Add((JsonNode)new JsonObject { ["level"] = "warning", ["message"] = buildDiagnostic, ["path"] = "compile_commands.json" });
-        var coverage = Coverage(files, result, evidence, excluded, !Directory.Exists(repo.Root), diagnostics, profile);
+        var coverage = Coverage(files, result, evidence, excluded, !Directory.Exists(repo.Root), includeTests, diagnostics, profile);
         if (result.Configurations is { Count: > 0 } configurations)
             coverage["source_configurations"] = JsonSerializer.SerializeToNode(configurations, OutputContext.Default.DictionaryStringSourceConfiguration);
         if (result.ImpactScope is { ResultPolicy: "changed_locations" } scope)
@@ -59,6 +59,10 @@ internal static class ScanReport
         writer.WriteLine($"evidence: {evidence.Count}");
         writer.WriteLine($"security paths: {scan["security_paths"]?.AsArray().Count ?? 0}");
         writer.WriteLine($"files: {totals["scanned"]} code scanned, {(int?)totals["secret_scanned"] ?? 0} secret-only scanned, {(int?)totals["secret_skipped"] ?? 0} secret-only skipped, {totals["parse_failed"]} parse failed, {totals["unsupported"]} unsupported, {totals["ignored"]} ignored");
+        if (coverage["tsql_syntax"] is {} sql)
+            writer.WriteLine($"T-SQL syntax only: files read={sql["files_read"]}, skipped={sql["files_skipped"]}, incomplete={sql["incomplete_files"]}, " +
+                $"named calls={sql["named_calls"]}, variable calls={sql["variable_calls"]}, parenthesized batches={sql["parenthesized_batches"]}, " +
+                $"sp_executesql calls={sql["sp_executesql_calls"]}, unclassified={sql["unclassified_exec"]}");
         foreach (var item in evidence)
         {
             var loc = item!["location"]!;
@@ -100,7 +104,7 @@ internal static class ScanReport
     }
 
     private static JsonObject Coverage(List<SourceFile> files, EvidenceReport result, JsonArray evidence, List<string> excluded,
-        bool single, JsonArray diagnostics, ScanProfile? profile)
+        bool single, bool includeTests, JsonArray diagnostics, ScanProfile? profile)
     {
         var entries = result.Coverage.ToDictionary(c => c.Path, StringComparer.Ordinal);
         var changes = result.ImpactScope?.ChangedFiles.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
@@ -112,10 +116,15 @@ internal static class ScanReport
         var omitted = new JsonObject();
         List<JsonObject> discovered = [], context = [], parsed = [];
         List<JsonObject> parseWarnings = [];
+        SqlSyntaxCoverage? sql = null;
         foreach (var file in files.OrderBy(f => f.Relative, ChangedSnapshot.PathOrder))
         {
             string path = file.Relative, ext = Path.GetExtension(path).ToLowerInvariant();
             bool outside = included != null && !included.Contains(path);
+            // SQL text isn't a parsed language in ImpactScope.IncludedFiles.
+            if (ext == ".sql" && !file.IsLink && (!outside || changes?.Contains(path) == true) &&
+                (includeTests || !Repository.IsNonproduction(path)))
+                (sql ??= new()).Read(file);
             var entry = entries.GetValueOrDefault(path);
             string? language = file.Language?.ToString().ToLowerInvariant();
             if (entry?.Status == "ignored" && result.Configurations?.ContainsKey(path) != true) language = null;
@@ -205,6 +214,7 @@ internal static class ScanReport
             ["files"] = new JsonArray(discovered.Concat(context).Concat(parsed).Cast<JsonNode>().ToArray()),
             ["ignored_subtrees"] = Strings(excluded.Order(ChangedSnapshot.PathOrder))
         };
+        if (sql != null) coverage["tsql_syntax"] = sql.Summary();
         if (omitted.Count > 0) coverage["omitted_files_by_extension"] = omitted;
         AddCweCoverage(coverage, evidence, entries, profile);
         return coverage;

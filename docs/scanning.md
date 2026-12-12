@@ -45,6 +45,14 @@ Read the coverage rows to see which files were analyzed, skipped, unreadable, or
 
 For a reproducible handoff, save the JSON report, source revision or snapshot, and exact scan command. Record the scanner version with `appsectarium --version` and the catalog revision and digest with `appsectarium catalog info`. Change and file-list reports also record their scope and changed-content fingerprint.
 
+### T-SQL syntax coverage
+
+For eligible `.sql` files, `scan --format json` includes `coverage.tsql_syntax`. Review inventories copy those counts to `overview.json` under `tsql_syntax`. The summary counts explicit T-SQL `EXEC` and `EXECUTE` forms across the scan scope. It separates named calls, variable procedure names, parenthesized batches, calls spelled `sp_executesql` and unclassified forms. Comments and quoted string contents are skipped. The default file selection excludes test and migration directories. Use `--include-tests` for a scan that includes them.
+
+The summary counts UTF-8 text files up to 2 MiB. Check `files_skipped` for unreadable or unsupported inputs. Files with unterminated quotes or block comments contribute partial counts and increment `incomplete_files`. These lexical counts are separate from parsed language coverage. Other dialects, implicit calls and generated SQL can give incomplete or misleading counts.
+
+An execution count alone establishes neither a vulnerability nor safety. A second-order injection assessment requires evidence of how data was stored, retrieved and used in a later statement, including whether it remained a bound value. This summary does not trace those relationships or resolve deployed procedure definitions.
+
 ## Look up specific evidence
 
 ```sh

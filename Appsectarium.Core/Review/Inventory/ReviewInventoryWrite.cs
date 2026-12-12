@@ -22,6 +22,7 @@ internal static partial class ReviewBundles
         summary["coverage"] = Copy(totals);
         summary["impact_scope"] = Copy(inventory["scan"]!["impact_scope"]);
         var overview = Pick(summary, "schema_version", "source_fingerprint", "input_fingerprint", "review_count", "coverage", "impact_scope", "marker_admission");
+        if (inventory["scan"]!["coverage"]!["tsql_syntax"] is {} sql) overview["tsql_syntax"] = Copy(sql);
         overview["native_identity"] = inventory["identity_catalog"] is {} identity ? Pick(identity, "schema_version", "repository", "assessment_context", "source_fingerprint") : null;
         overview["by_capability"] = Counts(entries.Select(e => Str(e["capability"])!));
         overview["by_cwe"] = Counts(entries.SelectMany(e => Words(e, "cwe_candidates")));
