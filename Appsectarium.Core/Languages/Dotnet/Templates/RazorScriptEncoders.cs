@@ -9,46 +9,15 @@ internal sealed class RazorScriptEncoders
     private const string Encoder = "JavaScriptEncoder";
     private const string Call = Encoder + ".Default.Encode(";
     private const string Namespace = "System.Text.Encodings.Web";
-    private readonly HashSet<string> projects = new(StringComparer.Ordinal);
-    private readonly HashSet<string> ambiguous = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string?> imports = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Lazy<bool>> shadowed = new(StringComparer.Ordinal);
+    private readonly RazorViewScope scope;
 
     internal RazorScriptEncoders(ScanContext context)
     {
-        var files = context.Discovered;
-        foreach (var file in files)
-        {
-            if (file.Relative.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            {
-                string directory = DirectoryOf(file.Relative);
-                if (!projects.Add(directory)) ambiguous.Add(directory);
-            }
-            else if (Path.GetFileName(file.Relative) == "_ViewImports.cshtml")
-                imports[DirectoryOf(file.Relative)] = Read(file);
-        }
         // Reuse the C# pass's source snapshots. A scoped scan can omit C#
         // files, so check the remaining files only if a view needs a proof.
         var known = context.RazorEncoderShadows;
-        foreach (var group in files.Where(f => f.Language == AstGrep.Language.Csharp).GroupBy(f => Project(f.Relative)))
-            shadowed[group.Key] = new(() => group.Any(f =>
-                known != null && known.TryGetValue(f.Relative, out bool value) ? value : MayShadow(f)));
-    }
-
-    private static string DirectoryOf(string path) => path[..(path.LastIndexOf('/') + 1)];
-
-    private string Project(string path)
-    {
-        string directory = DirectoryOf(path);
-        while (directory.Length > 0 && !projects.Contains(directory))
-            directory = DirectoryOf(directory[..^1]);
-        return directory;
-    }
-
-    private static string? Read(SourceFile file)
-    {
-        try { return Encoding.UTF8.GetString(SourceText.ReadBytes(file, scanInput: true)); }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return null; }
+        scope = new(context.Discovered, f =>
+            known != null && known.TryGetValue(f.Relative, out bool value) ? value : MayShadow(f));
     }
 
     private static bool MayShadow(SourceFile file)
@@ -87,18 +56,14 @@ internal sealed class RazorScriptEncoders
         if (expression.Contains("/*") || expression.Contains("//") || expression.Contains("@") ||
             expression.Contains("$") || expression.Contains("\"\"\"") ||
             RazorBindings.Close(expression, expression.IndexOf('(')) != expression.Length - 1) return null;
-        string project = Project(doc.Path);
-        if (ambiguous.Contains(project) || MayShadow(doc.Text) || shadowed.GetValueOrDefault(project)?.Value == true) return null;
+        if (MayShadow(doc.Text) || scope.IsShadowed(doc.Path)) return null;
         string? binding = expression.StartsWith("global::", StringComparison.Ordinal) ? "fully_qualified" :
             ImportsEncoder(doc.Text) ? doc.Path : null;
-        for (string directory = DirectoryOf(doc.Path); ; directory = DirectoryOf(directory[..^1]))
+        foreach (var (path, source) in scope.Imports(doc.Path))
         {
-            if (imports.TryGetValue(directory, out var source))
-            {
-                if (source == null || MayShadow(source)) return null;
-                if (binding == null && ImportsEncoder(source)) binding = directory + "_ViewImports.cshtml";
-            }
-            if (directory == project) return binding;
+            if (source == null || MayShadow(source)) return null;
+            if (binding == null && ImportsEncoder(source)) binding = path;
         }
+        return binding;
     }
 }

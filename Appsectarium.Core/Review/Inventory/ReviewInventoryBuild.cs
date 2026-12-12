@@ -102,6 +102,7 @@ internal static partial class ReviewBundles
         SourceText Source(string path) => sources.TryGetValue(path, out var text) ? text : sources[path] = new(files[path]);
 
         var jsReview = new Lazy<JavaScriptReviewOperands>(() => new(files, Source));
+        var routeScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
         var yamlManifests = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool DefaultDataYaml(JsonObject anchor)
         {
@@ -233,6 +234,10 @@ internal static partial class ReviewBundles
             subjects[id] = QuestionSubject(Index(path), catalog, anchor);
             string strength = priority switch { 0 => "source_sink_cooccurrence", 1 => "operation", _ => "sink" };
             var entry = InventoryEntry(anchor, id, "observation", strength, symbol);
+            if (strength == "sink" && Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.ScriptString &&
+                FixedRazorRoute(anchor, path, Source, routeScope))
+                entry["value_hint"] = new JsonObject { ["reason"] = "razor_fixed_route_research", ["target"] = path,
+                    ["assumption"] = "Only literal route names or action and controller names are supplied. Verify the URL helper, ambient route values, path base and JavaScript string encoding." };
             if (Str(anchor["rule_id"]) == "vue-sfc-v-html-output" && !sourceFiles.Value.Contains(path) &&
                 !Objects(anchor["context"]?["operand_facts"]).Any(fact => Str(fact["kind"]) is "local_call_argument" or "local_operand_origin"))
                 entry["value_hint"] = new JsonObject { ["reason"] = "frontend_html_producer_research", ["target"] = path,
