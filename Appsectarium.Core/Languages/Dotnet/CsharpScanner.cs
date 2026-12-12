@@ -63,7 +63,6 @@ internal static class CsharpScanner
         var pending = new SourceText?[files.Length];
         var documents = new CsharpDocument?[files.Length];
         var declaresContext = new bool[files.Length];
-        var mentionsService = new bool[files.Length];
         var mentionsController = new bool[files.Length];
         var globalImports = new string[]?[files.Length];
         var workers = context.Workers;
@@ -74,7 +73,6 @@ internal static class CsharpScanner
                 try
                 {
                     var source = new SourceText(file, scanInput: true, context.Profile);
-                    mentionsService[i] = CsharpDocument.MayReferenceService(source.Bytes);
                     mentionsController[i] = CsharpDocument.MayBindController(source.Bytes);
                     declaresContext[i] = source.Bytes.AsSpan().IndexOf("DbContext"u8) >= 0;
                     if (source.Bytes.AsSpan().IndexOf("global using "u8) >= 0)
@@ -93,7 +91,7 @@ internal static class CsharpScanner
             foreach (var document in documents) document?.IndexContracts(contracts);
         var changes = context.Changes;
         var models = declaresContext.Contains(true) ? new CsharpDocument.EfModel?[files.Length] : null;
-        var handoffs = mentionsService.Contains(true) && mentionsController.Contains(true) ? new CsharpDocument.HandoffFile?[files.Length] : null;
+        var handoffs = mentionsController.Contains(true) ? new CsharpDocument.HandoffFile?[files.Length] : null;
         // Keep compact signatures and source snapshots for the project pass. Reparse only files that actually receive a cross-file parameter.
         var snapshots = handoffs != null ? new SourceText?[files.Length] : null;
         Parallel.For(0, files.Length, workers, i =>
@@ -106,11 +104,11 @@ internal static class CsharpScanner
             }
             if (document == null) return;
             using (context.Profile?.Measure("symbol_rules")) document.CollectHttp();
-            if (handoffs != null) handoffs[i] = document.ReadHandoffs(i, fileImports);
+            if (handoffs != null) handoffs[i] = document.ReadHandoffs(i, fileImports, projects.ProjectKey(files[i].Relative));
             if (models != null)
                 using (context.Profile?.Measure("csharp_model_context")) models[i] = document.ReadEfModel();
-            if (selected != null && !selected.Contains(files[i].Relative)) { documents[i] = null; return; }
             if (handoffs?[i] is { Methods.Count: > 0 }) snapshots![i] = document.Snapshot;
+            if (selected != null && !selected.Contains(files[i].Relative)) { documents[i] = null; return; }
             if (models != null && document.HasModelOperations()) documents[i] = document;
             else Complete(i, document, null);
         });
@@ -122,9 +120,19 @@ internal static class CsharpScanner
                 foreach (var model in models) if (model != null) projectModel.Merge(model);
         }
         var forwarded = handoffs == null ? null : CsharpDocument.ResolveHandoffs(handoffs.OfType<CsharpDocument.HandoffFile>());
+        // Impact selection initially knows only directories and imports. Include the bounded
+        // downstream targets of changed callers once their contracts have been resolved.
+        if (selected != null && forwarded != null)
+        {
+            var changed = context.ImpactChanges.ToHashSet(StringComparer.Ordinal);
+            foreach (var group in forwarded)
+                if (group.Any(h => changed.Contains(h.First.Call.Path) || h.Second is {} next && changed.Contains(next.Call.Path)))
+                    selected.Add(files[group.Key].Relative);
+        }
         if (models != null || forwarded is { Count: > 0 })
             Parallel.For(0, files.Length, workers, i =>
             {
+                if (selected != null && !selected.Contains(files[i].Relative)) return;
                 var document = documents[i];
                 if (forwarded?.Contains(i) == true && snapshots?[i] is {} snapshot)
                 {

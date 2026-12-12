@@ -93,6 +93,15 @@ internal static class LanguageScan
 
         reports.Sort((a, b) => ChangedSnapshot.PathOrder.Compare(a.Coverage.Path, b.Coverage.Path));
         var coverage = reports.Select(f => f.Coverage).ToArray();
+        if (reportScope is { ResultPolicy: "impact_scope", IncludedFiles: {} planned })
+        {
+            var included = planned.ToDictionary(f => f.Path, StringComparer.Ordinal);
+            foreach (var item in coverage)
+                if (!included.ContainsKey(item.Path)) included.Add(item.Path, new(item.Path, "resolved_handoff"));
+            if (included.Count != planned.Length)
+                reportScope = reportScope with { IncludedFileCount = included.Count,
+                    IncludedFiles = [.. included.Values.OrderBy(f => f.Path, ChangedSnapshot.PathOrder)] };
+        }
         context.Profile?.Count("files", coverage.Count(c => c.Status != "unreadable"));
         return new(sourceEvidence ? "mehscan.source-evidence/v1" : "mehscan.native-call-evidence/v1", ".", [.. rules],
             coverage, reports.SelectMany(f => f.Items).ToArray(), reportScope, sourceEvidence ? paths.OrderBy(p => p.Id, StringComparer.Ordinal).ToArray() : null) { Diagnostics = [.. diagnostics], Configurations = configurations };

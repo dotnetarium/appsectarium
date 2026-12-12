@@ -9,6 +9,8 @@ internal sealed class DotnetProjects
     private readonly record struct Project(string Binary, string FrameworkOnly);
     private readonly Dictionary<string, Project> projects = new(StringComparer.Ordinal);
 
+    private readonly HashSet<string> ambiguous = new(StringComparer.Ordinal);
+
     public DotnetProjects(IEnumerable<SourceFile> files)
     {
         var inputs = files.Where(f => f.Relative.EndsWith(".csproj", StringComparison.Ordinal))
@@ -16,13 +18,26 @@ internal sealed class DotnetProjects
         foreach (var file in inputs)
         {
             string dir = DirectoryOf(file.Relative);
-            if (projects.ContainsKey(dir)) continue;
+            if (projects.ContainsKey(dir)) { ambiguous.Add(dir); continue; }
             try
             {
                 string xml = ChangedSnapshot.Utf8.GetString(File.ReadAllBytes(file.FullPath));
                 projects.Add(dir, Read(xml));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DecoderFallbackException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DecoderFallbackException) { ambiguous.Add(dir); }
+        }
+    }
+
+    // Without a project file, only join partial members from the same directory.
+    public string? ProjectKey(string path)
+    {
+        string dir = DirectoryOf(path);
+        while (true)
+        {
+            if (ambiguous.Contains(dir)) return null;
+            if (projects.ContainsKey(dir)) return dir;
+            if (dir.Length == 0) return DirectoryOf(path);
+            dir = DirectoryOf(dir);
         }
     }
 

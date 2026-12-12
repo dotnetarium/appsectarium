@@ -155,4 +155,185 @@ public sealed class CsharpHandoffTests
         var overloaded = Service.Replace("private readonly", "public void Show(int value) {} private readonly");
         Assert.Single(Scan(service: overloaded).SecurityPaths!);
     }
+
+    [Theory]
+    [InlineData("this.service.Show((label));")]
+    [InlineData("var a = label; var b = (a); service.Show(label: b);")]
+    [InlineData("var copy = label; label = \"fixed\"; service.Show(copy);")]
+    [InlineData("var service = new Other(); this.service.Show(label);")]
+    public void ResolvesTheValueAtCopyTimeAndExplicitReceivers(string body)
+    {
+        var report = Scan(body);
+        var path = Assert.Single(report.SecurityPaths!);
+        Assert.Equal("propagated", path.State);
+        Assert.Contains(path.Steps, s => s.Symbol?.StartsWith("argument ", StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData("var copy = label; copy = \"fixed\"; service.Show(copy);")]
+    [InlineData("var copy = \"fixed\"; service.Show(copy);")]
+    [InlineData("var service = new Other(); service.Show(label);")]
+    [InlineData("service.Show(message: label);")]
+    [InlineData("service.Show(ref label);")]
+    [InlineData("Action a = () => service.Show(label);")]
+    public void RejectsStaleCopiesShadowedMembersAndUnboundCalls(string body) => Unlinked(Scan(body));
+
+    [Fact]
+    public void NamedArgumentsMapByContractSlotIncludingOptionalParameters()
+    {
+        const string declaration = "public interface IReportService { void Show(string note, string value, int level = 0); }";
+        var implementation = Service.Replace("Show(string message)", "Show(string prefix, string message, int level)");
+        EvidenceReport Run(string call) => Scan(call, contract: declaration, service: implementation);
+        Assert.Single(Run("service.Show(value: label, note: \"a: b\");").SecurityPaths!);
+        Assert.Single(Run("service.Show(\"a: b\", label);").SecurityPaths!);
+        Unlinked(Run("service.Show(note: label, value: \"fixed\");"));
+        Unlinked(Run("service.Show(value: label);"));
+        Unlinked(Run("service.Show(value: label, value: \"fixed\");"));
+    }
+
+    [Fact]
+    public void KeepsDistinctProjectionsAndRejectsReplacedOrComputedMembers()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Filter.cs", """
+            public record Filter(string Title) {
+                public string Label { get; set; }
+                public string Fixed => "fixed";
+            }
+            """);
+        repo.Write("Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(IReportService service) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] Filter input) {
+                    service.Show(input.Title);
+                    var copy = input.Label;
+                    service.Show(copy);
+                    input.Label = "fixed";
+                    service.Show(input.Label);
+                    service.Show(input.Fixed);
+                }
+            }
+            """);
+        repo.Write("Service.cs", "using Microsoft.Extensions.Logging;\n" + Contract + Service);
+        var report = repo.Evidence();
+        var forwarded = report.Evidence.OfType<DotnetEvidence>().Where(e => e.RuleId == CsharpDocument.Forwarded).ToArray();
+        Assert.Equal(["Title", "Label"], forwarded.Select(e => e.Captures!["controller_member"].Text).OrderDescending());
+        Assert.DoesNotContain(forwarded, e => e.Captures!.Keys.Any(k => k.StartsWith("additional_", StringComparison.Ordinal)));
+        Assert.Equal(2, report.SecurityPaths!.Length);
+    }
+
+    [Fact]
+    public void MinimalApiPreservesTheActualSourceAndItsInjectedReceiver()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Program.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            app.MapGet("/show", ([FromQuery] string label, [FromServices] IReportCommand command) => {
+                var copy = label;
+                command.Show(copy);
+            });
+            app.MapGet("/other", ([FromQuery] string label, [FromQuery] IReportCommand command) => command.Show(label));
+            """);
+        repo.Write("Command.cs", "using Microsoft.Extensions.Logging;\n" + (Contract + Service).Replace("ReportService", "ReportCommand"));
+        var report = repo.Evidence();
+        var forwarded = Assert.Single(report.Evidence.OfType<DotnetEvidence>(), e => e.RuleId == CsharpDocument.Forwarded);
+        var source = Assert.Single(report.Evidence.OfType<DotnetEvidence>(), e => e.RuleId == CsharpDocument.Minimal && e.Location.Start.Line == 2);
+        Assert.Equal(source.Id, Assert.Single(forwarded.RelatedEvidence!));
+        Assert.Contains("minimal-api-handoff", forwarded.Tags);
+        Assert.Equal(2, Assert.Single(report.SecurityPaths!).Steps[0].Location.Start.Line);
+    }
+
+    [Fact]
+    public void PartialMembersUseTheirOwnImportsAndProject()
+    {
+        using var repo = new TestRepository();
+        repo.Write("App/App.csproj", "<Project />");
+        repo.Write("Other/Other.csproj", "<Project />");
+        repo.Write("App/Routes/Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public partial class RouteController : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) { handler.Show(label); }
+            }
+            """);
+        const string fields = "using Domain; public partial class RouteController { readonly IReportHandler handler; }";
+        repo.Write("Other/Fields.cs", fields);
+        repo.Write("App/Handler.cs", "using Microsoft.Extensions.Logging; namespace Domain; " + (Contract + Service).Replace("ReportService", "ReportHandler"));
+        Unlinked(repo.Evidence());
+        repo.Write("App/Fields.cs", fields);
+        Assert.Single(repo.Evidence().SecurityPaths!);
+    }
+
+    [Theory]
+    [InlineData("Routes/Route.cs", 5)]
+    [InlineData("Processing/Relay.cs", 5)]
+    public void ChangedCallsSurviveGroupingAtBothHops(string changed, int line)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Routes/Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(Relay relay) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) {
+                    relay.Run(label);
+                    relay.Run(label);
+                }
+            }
+            """);
+        repo.Write("Processing/Relay.cs", """
+            public class Relay(IReportService service) {
+                public void Run(string value) {
+                    var copy = value;
+                    service.Show(label: copy);
+                    service.Show(label: copy);
+                }
+            }
+            """);
+        repo.Write("Reports/Report.cs", "using Microsoft.Extensions.Logging;\n" + Contract + Service);
+        repo.Write("Elsewhere/Unrelated.cs", "class Unrelated {}");
+        var original = Assert.Single(repo.Evidence().SecurityPaths!);
+        Assert.Contains(original.Steps, s => s.Symbol == "intermediate parameter value");
+        var change = new ChangedFile(changed, "modified", ChangedLines: [new(line, line)]);
+        var full = Assert.Single(repo.Evidence(repo.Changes("full", change)).SecurityPaths!);
+        Assert.Equal(original.Id, full.Id);
+        Assert.Contains(full.Steps, s => s.Location.Path == changed && s.Location.Start.Line == line);
+        Assert.Single(repo.Scan(repo.Changes("full", change))["security_paths"]!.AsArray());
+        var impact = repo.Evidence(repo.Changes("impact", change));
+        Assert.Equal(original.Id, Assert.Single(impact.SecurityPaths!).Id);
+        Assert.Contains(impact.ImpactScope!.IncludedFiles!, f => f.Path == "Reports/Report.cs" && f.Reason == "resolved_handoff");
+        Assert.DoesNotContain(impact.Coverage, f => f.Path == "Elsewhere/Unrelated.cs");
+        Assert.Empty(repo.Evidence(repo.Changes("files", change)).SecurityPaths!);
+    }
+
+    [Fact]
+    public void PartialImplementationCanDeclareTheInterfaceAndMethodSeparately()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(IReportService service) : ControllerBase {
+                [HttpGet] public void Show([FromQuery] string label) => service.Show(label);
+            }
+            """);
+        repo.Write("Contract.cs", Contract + " public partial class ReportService : IReportService {}");
+        repo.Write("Method.cs", "using Microsoft.Extensions.Logging;\n" +
+            Service.Replace("class ReportService : IReportService", "partial class ReportService"));
+        Assert.Single(repo.Evidence().SecurityPaths!);
+        repo.Write("First.csproj", "<Project />");
+        repo.Write("Second.csproj", "<Project />");
+        Unlinked(repo.Evidence());
+    }
+
+    [Fact]
+    public void MultipleApplicableOptionalSignaturesAreUnresolved()
+    {
+        const string contract = """
+            public interface IReportService {
+                void Show(string label, int level = 0);
+                void Show(string label, bool enabled = true);
+            }
+            """;
+        string service = Service.Replace("Show(string message)", "Show(string message, int level)")
+            .Replace("private readonly", "public void Show(string message, bool enabled) {} private readonly");
+        Unlinked(Scan(contract: contract, service: service));
+        Assert.Single(Scan("service.Show(label, level: 1);", contract: contract, service: service).SecurityPaths!);
+    }
 }

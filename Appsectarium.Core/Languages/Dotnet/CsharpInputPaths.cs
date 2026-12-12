@@ -44,17 +44,19 @@ internal sealed partial class CsharpDocument
                 protections = pathProtections;
             if (sink.Capability == "redirect" && pathProtections != null && !conditional && redirectControls.Any(c =>
                 pathProtections.Contains(c.Item) && IdentifierNodes(c.Value).Any(n => Text(n) == name))) protections = pathProtections;
-            if (!conditional && protections != null)
-            {
-                AddInputPath(input, sink, [], false, protections);
-                continue;
-            }
             List<PathStep> initial = [];
             if (input.RuleId == Forwarded)
             {
-                initial.Add(new("alias", input.Captures["controller_call"].Location, null, "controller call into " + name));
+                string handler = input.Tags.Contains("minimal-api-handoff") ? "route" : "controller";
+                string first = input.Captures.GetValueOrDefault("service_parameter")?.Text ?? name;
+                initial.Add(new("alias", input.Captures["controller_call"].Location, null, handler + " call into " + first));
                 if (input.Captures.TryGetValue("service_call", out var service)) initial.Add(new("alias", service.Location, null, "service call into " + name));
                 initial.Add(new("assignment", input.Location, null, "unique callee parameter " + name));
+            }
+            if (!conditional && protections != null)
+            {
+                AddInputPath(input, sink, [.. initial], false, protections);
+                continue;
             }
             var tracked = new Dictionary<string, PathStep[]>(StringComparer.Ordinal) { [name] = [.. initial] };
             for (int n = scope + 1; n < target; n++)
@@ -121,6 +123,10 @@ internal sealed partial class CsharpDocument
             string kind = step.Kind switch { "ineffective_protection" => "IneffectiveProtection", "alias" => "Alias", "source" => "Source", "protection" => "Protection", "assignment" => "Assignment", _ => "Sink" };
             key.Append(CultureInfo.InvariantCulture, $"\0{kind}\0{step.Location.Start.ByteOffset}\0{step.Location.End.ByteOffset}");
         }
+        // Supplemental evidence must be visible to changed-line filtering without
+        // changing the identity of an existing source-to-operation relationship.
+        if (input.RuleId == Forwarded)
+            steps = ExpandHandoffSteps(input.Captures!, steps);
         List<string> reasons = [];
         if (input.Confidence != "high") reasons.Add("source_observation_not_high_confidence");
         string? binding = input.RuleId switch

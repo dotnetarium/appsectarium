@@ -7,6 +7,7 @@ internal sealed class ScanContext(List<SourceFile> discovered, ImpactScope? scop
     public bool IncludeReviewQuestions => includeReviewQuestions;
     public bool IncludeTests => includeTests;
     public bool IsImpactScan => scope?.ResultPolicy == "impact_scope";
+    internal IEnumerable<string> ImpactChanges => IsImpactScan ? scope!.ChangedFiles.Select(f => f.Path) : [];
     public ScanProfile? Profile => profile;
     internal CsharpSyntaxCache? CsharpSyntax => csharpSyntax;
     internal JavaProject? JavaTypes { get; set; }
