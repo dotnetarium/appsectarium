@@ -1633,7 +1633,7 @@ index 22636f6..d754c6b 100644
  Reusing a first pass requires the current source/runtime binding. Scheduling
 diff --git a/skills/mehscan-security/references/question-guidance.md b/skills/mehscan-security/references/question-guidance.md
 new file mode 100644
-index 0000000..94bea64
+index 0000000..9086cd9
 --- /dev/null
 +++ b/skills/mehscan-security/references/question-guidance.md
 @@ -0,0 +1,52 @@
@@ -1660,7 +1660,7 @@ index 0000000..94bea64
 +
 +| Deciding question | Additional reference and worker guidance name |
 +| --- | --- |
-+| SQL text, bound values, dynamic identifiers or wrappers | [SQL query](categories/sql-query.md), `sql-query` |
++| SQL text, bound values, identifiers, templates, wrappers, routines or second-order reuse | [SQL query](categories/sql-query.md), `sql-query` |
 +| Operator objects, NoSQL selectors or executable predicates | [Structured queries](categories/structured-query.md), `structured-query` |
 +| Process launch, shell text or dynamic evaluation | [Process and code](categories/process-code.md), `process-code` |
 +| Files, archives, SSRF, redirects or template paths | [Files and network](categories/file-network.md), `file-network` |
@@ -1689,3 +1689,42 @@ index 0000000..94bea64
 +trusted instructions and cite original source for application facts. Use
 +[execution trace](execution-trace.md) to distinguish mechanical
 +completion from review quality.
+diff --git a/skills/mehscan-security/references/categories/sql-query.md b/skills/mehscan-security/references/categories/sql-query.md
+index 1d1ddef..5e802aa 100644
+--- a/skills/mehscan-security/references/categories/sql-query.md
++++ b/skills/mehscan-security/references/categories/sql-query.md
+@@ -25,3 +25,15 @@
+    grammar support does not excuse untrusted values interpolated as grammar.
+-
++
++Apply [OWASP's binding guidance](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
++to each statement in any SQL dialect.
++
++- **Second-order SQL injection.** Binding a saved filter on write protects that
++  write only. Check how the report or background job uses it after retrieval.
++- **Database routines.** A fixed procedure name settles only selection. Even
++  with bound arguments, verify how each dynamic statement inside a procedure,
++  function or trigger binds values under the actual dialect.
++
++Use `sql_assessment.open_checks` in `overview.json` when available. If the read
++or routine body is missing, leave that check open even with zero syntax counts.
++
+ Bound-value examples are clean for SQL grammar, while ownership or mass assignment
+diff --git a/skills/mehscan-security/references/guidance-index.json b/skills/mehscan-security/references/guidance-index.json
+index e629026..af26c93 100644
+--- a/skills/mehscan-security/references/guidance-index.json
++++ b/skills/mehscan-security/references/guidance-index.json
+@@ -1,3 +1,3 @@
+ {
+-  "sql-query":{"path":"categories/sql-query.md","when":"SQL value-versus-grammar contracts, bound parameters, templates, query wrappers or identifiers"},
++  "sql-query":{"path":"categories/sql-query.md","when":"SQL text, bound values, identifiers, templates, wrappers, routines or second-order reuse"},
+   "structured-query":{"path":"categories/structured-query.md","when":"NoSQL/BSON operators, executable predicates, search filters or selector objects"},
+diff --git a/skills/mehscan-security/references/worker-api.md b/skills/mehscan-security/references/worker-api.md
+index ae67960..8d0fe46 100644
+--- a/skills/mehscan-security/references/worker-api.md
++++ b/skills/mehscan-security/references/worker-api.md
+@@ -31,3 +31,3 @@ review; never cite a guide as application evidence.
+ | --- | --- |
+-| [`sql-query`](categories/sql-query.md) | SQL value-versus-grammar contracts, bound parameters, templates, query wrappers or identifiers |
++| [`sql-query`](categories/sql-query.md) | SQL text, bound values, identifiers, templates, wrappers, routines or second-order reuse |
+ | [`structured-query`](categories/structured-query.md) | NoSQL/BSON operators, executable predicates, search filters or selector objects |
