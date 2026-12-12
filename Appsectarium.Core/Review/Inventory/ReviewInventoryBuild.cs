@@ -242,6 +242,7 @@ internal static partial class ReviewBundles
         Disambiguate(catalog);
         foreach (var entry in entries) entry["identity"] = Pick(subjects[Str(entry["review_id"])!], "anchor_id","occurrence_key","subject_key","continuity");
         inventory["marker_admission"] = accounting;
+        SaveMarkerSignals(inventory, markers);
         inventory["admission_audit"] = AdmissionAudit(observations.Where(ReviewBoundary), dispositions);
         inventory["entries"] = MapObjects(entries);
     }
