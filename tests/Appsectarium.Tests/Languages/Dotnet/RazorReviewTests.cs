@@ -118,6 +118,81 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void CopiedMembersAreNavigationOnlyAndKeepTheDestinationType()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Card.cs", """
+            record Card { public string Title { get; set; } }
+            class Builder {
+                record Card { public string Title { get; set; } }
+                void Other(Card card) { card.Title = unrelated.Text; }
+                class Nested { void Other(Card card) { card.Title = hidden.Text; } }
+            }
+            class Factory {
+                void Build(Card card) {
+                    card.Title = order.Description;
+                    var next = new Card { Title = row.Label };
+                    next.Title = alternate.Value;
+                    next.Title += suffix.Text;
+                    next.Title = other?.Name ?? fallback.Text;
+                    next.Title = GetOther().Text;
+                }
+            }
+            """);
+        repo.Write("Card.cshtml", "@model Card\n" + Raw);
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        var writes = facts.Where(f => (string?)f!["role"] == "property_assignment").ToArray();
+        Assert.Equal(3, writes.Length);
+        Assert.Contains(writes, w => (string?)w!["excerpt"] == "card.Title = order.Description");
+        Assert.Contains(writes, w => (string?)w!["excerpt"] == "Title = row.Label");
+        Assert.Contains(writes, w => (string?)w!["excerpt"] == "next.Title = alternate.Value");
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] is "bound_remote_input" or "persistence_call_observed");
+    }
+
+    [Fact]
+    public void CollectionUsesItsOwnNestedElementBeforeAnUnrelatedTopLevelType()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Rows.cs", """
+            record Page {
+                public IList<Row> Rows { get; set; }
+                public record Row { public string Name { get; set; } }
+            }
+            record Row { public string Name { get; set; } }
+            namespace Other { record Page { public int Count { get; set; } } }
+            class Builder {
+                void Build() {
+                    var entry = new Page.Row { Name = formatter.Display(value) };
+                    var other = new Row { Name = unrelated.Name };
+                }
+            }
+            """);
+        repo.Write("List.cshtml", "@model Page\n@foreach (var item in Model.Rows) {\n@Html.Raw(item.Name)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        var write = Assert.Single(facts, f => (string?)f!["role"] == "property_assignment")!;
+        Assert.Equal("Name = formatter.Display(value)", (string?)write["excerpt"]);
+    }
+
+    [Fact]
+    public void CollectionCannotBorrowANestedElementFromAnotherDeclaration()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Rows.cs", """
+            namespace A {
+                record Page { public IList<Row> Rows { get; set; } }
+                record Row { public string Name { get; set; } }
+            }
+            namespace B {
+                record Page { public record Row { public string Name { get; set; } } }
+                class Factory { void Build() { var row = new Page.Row { Name = other.Title }; } }
+            }
+            """);
+        repo.Write("List.cshtml", "@model Page\n@foreach (var item in Model.Rows) {\n@Html.Raw(item.Name)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] is "model_property" or "property_assignment");
+    }
+
+    [Fact]
     public void AmbiguousCollectionElementTypesDoNotSupplyWriters()
     {
         using var repo = new TestRepository();
