@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Appsectarium.Reporting;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Extensions.Skills;
@@ -35,6 +36,21 @@ internal static partial class Program
 
     private static async Task RunMcp(Dictionary<string, string> options)
     {
+        string? version = options.GetValueOrDefault("--expected-version");
+        if (version != null && version != Scanner.EngineVersion)
+            throw new InvalidDataException($"This MCP registration requires Appsectarium {version}. Found {Scanner.EngineVersion}.");
+        string? workspaceConfig = options.GetValueOrDefault("--workspace-config");
+        if (workspaceConfig != null && (workspaceConfig != PortableWorkspaceConfig || !options.ContainsKey("--workspace-root")))
+            throw new ArgumentException("--workspace-config accepts .mcp.json with --workspace-root");
+        if (options.Remove("--workspace-root", out var workspace))
+        {
+            if (options.ContainsKey("--source-root") || options.ContainsKey("--project-run") || version == null)
+                throw new ArgumentException("--workspace-root requires --expected-version and supplies the source root");
+            string checkout = FindSetupWorkspace(workspace, version, codex: workspaceConfig == null);
+            ProjectReceipt.Outside(checkout, Environment.ProcessPath ?? throw new IOException("Cannot locate the executable"));
+            ProjectReceipt.Outside(checkout, PackagedSkillPath);
+            options.Add("--source-root", checkout);
+        }
         var (root, project) = ResolveMcpBinding(options);
         if (!File.Exists(Path.Combine(PackagedSkillPath, "SKILL.md")))
             throw new IOException("The matching skill is missing. Run MCP from the complete Appsectarium package.");
@@ -106,8 +122,10 @@ internal static partial class Program
         var builder = new ServiceCollection().AddMcpServer(options =>
         {
             options.ServerInfo = new() { Name = "appsectarium", Version = Scanner.EngineVersion };
-            options.ServerInstructions = "Use the appsectarium skill for Appsectarium reviews. "
-                + $"Skill bundle {skillBundleId}. Skill package SHA-256 {packageSha256}. "
+            options.ServerInstructions = "Use the appsectarium skill for Appsectarium reviews. Confirm the checkout matches the requested source before using these tools.\n"
+                + $"{McpCheckoutLine(root)}\n"
+                + (project == null ? "Review status becomes available when a saved review is bound at startup.\n" : $"Saved review: {project}\n")
+                + $"Skill bundle {skillBundleId}. {McpPackageDigestLine(packageSha256)} "
                 + $"This release's local --skill-root is {PackagedSkillPath}. Its scanner executable is {Environment.ProcessPath}.";
             options.ToolCollection = tools;
         }).WithStdioServerTransport();
@@ -116,6 +134,10 @@ internal static partial class Program
         await using var services = builder.Services.BuildServiceProvider();
         await services.GetRequiredService<McpServer>().RunAsync();
     }
+
+    private static string McpCheckoutLine(string root) => "Bound checkout: " + JsonValue.Create(root)!.ToJsonString(OutputContext.Default.Options);
+
+    private static string McpPackageDigestLine(string digest) => $"Skill package SHA-256 {digest}.";
 
     private sealed class LocalMcpTool(string name, string description, string schema, Func<McpArguments, JsonElement> run) : McpServerTool
     {

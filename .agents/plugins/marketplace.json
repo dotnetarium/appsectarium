@@ -1,0 +1,20 @@
+{
+  "name": "dotnetarium",
+  "interface": {
+    "displayName": "Dotnetarium"
+  },
+  "plugins": [
+    {
+      "name": "appsectarium-onboarding",
+      "source": {
+        "source": "local",
+        "path": "./plugins/appsectarium-onboarding"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

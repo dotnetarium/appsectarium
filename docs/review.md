@@ -4,7 +4,7 @@ A scan collects observations and leads. A review checks what the source actually
 
 ## Use the agent skill
 
-Load `skills/appsectarium/SKILL.md` from your .NET archive. Keep its `references/` directory beside it. Point your agent at the matching scanner, identify the repository or checkout, and give it the scope and allowance for the review. [Install the preview](dotnet-preview.md)
+Connect your agent to the checkout and activate its Appsectarium skill. The quickstart includes a Value prompt and the files to keep for follow-up. [First review with an agent](local-mcp.md#run-your-first-review)
 
 | When you want to… | Ask for… |
 | --- | --- |
