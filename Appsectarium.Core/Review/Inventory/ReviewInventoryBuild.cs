@@ -243,7 +243,7 @@ internal static partial class ReviewBundles
                 if (reads.Find(expression, checked((int)(ulong)entry["line"]!)) is {} read)
                 {
                     var header = Source(path).Slice(read.Header, read.Header, out _);
-                    entry["operand_facts"]!.AsArray().Add(new JsonObject { ["kind"] = "local_operand_origin",
+                    entry["operand_facts"]!.AsArray().Add((JsonNode)new JsonObject { ["kind"] = "local_operand_origin",
                         ["role"] = "collection_read", ["value"] = read.Member,
                         ["location"] = JsonSerializer.SerializeToNode(header.Location, OutputContext.Default.Location) });
                     job?.CollectionReads.Add(Str(anchor["id"])!, read);
