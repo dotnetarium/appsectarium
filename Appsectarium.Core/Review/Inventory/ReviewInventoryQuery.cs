@@ -245,11 +245,15 @@ internal static partial class ReviewBundles
     private static JsonObject ImplementationQueue(List<JsonObject> entries, JsonObject inventory, ulong offset, int limit)
     {
         var order = ChangedSnapshot.PathOrder;
-        // Group repeated direct model reads within a view for navigation only. An unknown
-        // producer stays site-specific even when the view and output rule match.
-        static (string?, string?) RazorGroup(JsonObject e) =>
-            Razor.PositionFor(Str(e["rule_id"])) == null ? default :
-            (RazorFact(e, "output_context"), RazorFact(e, "local_operand_origin") ?? Str(e["review_id"]));
+        // Group direct model reads and reads within a single foreach block for
+        // navigation only. Unknown producers stay site-specific.
+        static (string?, string?, ulong?) RazorGroup(JsonObject e)
+        {
+            if (Razor.PositionFor(Str(e["rule_id"])) == null) return default;
+            var origin = Objects(e["operand_facts"]).FirstOrDefault(f => Str(f["kind"]) == "local_operand_origin");
+            return (RazorFact(e, "output_context"), Str(origin?["value"]) ?? Str(e["review_id"]),
+                Num(origin?["location"]?["start"]?["byte_offset"]));
+        }
         var groups = entries.Select(e => (Entry: e, Loc: OperationLocation(e))).GroupBy(row =>
             (Path: Str(row.Entry["path"]), Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
              Start: Num(row.Loc?["start"]?["byte_offset"]), End: Num(row.Loc?["end"]?["byte_offset"]),

@@ -103,6 +103,7 @@ internal static partial class ReviewBundles
 
         var jsReview = new Lazy<JavaScriptReviewOperands>(() => new(files, Source));
         var routeScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
+        var collections = new Dictionary<string, RazorCollectionReads>(StringComparer.Ordinal);
         var yamlManifests = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool DefaultDataYaml(JsonObject anchor)
         {
@@ -234,6 +235,20 @@ internal static partial class ReviewBundles
             subjects[id] = QuestionSubject(Index(path), catalog, anchor);
             string strength = priority switch { 0 => "source_sink_cooccurrence", 1 => "operation", _ => "sink" };
             var entry = InventoryEntry(anchor, id, "observation", strength, symbol);
+            if (Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.Text && RazorFact(anchor, "output_context") == "html-text" &&
+                path.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) &&
+                CaptureText(anchor, "html") is {} expression && expression.Contains('.') && !expression.StartsWith("Model.", StringComparison.Ordinal))
+            {
+                if (!collections.TryGetValue(path, out var reads)) collections[path] = reads = new(Source(path));
+                if (reads.Find(expression, checked((int)(ulong)entry["line"]!)) is {} read)
+                {
+                    var header = Source(path).Slice(read.Header, read.Header, out _);
+                    entry["operand_facts"]!.AsArray().Add(new JsonObject { ["kind"] = "local_operand_origin",
+                        ["role"] = "collection_read", ["value"] = read.Member,
+                        ["location"] = JsonSerializer.SerializeToNode(header.Location, OutputContext.Default.Location) });
+                    job?.CollectionReads.Add(Str(anchor["id"])!, read);
+                }
+            }
             if (strength == "sink" && Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.ScriptString &&
                 FixedRazorRoute(anchor, path, Source, routeScope))
                 entry["value_hint"] = new JsonObject { ["reason"] = "razor_fixed_route_research", ["target"] = path,

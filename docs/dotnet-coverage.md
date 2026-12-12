@@ -40,7 +40,9 @@ Each `@Html.Raw` review uses the control linked to that output ID, expression an
 
 In HTML text, a complete expression made of ordinary or verbatim string literals, parentheses and string concatenation can close the fixed-value question in both queues. The inventory records `fixed_razor_string_expression` in `admission_audit.closed_operands` for these compositions. Plain literals remain validation evidence. An expression containing a model value stays open even when it begins and ends with quotes.
 
-`review-inventory-list --group-by implementation` keeps separate review IDs. Within one view, repeated direct `Model.Property` reads with a simple `@model` declaration can share a navigation group for the same output context. When the model and property declarations match uniquely, the renderer reuses their source facts within the review batch. Check each use separately. These facts establish neither a runtime storage path nor an encoding guarantee.
+`review-inventory-list --group-by implementation` keeps separate review IDs. Within one view, repeated direct `Model.Property` reads with a simple `@model` declaration can share a navigation group for the same output context. Repeated HTML text reads such as `@Html.Raw(item.Price)` can also share a group inside one `@foreach (var item in Model.Items)` block. Separate loops and output contexts keep separate groups.
+
+When class or record properties resolve uniquely, review bundles can cite the property declaration, collection and loop, and assignments from direct or awaited calls. A local initializer can supply a citation if the local reaches the assignment without a detected intervening write. The renderer reuses matching source excerpts within a batch. Check each use separately, including alternative writers, the active formatter, its configuration and the final output context. These citations alone cannot establish runtime storage, retrieval or encoding.
 
 ### Interpreting C# evidence
 

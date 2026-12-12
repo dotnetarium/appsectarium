@@ -13,7 +13,7 @@ internal static partial class ReviewBundles
     {
         private const string Engine = "mehscan csharp-review-neighborhood 1";
         private sealed record Site(Location Location, string Excerpt);
-        private sealed record Property(string Owner, string Name, string Type, Site Site);
+        private sealed record Property(string Owner, string QualifiedOwner, string Name, string Type, Site Site);
         private sealed record Parameter(string Name, string Type);
         private sealed record Call(string Name, string[] Arguments, string Caller, Site Site);
         private sealed record Method(string Name, Parameter[] Parameters, List<Call> Calls)
@@ -21,10 +21,11 @@ internal static partial class ReviewBundles
             internal Call? Persist(string carrier) => Calls.FirstOrDefault(c => c.Name is "Add" or "AddAsync" or "Update" or "UpdateRange" && c.Arguments.Contains(carrier));
         }
         private sealed record Assignment(string Owner, string Property, string Value, string? Carrier, Method Method, Site Site);
-        private sealed record ProducerCall(string Owner, string Property, string Function, Site Write, Site? Initializer);
+        private sealed record ProducerCall(string Owner, string Container, string Property, string Function, Site Write, Site? Initializer);
 
         private readonly Dictionary<(string Path, string ModelProperty, string Context), (JsonObject[] Facts, bool Limited)> producerFacts = [];
         private readonly List<Property> properties = [];
+        private readonly Dictionary<string, int> typeCounts = new(StringComparer.Ordinal);
         private readonly List<Assignment> assignments = [];
         private readonly List<ProducerCall> producerCalls = [];
         private readonly List<Method> methods = [];
@@ -97,6 +98,7 @@ internal static partial class ReviewBundles
                 else if (tree.KindName(target) is "tuple_expression" or "argument" or "parenthesized_expression")
                     foreach (int child in tree.Children(target).Where(n => tree[n].Named)) Forget(child, method);
             }
+            var containers = new Dictionary<int, string>();
             void Producer(int site, int method, string type, string property)
             {
                 int right = tree.Field(site, "right");
@@ -111,7 +113,8 @@ internal static partial class ReviewBundles
                 if (right < 0 || tree.KindName(right) != "invocation_expression") return;
                 string function = Compact(Field(right, "function"));
                 if (!function.Split('.').All(part => Identifier(part) != null)) return;
-                producerCalls.Add(new(type, property, function, SiteAt(site), initializer));
+                int parent = tree.Ancestors(method).FirstOrDefault(containers.ContainsKey, -1);
+                producerCalls.Add(new(type, containers.GetValueOrDefault(parent, ""), property, function, SiteAt(site), initializer));
             }
             var byMethod = new Dictionary<int, Method>();
             for (int i = 0; i < tree.Count; i++)
@@ -119,14 +122,18 @@ internal static partial class ReviewBundles
                 switch (tree.KindName(i))
                 {
                     case "class_declaration" or "struct_declaration" or "interface_declaration" or "record_declaration":
-                        AddDefinition(source, tree, i, Field(i, "name"), true);
+                        string typeName = Field(i, "name");
+                        AddDefinition(source, tree, i, typeName, true);
+                        int outer = tree.Ancestors(i).FirstOrDefault(containers.ContainsKey, -1);
+                        string qualified = outer < 0 ? typeName : containers[outer] + "." + typeName;
+                        containers[i] = qualified;
+                        typeCounts[qualified] = typeCounts.GetValueOrDefault(qualified) + 1;
                         break;
                     case "property_declaration":
-                        int container = tree.Ancestors(i).FirstOrDefault(n => tree.KindName(n) is
-                            "class_declaration" or "record_declaration" or "interface_declaration" or "struct_declaration", -1);
+                        int container = tree.Ancestors(i).FirstOrDefault(containers.ContainsKey, -1);
                         if (container >= 0 && tree.KindName(container) is "class_declaration" or "record_declaration" &&
                             Identifier(Field(container, "name")) is {} owner && Identifier(Field(i, "name")) is {} prop)
-                            properties.Add(new(owner, prop, Compact(Field(i, "type")), SiteAt(i)));
+                            properties.Add(new(owner, containers[container], prop, Compact(Field(i, "type")), SiteAt(i)));
                         break;
                     case "method_declaration":
                         if (Identifier(Field(i, "name")) is not {} methodName) break;
@@ -161,7 +168,8 @@ internal static partial class ReviewBundles
                         if (creation > enclosing)
                         {
                             type = Element(Field(creation, "type"));
-                            producerType = left == property ? Identifier(Field(creation, "type")) : null;
+                            string created = Compact(Field(creation, "type"));
+                            producerType = left == property && created.Split('.').All(s => Identifier(s) != null) ? created : null;
                             carrier = Identifier(Field(Ancestor(creation, "variable_declarator"), "name"));
                         }
                         else
@@ -221,6 +229,38 @@ internal static partial class ReviewBundles
 
         internal static bool HasProperty(string expression) => Terminal(expression) != null;
 
+        private (Property Collection, Property Item)? CollectionProperties(CollectionRead read)
+        {
+            if (typeCounts.GetValueOrDefault(read.Model) != 1 ||
+                properties.Where(p => p.QualifiedOwner == read.Model && p.Name == read.Collection).ToArray() is not [var collection]) return null;
+            string type = collection.Type.TrimEnd('?');
+            int open = type.IndexOf('<');
+            string? element = type.EndsWith("[]", StringComparison.Ordinal) ? Identifier(type[..^2]) :
+                open > 0 && type.EndsWith('>') && type[..open] is "List" or "IList" or "IReadOnlyList" or "ICollection" or "IEnumerable"
+                    ? Identifier(type[(open + 1)..^1]) : null;
+            if (element == null) return null;
+            string nested = read.Model + "." + element;
+            if (typeCounts.GetValueOrDefault(nested) + typeCounts.GetValueOrDefault(element) != 1) return null;
+            string owner = typeCounts.ContainsKey(nested) ? nested : element;
+            return properties.Where(p => p.QualifiedOwner == owner && p.Name == read.Property).ToArray() is [var item]
+                ? (collection, item) : null;
+        }
+
+        private void AddProducerCalls(string owner, string property, bool includeAssignments, List<JsonObject> facts)
+        {
+            foreach (var call in producerCalls.Where(c => c.Owner == owner && c.Property == property))
+            {
+                // A nested type visible at the assignment can hide an unrelated
+                // top-level type with the same short name.
+                if (typeCounts.ContainsKey(call.Container + "." + owner)) continue;
+                string symbol = $"{owner}.{property} <- {call.Function}(...)";
+                if (call.Initializer == null || !includeAssignments || !assignments.Any(a => a.Site.Location == call.Write.Location))
+                    facts.Add(SyntaxFact("property_assignment", symbol, call.Write));
+                if (call.Initializer != null)
+                    facts.Add(SyntaxFact("local_value_initializer", symbol, call.Initializer));
+            }
+        }
+
         internal bool AddFacts(JsonObject anchor, SourceText source, List<JsonObject> result)
         {
             string expression = CaptureText(anchor, "html")!;
@@ -230,7 +270,9 @@ internal static partial class ReviewBundles
             if (declared == null && expression == "Model." + property && source.Bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) &&
                 new RazorBindings(Encoding.UTF8.GetString(source.Bytes.AsSpan(Encoding.UTF8.Preamble.Length))).DeclaredModel is {} model)
                 declared = model + "." + property;
-            var key = (path, declared ?? "", RazorFact(anchor, "output_context") ?? "");
+            input.CollectionReads.TryGetValue(Str(anchor["id"])!, out var read);
+            var key = (path, read == null ? declared ?? "" : $"{read.Member}@{read.Header}", RazorFact(anchor, "output_context") ?? "");
+            if (read != null) declared = read.Member;
             if (declared != null && producerFacts.TryGetValue(key, out var cached))
             {
                 // Only the source excerpts are shared. Keep the render location and decision per site.
@@ -241,24 +283,29 @@ internal static partial class ReviewBundles
 
             string view = Encoding.UTF8.GetString(source.Bytes);
             bool truncated = false;
-            foreach (string owner in Owners(expression, property, view))
+            var pair = read == null ? null : CollectionProperties(read);
+            if (read != null && pair == null) return false;
+            IEnumerable<string> owners = pair is {} bound ? [bound.Item.QualifiedOwner] : Owners(expression, property, view);
+            foreach (string owner in owners)
             {
                 string member = $"{owner}.{property}";
-                var declarations = properties.Where(p => p.Owner == owner && p.Name == property).ToArray();
-                bool direct = declared == member && expression == "Model." + property && declarations.Length == 1 &&
+                Property[] declarations = pair is {} matched ? [matched.Item] :
+                    properties.Where(p => p.Owner == owner && p.Name == property).ToArray();
+                bool direct = pair != null || declared == member && expression == "Model." + property && declarations.Length == 1 &&
                     definitions.Count(d => d.IsType && d.Name == owner) == 1;
                 if (declared != null && !direct) continue;
                 var facts = declarations.Select(p => SyntaxFact("model_property", $"{member}: {p.Type}", p.Site)).ToList();
-                if (direct)
-                    foreach (var call in producerCalls.Where(c => c.Owner == owner && c.Property == property))
-                    {
-                        if (call.Initializer == null || !assignments.Any(a => a.Site.Location == call.Write.Location))
-                            facts.Add(SyntaxFact("property_assignment", $"{member} <- {call.Function}(...)", call.Write));
-                        if (call.Initializer != null)
-                            facts.Add(SyntaxFact("local_value_initializer", $"{member} <- {call.Function}(...)", call.Initializer));
-                    }
+                if (read != null && pair is {} loop)
+                {
+                    var header = source.Slice(read.Header, read.Header, out _);
+                    facts.Add(NeighborhoodFact("collection_read", read.Member,
+                        JsonSerializer.SerializeToNode(header.Location, OutputContext.Default.Location)!, header.Text.Trim(), "textual", Engine));
+                    facts.Add(SyntaxFact("collection_property", $"{read.Model}.{read.Collection}: {loop.Collection.Type}", loop.Collection.Site));
+                }
+                bool uniqueWriterType = read == null || definitions.Count(d => d.IsType && d.Name == owner) == 1;
+                if (direct) AddProducerCalls(owner, property, uniqueWriterType, facts);
                 bool stored = false;
-                foreach (var a in assignments.Where(a => a.Owner == owner && a.Property == property))
+                foreach (var a in assignments.Where(a => uniqueWriterType && a.Owner == owner && a.Property == property))
                 {
                     var writer = new List<JsonObject> { SyntaxFact("property_assignment", $"{member} <- {a.Value}", a.Site) };
                     if (Source(a.Site.Location.Path, a.Method.Name, a.Value) is {} inputFact)
@@ -279,7 +326,7 @@ internal static partial class ReviewBundles
                 bool limited = stored && Retrieval(path, view, facts);
                 truncated |= limited;
                 if (direct) producerFacts[key] = ([.. facts], limited);
-                result.Add(EvidenceFact("raw_output_sink", member, anchor));
+                result.Add(EvidenceFact("raw_output_sink", read?.Member ?? member, anchor));
                 result.AddRange(facts);
             }
             return truncated;

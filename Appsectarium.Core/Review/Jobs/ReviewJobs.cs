@@ -16,6 +16,7 @@ internal static partial class ReviewBundles
         internal Lazy<KotlinDocument.ReviewProject> Kotlin = null!;
         internal Dictionary<string, JsonObject> Evidence = [];
         internal readonly Dictionary<string, ReviewOperationIdentity> OperationIdentities = [];
+        internal readonly Dictionary<string, CollectionRead> CollectionReads = [];
         internal readonly Dictionary<string, JsonObject> Paths = [];
         internal int Recognized, Excluded;
         internal ReviewBuildProfile? Profile;

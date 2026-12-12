@@ -11,6 +11,94 @@ public sealed class RazorReviewTests
     private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
 
     [Fact]
+    public void LoopReadsShareWriterCitationsOnlyInsideOneCollectionAndOutputContext()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        repo.Write("Page.cs", """
+            record Page {
+                public IList<Row> Rows { get; set; }
+                public IList<Entry> Extras { get; set; }
+                public record Entry { public string Amount { get; set; } }
+            }
+            record Row { public string Amount { get; set; } }
+            class Other {
+                public record Row { public string Amount { get; set; } }
+                void Fill(Row row) { row.Amount = Unrelated(value); }
+            }
+            class Builder {
+                void Build(Page page) {
+                    var row = new Row();
+                    row.Amount = printer.Render(value, true);
+                    page.Rows.Add(row);
+                    page.Extras.Add(new Page.Entry { Amount = printer.Other(value) });
+                }
+            }
+            """);
+        repo.Write("View.cshtml", """
+            @model Page
+            @foreach (var item in Model.Rows)
+            {
+                @if (show)
+                {
+                    @Html.Raw(item.Amount)
+                }
+                <span>@Html.Raw(item.Amount)</span>
+                <a title="@Html.Raw(item.Amount)">More</a>
+            }
+            @foreach (var item in Model.Extras) {
+                @Html.Raw(item.Amount)
+            }
+            @foreach (var item in Model.Rows) {
+                @Html.Raw(item.Amount)
+            }
+            @Html.Raw(item.Amount)
+            """);
+        var jobs = Jobs(repo);
+        Assert.Equal(6, jobs.Count);
+        var citations = new HashSet<string>();
+        foreach (var job in jobs)
+        {
+            var facts = job!["facts"]!.AsArray();
+            int line = (int)(ulong)job["evidence"]![0]!["location"]!["start"]!["line"]!;
+            if (line is 9 or 17)
+            {
+                Assert.DoesNotContain(facts, f => (string?)f!["role"] == "collection_read");
+                continue;
+            }
+            var write = Assert.Single(facts, f => (string?)f!["role"] == "property_assignment")!;
+            Assert.Contains(line == 12 ? "printer.Other" : "printer.Render", (string)write["excerpt"]!);
+            var sink = Assert.Single(facts, f => (string?)f!["role"] == "raw_output_sink")!;
+            Assert.Equal((string?)job["anchor_evidence_ids"]![0], (string?)sink["evidence_id"]);
+            if (line is 6 or 8) citations.Add((string)write["evidence_id"]!);
+        }
+        Assert.Single(citations);
+        string dir = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var groups = ReviewBundles.InventoryList(dir, new(Grouping: "implementation"))["groups"]!.AsArray();
+        Assert.Equal(5, groups.Count);
+        var ids = groups.SelectMany(g => g!["review_ids"]!.AsArray()).Select(id => (string)id!).ToArray();
+        Assert.Equal(6, ids.Length);
+        Assert.Equal(6, ids.Distinct().Count());
+        Assert.Single(groups, g => (int)g!["review_count"]! == 2);
+    }
+
+    [Fact]
+    public void AmbiguousCollectionElementTypesDoNotSupplyWriters()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Rows.cs", """
+            record Page { public IList<Row> Rows { get; set; } }
+            namespace A { record Row { public string Name { get; set; } } }
+            namespace B { record Row { public string Name { get; set; } } }
+            class Builder { void Fill(Row row) { row.Name = Print(value); } }
+            """);
+        repo.Write("List.cshtml", "@model Page\n@foreach (var item in Model.Rows) {\n@Html.Raw(item.Name)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] is "model_property" or "property_assignment");
+    }
+
+    [Fact]
     public void RecordWritersIncludeExactCallsAndKeepEachRenderSeparate()
     {
         using var repo = new TestRepository();
