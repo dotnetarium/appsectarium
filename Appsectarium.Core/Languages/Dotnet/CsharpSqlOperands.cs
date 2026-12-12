@@ -38,8 +38,12 @@ internal sealed partial class CsharpDocument
         return writes.FindLast(w => w.Name == name && tree[w.Node].Start < tree[node].Start)?.Value ?? -1;
     }
 
+    internal const string FixedProcedureTag = "csharp-query:literal-procedure-name";
+    internal const string UnknownModeTag = "query-role:unknown-command-type";
+    private bool SqlStringLiteral(int n) => Kind(n) is "string_literal" or "verbatim_string_literal" or "raw_string_literal";
+
     private void AddSqlQuery(int call, int operand, string rule, List<string> tags, bool ef = false,
-        Dictionary<string, SourceMatch>? captures = null, OperandFact[]? facts = null, int sqlText = -1)
+        Dictionary<string, SourceMatch>? captures = null, OperandFact[]? facts = null, int sqlText = -1, SqlMode mode = SqlMode.Text)
     {
         var extra = captures ?? new Dictionary<string, SourceMatch>(StringComparer.Ordinal);
         if (sqlText >= 0)
@@ -47,26 +51,26 @@ internal sealed partial class CsharpDocument
             tags.Add("query-envelope:dapper-command-definition");
             extra.Add("query_envelope", Capture(operand));
             operand = sqlText;
-            if (extra.ContainsKey("query_values")) tags.Add("query-bindings:separate");
         }
+        if (extra.ContainsKey("query_values")) tags.Add("query-bindings:separate");
         int expression = SqlExpression(operand);
         if (expression < 0) expression = operand;
         int producer = SqlStableLocalInitializer(expression);
         string query = Text(expression).Trim();
         bool includeLiteral = !ef && rule is not (CommandText or DapperQuery);
-        int creation = tree.Ancestors(expression).FirstOrDefault(n => Kind(n) is "object_creation_expression" or "implicit_object_creation_expression", -1);
-        bool stored = tags.Contains(StoredProcedure) || creation >= 0 && IsStoredInitializer(creation) || rule == DapperQuery &&
-            (Compact(Text(call)).Contains("commandType:CommandType.StoredProcedure", StringComparison.OrdinalIgnoreCase) ||
-             extra.TryGetValue("query_command_type", out var mode) && Compact(mode.Text).EndsWith("CommandType.StoredProcedure", StringComparison.Ordinal));
-        string role = stored ? StoredProcedure : "query-role:sql-text";
-        if (!tags.Contains(role)) tags.Add(role);
-        bool fixedText = !stored && !tags.Contains("command-text-append") && FixedSqlText(expression);
+        tags.Add(mode switch { SqlMode.Procedure => StoredProcedure, SqlMode.Text => "query-role:sql-text", _ => UnknownModeTag });
+        bool append = tags.Contains("command-text-append");
+        bool fixedText = mode == SqlMode.Text && !append && FixedSqlText(expression);
+        bool literalProcedure = mode == SqlMode.Procedure && !append && SqlStringLiteral(expression) &&
+            !tree[call].HasError && !tree[expression].HasError;
+        if (literalProcedure) tags.Add(FixedProcedureTag);
+        if (mode == SqlMode.Unknown) tags.Add("review-origin:decision-critical");
         if (fixedText)
         {
             var capture = Capture(operand);
             facts = [.. facts ?? [], new("query", "query_structure", capture.Location, capture.Text, [FixedSqlTextProof])];
         }
-        var comp = fixedText ? null : QueryComposition(expression);
+        var comp = fixedText || literalProcedure ? null : QueryComposition(expression);
         if (comp != null)
         {
             tags.AddRange(["dynamic-query-composition", "review-origin:decision-critical", "query-composition:" + comp.Style]);
@@ -92,13 +96,13 @@ internal sealed partial class CsharpDocument
             extra.Add("dynamic_operand", dynamic);
             if (bound.Count == 1) extra.Add("dynamic_operand_type", dynamic with { Text = bound[0].Type });
         }
-        if (!fixedText && comp == null)
+        if (!fixedText && !literalProcedure && comp == null)
         {
             var literal = Literal(expression);
-            if (stored && DynamicOperand(query, includeLiteral ? literal : UnknownValue)) tags.Add("review-origin:decision-critical");
+            if (mode == SqlMode.Procedure && DynamicOperand(query, includeLiteral ? literal : UnknownValue)) tags.Add("review-origin:decision-critical");
             AddSharedQueryTags(call, expression, query, includeLiteral ? literal : UnknownValue, tags, extra);
         }
-        if (!fixedText && !stored)
+        if (!fixedText && mode == SqlMode.Text)
         {
             tags.Add(SqlOperandResearchTag);
             if (!extra.ContainsKey("dynamic_operand"))

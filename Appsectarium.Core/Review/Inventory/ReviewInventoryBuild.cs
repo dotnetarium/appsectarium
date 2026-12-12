@@ -183,6 +183,7 @@ internal static partial class ReviewBundles
                 string path = EvidencePath(anchor);
                 bool exactQuerySite = Str(anchor["capability"]) == "database_query" &&
                     (files[path].Language is AstGrep.Language.Java or AstGrep.Language.Kotlin or AstGrep.Language.Python or AstGrep.Language.Php or AstGrep.Language.Go or AstGrep.Language.Rust or AstGrep.Language.C or AstGrep.Language.Cpp || Tagged(anchor, CsharpDocument.SqlOperandResearchTag) ||
+                     CsharpCommandTarget(anchor) ||
                      Tagged(anchor, JavaScriptDocument.SdkQueryResearchTag) && Words(anchor, "cwe_candidates").SequenceEqual(["CWE-89"]));
                 bool duplicate = covered || (sink && CoveredByPath(anchor, pathSinks[path], exactQuerySite)) || Superseded(anchor, local);
                 bool suppressed = duplicate || FixedOperand(anchor) || FixedJavaScriptOperand(anchor) || (Str(anchor["rule_id"]) == "csharp-cookie-httponly-flag" && CaptureText(anchor, "http_only") == "true");
@@ -277,6 +278,9 @@ internal static partial class ReviewBundles
         else if (Tagged(anchor, PhpDocument.SymfonyWriteResearch))
             entry["value_hint"] = new JsonObject { ["reason"] = "mutation_authorization_research", ["target"] = EvidencePath(anchor),
                 ["assumption"] = "Verify the saved entity, the caller's authority, and the effective route and form controls." };
+        else if (kind == "observation" && Tagged(anchor, CsharpDocument.FixedProcedureTag))
+            entry["value_hint"] = new JsonObject { ["reason"] = "fixed_procedure_name", ["target"] = EvidencePath(anchor),
+                ["assumption"] = "The procedure name is a literal. Its body, parameter handling and access policy remain unassessed." };
         else if (kind == "observation" && (Tagged(anchor, JavaScriptDocument.SdkQueryResearchTag) || Tagged(anchor, JavaDocument.OperandResearchTag) ||
                  Tagged(anchor, CsharpDocument.SqlOperandResearchTag) || Tagged(anchor, GoDocument.SqlResearchTag) ||
                  Tagged(anchor, RustDocument.SqlResearchTag) || Tagged(anchor, NativeDocument.SqlResearchTag) ||

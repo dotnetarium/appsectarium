@@ -72,11 +72,15 @@ internal static partial class ReviewBundles
             JsonNode.DeepEquals(e["location"],other["location"]) && JsonNode.DeepEquals(operand,other["captures"]?[process ? "start_info" : "path"]) && !FixedOperand(other));
     }
 
+    private static bool CsharpCommandTarget(JsonNode e) => Tagged(e, CsharpDocument.UnknownModeTag) ||
+        Tagged(e, "query-role:stored-procedure-name") && Str(e["rule_id"])?.StartsWith("csharp-", StringComparison.Ordinal) == true;
+
     private static bool FixedOperand(JsonNode e)
     {
         string? cap = Str(e["capability"]);
         if (Tagged(e,"file-root:unresolved-options") || e["captures"]?["root"] != null && !KnownString(e,"root") || cap == "outbound_network_request" &&
             (Tagged(e,"outbound-request:unresolved-proxy-policy") || Tagged(e,"outbound-request:unresolved-client-options"))) return false;
+        if (cap == "database_query" && CsharpCommandTarget(e)) return false;
         if (ClosedOperand(e) != null) return true;
         if (Str(e["kind"]) != "sink" || Str(e["rule_id"]) == "php-file-inclusion") return false;
         if (cap == "process_execution")
