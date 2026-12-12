@@ -33,6 +33,12 @@ internal sealed class RazorViewScope
         return ambiguous.Contains(project) || shadowed.GetValueOrDefault(project)?.Value == true;
     }
 
+    internal string? UniqueProjectDirectory(string path)
+    {
+        string directory = Project(path);
+        return projects.Contains(directory) && !ambiguous.Contains(directory) ? directory : null;
+    }
+
     internal IEnumerable<(string Path, string? Source)> Imports(string path)
     {
         string project = Project(path);

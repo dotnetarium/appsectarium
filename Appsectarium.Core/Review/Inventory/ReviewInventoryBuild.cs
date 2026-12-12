@@ -102,7 +102,7 @@ internal static partial class ReviewBundles
         SourceText Source(string path) => sources.TryGetValue(path, out var text) ? text : sources[path] = new(files[path]);
 
         var jsReview = new Lazy<JavaScriptReviewOperands>(() => new(files, Source));
-        var routeScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
+        var viewScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
         var collections = new Dictionary<string, RazorCollectionReads>(StringComparer.Ordinal);
         var yamlManifests = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool DefaultDataYaml(JsonObject anchor)
@@ -248,9 +248,14 @@ internal static partial class ReviewBundles
                         ["location"] = JsonSerializer.SerializeToNode(header.Location, OutputContext.Default.Location) });
                     job?.CollectionReads.Add(Str(anchor["id"])!, read);
                 }
+                else if (InjectedTextCall(expression, path, Source(path), viewScope) is {} call)
+                {
+                    entry["operand_facts"]!.AsArray().Add((JsonNode)call);
+                    job?.InjectedCalls.Add(Str(anchor["id"])!, call);
+                }
             }
             if (strength == "sink" && Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.ScriptString &&
-                FixedRazorRoute(anchor, path, Source, routeScope))
+                FixedRazorRoute(anchor, path, Source, viewScope))
                 entry["value_hint"] = new JsonObject { ["reason"] = "razor_fixed_route_research", ["target"] = path,
                     ["assumption"] = "Only literal route names or action and controller names are supplied. Verify the URL helper, ambient route values, path base and JavaScript string encoding." };
             if (Str(anchor["rule_id"]) == "vue-sfc-v-html-output" && !sourceFiles.Value.Contains(path) &&

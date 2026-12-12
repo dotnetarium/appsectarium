@@ -20,6 +20,9 @@ internal static partial class ReviewBundles
         private ObservationFacts DotnetObservationFacts(List<JsonObject> facts, JsonObject anchor, JsonObject[] items)
         {
             string path = EvidencePath(anchor);
+            if (input.InjectedCalls.TryGetValue(V(anchor, "id"), out var call))
+                facts.Add(NeighborhoodFact(InjectedCallRole, V(call, "value"), Copy(call["location"])!, "", "textual",
+                    "Razor @inject declaration and literal call options; verify implementation and overload per site"));
             bool truncated = input.Files[path].Language == AstGrep.Language.Csharp && csharpNames.Value.Enrich(facts, items, null);
             if (Tagged(anchor, CsharpDocument.SqlOperandResearchTag) && Objects(anchor["context"]?["operand_facts"]).FirstOrDefault(f =>
                 V(f, "role") == "query" && V(f, "kind") == "semantic_definition") is {} producer)

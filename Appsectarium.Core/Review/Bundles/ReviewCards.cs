@@ -86,7 +86,9 @@ internal static partial class ReviewBundles
             steps.Add((JsonNode)compact);
         }
 
-        var roles = Objects(anchor["context"]?["operand_facts"]).ToArray();
+        var roles = Objects(anchor["context"]?["operand_facts"])
+            .Concat(facts.Where(f => Str(f["role"]) == InjectedCallRole && f["location"] != null && Str(f["symbol"]) != null)
+                .Select(f => InjectedOperand(Str(f["symbol"])!, f["location"]!))).ToArray();
         var lookups = SuggestedLookups(review, anchor, roles);
         var truncation = Copy(review["truncation"]) as JsonObject ?? new JsonObject { ["occurred"] = false, ["decision_critical"] = false };
         if (truncation["roles"] is JsonArray { Count: 0 }) truncation.Remove("roles");

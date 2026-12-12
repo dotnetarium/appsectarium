@@ -11,6 +11,72 @@ public sealed class RazorReviewTests
     private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
 
     [Fact]
+    public void InjectedCallsShareOnlyTheDeclaredContractAndLiteralOptions()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        repo.Write("Site.csproj", "<Project />");
+        repo.Write("A.cshtml", """
+            @inject Services.IText display
+            @Html.Raw(display.Render(Model.Title, false, true))
+            @Html.Raw(display.Render(Model.Body, true, false))
+            @Html.Raw(display.Other(Model.Title, false, true))
+            @Html.Raw(display.Render(Model.Title, false, useMarkup))
+            @Html.Raw(display.Render(Model.Title, false, true) + tail)
+            <a title="@Html.Raw(display.Render(Model.Title, false, true))">More</a>
+            """);
+        repo.Write("B.cshtml", "\uFEFF@inject Services.IText fmt\n@Html.Raw(fmt.Render(row.Text,false,true))");
+        repo.Write("Other/Site.csproj", "<Project />");
+        repo.Write("Other/C.cshtml", "@inject Services.IText fmt\n@Html.Raw(fmt.Render(row.Text,false,true))");
+        string dir = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var report = ReviewBundles.InventoryList(dir, new(Grouping: "contract"));
+        var groups = report["groups"]!.AsArray().Where(g => (string?)g!["kind"] == "razor_injected_call").ToArray();
+        Assert.Equal(4, groups.Length);
+        var shared = Assert.Single(groups, g => (int)g!["review_count"]! == 2)!;
+        Assert.False((bool)shared["verified"]!);
+        Assert.Equal(2, (int)shared["file_count"]!);
+        string key = (string)shared["contract"]!;
+        Assert.Contains("Services.IText.Render(*,false,true)", key);
+        string run = Path.Combine(output.Root, "bundles");
+        ReviewBundles.BuildRun(repo.Root, run, 6, false, 128_000, 20, null, new(), null);
+        var cards = Directory.GetFiles(Path.Combine(run, "requests"), "*.json")
+            .SelectMany(p => ReviewBundles.View(p, null)["reviews"]!.AsArray())
+            .Where(r => r!["contract_keys"]!.AsArray().Any(k => (string?)k == key)).ToArray();
+        Assert.Equal(2, cards.Length);
+        Assert.All(cards, card =>
+        {
+            Assert.Contains(shared["review_ids"]!.AsArray(), id => (string?)id == (string?)card!["review_id"]);
+            var fact = Assert.Single(card!["operand_facts"]!.AsArray(), f => (string?)f!["role"] == "razor_injected_call")!;
+            Assert.Equal(1, (int)fact["location"]!["start"]!["line"]!);
+        });
+    }
+
+    [Fact]
+    public void ShortInjectionNamesStayLocalAndConflictingDeclarationsDoNotGroup()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        repo.Write("Site.csproj", "<Project />");
+        const string call = "@Html.Raw(display.Render(Model.Title, true))";
+        const string view = "@inject IText display\n" + call;
+        repo.Write("A.cshtml", view + "\n" + call);
+        repo.Write("B.cshtml", view);
+        repo.Write("C.cshtml", "@inject Other.IText display\n" + view);
+        repo.Write("D.cshtml", "@inject IText display\n@{ var display = other; }\n" + call);
+        repo.Write("E.cshtml", "@*\n@inject IText display\n*@\n" + call);
+        repo.Write("F/_ViewImports.cshtml", "@inject Other.IText display");
+        repo.Write("F/Test.cshtml", view);
+        string dir = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var groups = ReviewBundles.InventoryList(dir, new(Grouping: "contract"))["groups"]!.AsArray()
+            .Where(g => (string?)g!["kind"] == "razor_injected_call").ToArray();
+        Assert.Equal(2, groups.Length);
+        Assert.All(groups, g => Assert.Equal(1, (int)g!["file_count"]!));
+        Assert.Equal(3, groups.Sum(g => (int)g!["review_count"]!));
+    }
+
+    [Fact]
     public void BundleKeepsTheFinalFormatterOptionsAndInitializerAtTheirExactSourceRanges()
     {
         using var repo = new TestRepository();

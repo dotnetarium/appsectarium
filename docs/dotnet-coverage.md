@@ -48,6 +48,10 @@ When class or record properties resolve uniquely, review bundles can cite the pr
 
 The renderer reuses matching source excerpts within a batch. Check each use separately, including alternative writers, the active formatter, its configuration and the final output context. These citations alone cannot establish runtime storage, retrieval or encoding.
 
+Use `review-inventory-list --group-by contract` or `review-sweep` to find repeated calls to a Razor `@inject` service in HTML text. The `razor_injected_call` contract matches a direct member such as `row.Title` followed by positional Boolean literals. It preserves the declared type, method and ordered flags. Qualified type names can share a question across views in one project. Short names stay within the declaring view.
+
+Check the service registration and overrides together, then verify each argument type, selected overload and complete output separately. A matching call does not prove encoding. Each review keeps its own ID and decision.
+
 ### Interpreting C# evidence
 
 Inspect a path's recorded steps before relying on a `protected` label. An encoder can be associated with the same input elsewhere in the method. Paths through supported service and repository calls cite each call site and receiving parameter. Paths with branch-dependent evidence or unresolved bindings carry uncertainty. Parse recovery can report intact code while the coverage row stays `parse_failed`. C# review bundles can include routes, authorization settings, helpers and call sites, scoped project imports, and Razor model assignments or retrieval code. [C# and Razor audit](https://github.com/dotnetarium/appsectarium/blob/main/docs/dotnet-parity-audit.md)
