@@ -44,6 +44,9 @@ public sealed class CsharpHandoffTests
     [InlineData("if (false) service.Show(label);")]
     [InlineData("if (label != null) { label = \"fixed\"; service.Show(label); }")]
     [InlineData("#if false\nservice.Show(label);\n#endif")]
+    [InlineData("if (true) label = \"fixed\"; service.Show(label);")]
+    [InlineData("if (label == null) label = \"a\"; else { label = \"b\"; } service.Show(label);")]
+    [InlineData("(label, _) = (\"fixed\", 1); service.Show(label);")]
     public void DropsInvalidHandoffsOnly(string body)
     {
         var report = Scan(body);
@@ -161,6 +164,9 @@ public sealed class CsharpHandoffTests
     [InlineData("var a = label; var b = (a); service.Show(label: b);")]
     [InlineData("var copy = label; label = \"fixed\"; service.Show(copy);")]
     [InlineData("var service = new Other(); this.service.Show(label);")]
+    [InlineData("string alias; alias = (label); service.Show(alias);")]
+    [InlineData("var copy = \"fixed\"; copy = label; service.Show(copy);")]
+    [InlineData("if (false) label = \"fixed\"; service.Show(label);")]
     public void ResolvesTheValueAtCopyTimeAndExplicitReceivers(string body)
     {
         var report = Scan(body);
@@ -176,6 +182,8 @@ public sealed class CsharpHandoffTests
     [InlineData("service.Show(message: label);")]
     [InlineData("service.Show(ref label);")]
     [InlineData("Action a = () => service.Show(label);")]
+    [InlineData("foreach (var service in new[] { new Other() }) service.Show(label);")]
+    [InlineData("object value = new Other(); if (value is Other service) service.Show(label);")]
     public void RejectsStaleCopiesShadowedMembersAndUnboundCalls(string body) => Unlinked(Scan(body));
 
     [Fact]
@@ -205,11 +213,13 @@ public sealed class CsharpHandoffTests
             using Microsoft.AspNetCore.Mvc;
             public class RouteController(IReportService service) : ControllerBase {
                 [HttpGet] public void Run([FromQuery] Filter input) {
-                    service.Show(input.Title);
+                    var model = input;
+                    service.Show(model.Title);
                     var copy = input.Label;
                     service.Show(copy);
                     input.Label = "fixed";
                     service.Show(input.Label);
+                    service.Show(model.Label);
                     service.Show(input.Fixed);
                 }
             }
@@ -291,6 +301,8 @@ public sealed class CsharpHandoffTests
         repo.Write("Elsewhere/Unrelated.cs", "class Unrelated {}");
         var original = Assert.Single(repo.Evidence().SecurityPaths!);
         Assert.Contains(original.Steps, s => s.Symbol == "intermediate parameter value");
+        Assert.Contains(original.Steps, s => s.Symbol == "alternate controller site label");
+        Assert.Contains(original.Steps, s => s.Symbol == "alternate service site copy");
         var change = new ChangedFile(changed, "modified", ChangedLines: [new(line, line)]);
         var full = Assert.Single(repo.Evidence(repo.Changes("full", change)).SecurityPaths!);
         Assert.Equal(original.Id, full.Id);
@@ -335,5 +347,82 @@ public sealed class CsharpHandoffTests
             .Replace("private readonly", "public void Show(string message, bool enabled) {} private readonly");
         Unlinked(Scan(contract: contract, service: service));
         Assert.Single(Scan("service.Show(label, level: 1);", contract: contract, service: service).SecurityPaths!);
+    }
+
+    [Theory]
+    [InlineData("var alias = message;", "propagated")]
+    [InlineData("var alias = (message);", "propagated")]
+    [InlineData("var alias = message; message = \"fixed\";", "propagated")]
+    [InlineData("if (message == null) message = \"fixed\"; var alias = message;", "unknown")]
+    [InlineData("var alias = message; if (message == null) alias = \"fixed\";", "unknown")]
+    [InlineData("var alias = message; Update(ref alias);", "unknown")]
+    public void ValidatesEachCalleeCopyAtTheTimeItIsRead(string body, string state)
+    {
+        var report = Scan(service: Service.Replace("logger.LogWarning(message);", body + " logger.LogWarning(alias);"));
+        Assert.Equal(state, Assert.Single(report.SecurityPaths!).State);
+    }
+
+    [Fact]
+    public void SelectsTheImplementationForTheDeclaredReceiver()
+    {
+        string explicitLog = Service.Replace("public void Show", "public void Show(string value) {} void IReportService.Show");
+        string publicLog = Service.Replace("public void Show", "void IReportService.Show(string value) {} public void Show");
+        Assert.Single(Scan(service: explicitLog).SecurityPaths!);
+        Unlinked(Scan(service: publicLog));
+        Assert.Single(Scan(receiver: "ReportService", service: publicLog).SecurityPaths!);
+        Unlinked(Scan(receiver: "ReportService", service: explicitLog));
+    }
+
+    [Fact]
+    public void ChecksSiblingArgumentsAndStopsAtUnresolvedGenericOverloads()
+    {
+        var overloads = Service.Replace(" : IReportService", "")
+            .Replace("public void Show(string message)", "public void Show(object x, int y) {} public void Show(string message, string y)");
+        EvidenceReport Run(string args, string implementation) =>
+            Scan("service.Show(" + args + ");", receiver: "ReportService", service: implementation);
+        Unlinked(Run("label, 0", overloads));
+        Unlinked(Run("label, Other()", overloads));
+        Assert.Single(Run("label, \"ok\"", overloads).SecurityPaths!);
+        var generic = overloads.Replace("Show(object x, int y)", "Show<T>(string x, T y)").Replace("message, string y", "message, object y");
+        Unlinked(Run("label, 0", generic));
+        Unlinked(Run("label, Other()", generic));
+    }
+
+    [Fact]
+    public void GroupsRepeatedSitesAcrossThreeCallsAndStopsAtCycles()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Routes.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(First first) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) { first.Run(label); first.Run(label); }
+            }
+            """);
+        repo.Write("First.cs", "public class First(Second second) { public void Run(string a) { second.Run(a); second.Run(a); } }");
+        repo.Write("Second.cs", """
+            public class Second(First first, IReportService service) {
+                public void Run(string b) {
+                    first.Run(b);
+                    service.Show(b);
+                    service.Show(b);
+                }
+            }
+            """);
+        repo.Write("Reports.cs", "using Microsoft.Extensions.Logging;\n" + Contract + Service);
+        var report = repo.Evidence();
+        var path = Assert.Single(report.SecurityPaths!);
+        Assert.Contains("three_formal_parameter_hops", path.UncertaintyReasons!);
+        Assert.Equal(3, report.Evidence.OfType<DotnetEvidence>().Count(e => e.RuleId == CsharpDocument.Forwarded));
+        Assert.Contains(path.Steps, s => s.Symbol == "intermediate parameter b");
+        Assert.Contains(path.Steps, s => s.Symbol == "alternate service2 site b" && s.Location.Start.Line == 5);
+        var change = new ChangedFile("Second.cs", "modified", ChangedLines: [new(5, 5)]);
+        Assert.Equal(path.Id, Assert.Single(repo.Evidence(repo.Changes("impact", change)).SecurityPaths!).Id);
+        repo.Write("First.cs", """
+            public class First(Bridge bridge) { public void Run(string a) { bridge.Run(a); } }
+            public class Bridge(Second second) { public void Run(string value) { second.Run(value); } }
+            """);
+        Unlinked(repo.Evidence());
+        repo.Write("First.cs", "public class First(Second second) { public void Run(string a) { a = \"fixed\"; second.Run(a); } }");
+        Unlinked(repo.Evidence());
     }
 }

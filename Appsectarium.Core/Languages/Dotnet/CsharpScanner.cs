@@ -126,7 +126,7 @@ internal static class CsharpScanner
         {
             var changed = context.ImpactChanges.ToHashSet(StringComparer.Ordinal);
             foreach (var group in forwarded)
-                if (group.Any(h => changed.Contains(h.First.Call.Path) || h.Second is {} next && changed.Contains(next.Call.Path)))
+                if (group.Any(h => h.Steps.Any(step => changed.Contains(step.Primary.Call.Path))))
                     selected.Add(files[group.Key].Relative);
         }
         if (models != null || forwarded is { Count: > 0 })

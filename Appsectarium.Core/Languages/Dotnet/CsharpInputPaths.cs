@@ -18,7 +18,7 @@ internal sealed partial class CsharpDocument
         foreach (int ancestor in tree.Ancestors(node).TakeWhile(i => i != scope))
         {
             string k = Kind(ancestor);
-            if (k.Contains("if_") || k.Contains("for_") || k.Contains("while_") || k is "conditional_expression" or
+            if (k.Contains("if_") || k.Contains("for_") || k.Contains("while_") || k is "foreach_statement" or "conditional_expression" or
                 "do_statement" or "switch_statement" or "switch_expression" or "try_statement" or "catch_clause") return true;
         }
         return false;
@@ -27,7 +27,7 @@ internal sealed partial class CsharpDocument
     private void LinkInputParameters(int target, DotnetEvidence sink)
     {
         // The flow pass starts at the smallest syntax node covering the operand.
-        while (tree.Children(target).FirstOrDefault(c => tree[c].Start == tree[target].Start && tree[c].End == tree[target].End, -1) is int child && child >= 0) target = child;
+        while (Kind(target) != "identifier" && tree.Children(target).FirstOrDefault(c => tree[c].Start == tree[target].Start && tree[c].End == tree[target].End, -1) is int child && child >= 0) target = child;
         requestTargets.Add((target, sink));
         int scope = FlowScope(target);
         if (!inputParameters.TryGetValue(scope, out var sources)) return;
@@ -48,9 +48,11 @@ internal sealed partial class CsharpDocument
             if (input.RuleId == Forwarded)
             {
                 string handler = input.Tags.Contains("minimal-api-handoff") ? "route" : "controller";
-                string first = input.Captures.GetValueOrDefault("service_parameter")?.Text ?? name;
-                initial.Add(new("alias", input.Captures["controller_call"].Location, null, handler + " call into " + first));
-                if (input.Captures.TryGetValue("service_call", out var service)) initial.Add(new("alias", service.Location, null, "service call into " + name));
+                for (int i = 0; input.Captures.TryGetValue(HandoffRole(i) + "_call", out var call); i++)
+                {
+                    string next = input.Captures.GetValueOrDefault(HandoffRole(i + 1) + "_parameter")?.Text ?? name;
+                    initial.Add(new("alias", call.Location, null, (i == 0 ? handler : "service") + " call into " + next));
+                }
                 initial.Add(new("assignment", input.Location, null, "unique callee parameter " + name));
             }
             if (!conditional && protections != null)
@@ -58,7 +60,18 @@ internal sealed partial class CsharpDocument
                 AddInputPath(input, sink, [.. initial], false, protections);
                 continue;
             }
-            var tracked = new Dictionary<string, PathStep[]>(StringComparer.Ordinal) { [name] = [.. initial] };
+            var tracked = new Dictionary<string, (PathStep[] Steps, int Since, string? Reason)>(StringComparer.Ordinal)
+                { [name] = ([.. initial], input.Location.End.ByteOffset, null) };
+
+            (PathStep[] Steps, string? Reason)? Read(int node)
+            {
+                string symbol = Text(node);
+                if (!tracked.TryGetValue(symbol, out var value)) return null;
+                if (input.RuleId != Forwarded) return (value.Steps, null);
+                if (!CarriesParameter(scope, node, symbol, value.Since, out var reason, out _)) return null;
+                return (value.Steps, value.Reason ?? reason);
+            }
+
             for (int n = scope + 1; n < target; n++)
             {
                 if (tree[n].Start < input.Location.End.ByteOffset || tree[n].End > tree[target].Start ||
@@ -70,29 +83,31 @@ internal sealed partial class CsharpDocument
                 if (right < 0 || right == left || left < 0) continue;
                 string local = Text(left).Trim();
                 if (!Identifier(local)) continue;
-                PathStep[]? previous = null;
+                right = UnwrapCopy(right);
+                (PathStep[] Steps, string? Reason)? previous = null;
                 if (Kind(right) is "identifier" or "member_access_expression" or "element_access_expression" or "conditional_access_expression")
                 {
                     bool projection = true;
                     for (int child = right; child < tree[right].Next; child++)
                         if (Kind(child) is "invocation_expression" or "object_creation_expression" or "binary_expression" or
                             "conditional_expression" or "lambda_expression" or "assignment_expression") { projection = false; break; }
-                    if (projection) previous = IdentifierNodes(right).Select(Text).Distinct().Order(StringComparer.Ordinal)
-                        .Select(key => tracked.GetValueOrDefault(key)).OfType<PathStep[]>().MinBy(steps => steps.Length);
+                    if (projection)
+                        foreach (int id in IdentifierNodes(right).OrderBy(Text, StringComparer.Ordinal))
+                            if (Read(id) is {} read && (previous == null || read.Steps.Length < previous.Value.Steps.Length)) previous = read;
                 }
                 tracked.Remove(local);
-                if (previous != null && previous.Length - initial.Count < 4) tracked[local] = [.. previous, Alias(n, local)];
+                if (previous is {} prior && prior.Steps.Length - initial.Count < 4)
+                    tracked[local] = ([.. prior.Steps, Alias(n, local)], tree[n].End, prior.Reason);
             }
 
             int best = -1;
             PathStep[]? path = null;
+            string? uncertainty = null;
             foreach (int n in IdentifierNodes(target))
-                if (tracked.TryGetValue(Text(n), out var followed) && (path == null || followed.Length < path.Length))
-                    (best, path) = (n, followed);
+                if (Read(n) is {} followed && (path == null || followed.Steps.Length < path.Length))
+                    (best, path, uncertainty) = (n, followed.Steps, followed.Reason);
             protections ??= pathProtections;
             if (path == null) continue;
-            string? uncertainty = null;
-            if (input.RuleId == Forwarded && Text(best) == name && !CarriesParameter(scope, best, name, out uncertainty)) continue;
             if (sink.Capability == "redirect" && RedirectPresence(target, scope) is {} presence) path = [.. path, presence];
             AddInputPath(input, sink, [.. path, Alias(best, "ASP.NET-bound parameter " + name)], conditional, protections, uncertainty);
         }
@@ -137,7 +152,7 @@ internal sealed partial class CsharpDocument
         if (binding != null) reasons.Add(binding);
         if (input.RuleId == Forwarded)
             reasons.AddRange(["controller_service_parameter_summary_is_syntactic", "runtime_dispatch_unverified",
-                input.Captures!.ContainsKey("service_call") ? "two_formal_parameter_hops" : "single_formal_parameter_hop"]);
+                HandoffReason(input.Captures!)]);
         if (reason != null) reasons.Add(reason);
         if (conditional) reasons.Add(protections == null ? "control_flow_context_not_modeled" : sink.Capability == "redirect" ? "redirect_validation_guard_is_syntactic" : "value_transform_protection_is_syntactic");
         Paths.Add(new(EvidenceId.Hash("path-", key.ToString()), input.Id, sink.Id, sink.Capability, cwes ?? (sink.RuleId switch { XmlSink => ["CWE-502"], ScriptInclude => ["CWE-79"], _ => sink.CweCandidates! }),

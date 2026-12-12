@@ -140,7 +140,7 @@ internal sealed partial class CsharpDocument
             {
                 string kind = Kind(ancestor);
                 if (kind.Contains("if_") || kind is "try_statement" or "catch_clause") frames.Add(child);
-                else if (kind.Contains("for_") || kind.Contains("while_") || kind is "conditional_expression" or "do_statement" or "switch_statement" or "switch_expression") return null;
+                else if (kind.Contains("for_") || kind.Contains("while_") || kind is "foreach_statement" or "conditional_expression" or "do_statement" or "switch_statement" or "switch_expression") return null;
                 child = ancestor;
             }
             frames.Reverse();

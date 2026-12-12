@@ -2,6 +2,8 @@ namespace Appsectarium;
 
 internal sealed partial class CsharpDocument
 {
+    private const int MaxHops = 3;
+
     public static ILookup<int, Handoff> ResolveHandoffs(IEnumerable<HandoffFile> catalogs)
     {
         var files = catalogs.ToArray();
@@ -19,14 +21,27 @@ internal sealed partial class CsharpDocument
         var implementations = files.SelectMany(f => f.Bases).Select(b => (Owner: Key(b.Owner), Contract: Bind(b.Base, b.Owner)))
             .Where(b => b.Contract != null).Distinct().ToLookup(b => b.Contract, b => b.Owner);
         var forwards = calls.ToLookup(c => (c.Caller, c.Value.From));
-        foreach (var controller in calls.Where(c => c.SourceRule != null))
+        var cache = new Dictionary<(HandoffMethod, int), HandoffStep[]>();
+        foreach (var root in calls.Where(c => c.SourceRule != null).GroupBy(c => (c.Caller, c.Value.From)))
+            Visit(Edges(root), []);
+
+        // Collapse equivalent call sites before expanding the next layer.
+        HandoffStep[] Edges(IEnumerable<HandoffCall> sites) => sites.Select(c => (Call: c, Destination: Resolve(c)))
+            .Where(x => x.Destination.HasValue)
+            .GroupBy(x => (Target: x.Destination!.Value, x.Call.Value.Member, x.Call.Value.Uncertainty))
+            .Select(g => new HandoffStep(g.Key.Target.Method, g.Key.Target.Slot, g.Select(x => x.Call).ToArray())).ToArray();
+
+        void Visit(HandoffStep[] edges, HandoffStep[] prefix)
         {
-            if (Resolve(controller) is not {} first) continue;
-            found.Add(new(first.Method, first.Slot, controller, null));
-            foreach (var next in forwards[(first.Method, first.Slot)])
+            foreach (var edge in edges)
             {
-                if (Resolve(next) is not {} second || first.Method == second.Method) continue;
-                found.Add(new(second.Method, second.Slot, controller, next));
+                if (edge.Target == edge.Primary.Caller || prefix.Any(step => step.Primary.Caller == edge.Target)) continue;
+                HandoffStep[] path = [.. prefix, edge];
+                found.Add(new(path));
+                if (path.Length >= MaxHops) continue;
+                var key = (edge.Target, edge.Index);
+                if (!cache.TryGetValue(key, out var next)) cache.Add(key, next = Edges(forwards[key]));
+                Visit(next, path);
             }
         }
         return found.OrderBy(h => h.Target.Parameters[h.Index].Location.Start.ByteOffset)
@@ -58,22 +73,26 @@ internal sealed partial class CsharpDocument
                 (scope, input) = property;
             }
             if (TypeIdentity(input, scope) is not {} identity) return null;
-            var signatures = methods[(receiver.Owner, c.Method)].Select(m => (Method: m, Slot: ArgumentSlot(m, c)))
-                .Where(s => s.Slot >= 0 && TypeIdentity(s.Method.Types[s.Slot], s.Method.Owner) == identity).Take(2).ToArray();
-            if (signatures.Length != 1) return null;
-            var (signature, slot) = signatures[0];
+            var overloads = methods[(receiver.Owner, c.Method)].Where(m => m.ExplicitInterface == null).ToArray();
+            if (overloads.Length > 1 && c.Types.Where((_, i) => i != c.Argument).Any(t => t == null)) return null;
+            var possible = overloads.Select(m => (Method: m, Slot: ArgumentSlot(m, c, identity)))
+                .Where(s => s.Slot >= 0).Take(2).ToArray();
+            if (possible.Length != 1 || possible[0].Method.Generic) return null;
+            var (signature, slot) = possible[0];
             if (!receiver.Owner.Interface) return (signature, slot);
 
             // Named arguments and defaults bind to the contract, even if the implementation renames a parameter.
             var targets = implementations[receiver].Take(2).ToArray();
             if (targets.Length != 1) return null;
-            var candidates = methods[(targets[0], c.Method)].Where(m => m.Types.Length == signature.Types.Length &&
+            var candidates = methods[(targets[0], c.Method)].Where(m => !m.Generic && m.Types.Length == signature.Types.Length &&
                 m.Types.Select((t, i) => TypeIdentity(t, m.Owner) is {} actual &&
-                    actual == TypeIdentity(signature.Types[i], signature.Owner)).All(match => match)).Take(2).ToArray();
+                    actual == TypeIdentity(signature.Types[i], signature.Owner)).All(match => match)).ToArray();
+            var specific = candidates.Where(m => m.ExplicitInterface != null && Bind(m.ExplicitInterface, m.Owner) == receiver).ToArray();
+            candidates = specific.Length > 0 ? specific : candidates.Where(m => m.ExplicitInterface == null).ToArray();
             return candidates.Length == 1 ? (candidates[0], slot) : null;
         }
 
-        static int ArgumentSlot(HandoffMethod method, HandoffCall call)
+        int ArgumentSlot(HandoffMethod method, HandoffCall call, string input)
         {
             if (call.Names.Length > method.Parameters.Length) return -1;
             var used = new bool[method.Parameters.Length];
@@ -85,6 +104,13 @@ internal sealed partial class CsharpDocument
                 if (reordered && name.Length == 0) return -1;
                 int index = name.Length == 0 ? i : Array.FindIndex(method.Parameters, p => p.Text == name);
                 if (index < 0 || used[index]) return -1;
+                // An applicable generic method can win by inference. Do not guess its substitutions.
+                if (!method.Generic)
+                {
+                    string? actual = i == call.Argument ? input :
+                        call.Types[i] is {} type ? TypeIdentity(type, call.Caller.Owner) : null;
+                    if (actual != null && actual != TypeIdentity(method.Types[index], method.Owner)) return -1;
+                }
                 used[index] = true;
                 reordered |= index != i;
                 if (i == call.Argument) slot = index;
@@ -97,6 +123,8 @@ internal sealed partial class CsharpDocument
         string? TypeIdentity(string type, HandoffOwner scope)
         {
             if (type is "string" or "System.String") return "string";
+            if (type == "System.Int32") return "int";
+            if (type == "System.Boolean") return "bool";
             if (!owners.Contains(Terminal(type.Split('<', 2)[0]))) return type;
             return Bind(type, scope) is {} resolved ? resolved.Owner.Name + resolved.Arguments : null;
         }
