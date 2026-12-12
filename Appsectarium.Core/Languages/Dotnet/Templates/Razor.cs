@@ -31,6 +31,7 @@ internal static class Razor
 
     internal const string FixedTextProof = "fixed_razor_string_expression";
     internal const string ScriptStringProof = "default_javascript_encoder_quoted_string";
+    internal const string ScriptListProof = "default_javascript_encoder_quoted_list";
     internal static RazorPosition? PositionFor(string? rule)
     {
         if (rule?.StartsWith(Prefix, StringComparison.Ordinal) == true)
@@ -50,7 +51,8 @@ internal static class Razor
         if (fixedText)
             facts.Add(new("html", "operand_boundary", site, expression, [FixedTextProof]));
         else if (scriptEncoder != null)
-            facts.Add(new("html", "operand_boundary", site, expression, [ScriptStringProof, scriptEncoder]));
+            facts.Add(new("html", "operand_boundary", site, expression,
+                [output.Position == ScriptCode ? ScriptListProof : ScriptStringProof, scriptEncoder]));
         else if ((serializer ?? encoder) is {} helper)
             facts.Add(new("html", "encoding_call", site, $"{helper}:{expression[..expression.IndexOf('(')].Trim()}:{output.Detail}",
                 ["callable_identity", "options", "final_transformation"]));
@@ -63,6 +65,7 @@ internal static class Razor
     public static void Collect(TemplateDocument doc, RazorScriptEncoders encoders)
     {
         RazorBindings? bindings = null;
+        Dictionary<int, string>? scriptLists = null;
         foreach (bool markup in new[] { false, true })
         {
             string marker = markup ? "@(" : "@Html.Raw";
@@ -96,6 +99,8 @@ internal static class Razor
                 string? scriptEncoder = !markup && context.CompleteScriptString(start, consumed)
                     ? encoders.Resolve(doc, expression) : null;
                 if (scriptEncoder != null) binding = ("javascript", null);
+                else if (!markup && output.Position == ScriptCode && expression.StartsWith("string.Join(", StringComparison.Ordinal))
+                    scriptEncoder = (scriptLists ??= RazorScriptLists.Find(doc, encoders)).GetValueOrDefault(start);
                 if (!markup && expression.StartsWith("Model.", StringComparison.Ordinal)) bindings ??= new(doc.Text);
                 var tags = Tags(output, literal || fixedText, binding.Encoder);
                 if (markup) tags.Add("blazor-markupstring");

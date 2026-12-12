@@ -121,6 +121,7 @@ internal static class CsharpScanner
         }
         // Keep compact signatures and source snapshots for the project pass. Reparse only files that actually receive a cross-file parameter.
         var snapshots = handoffs != null ? new SourceText?[files.Length] : null;
+        var listChecked = encoderShadows == null ? null : new bool[files.Length];
         Parallel.For(0, files.Length, workers, i =>
         {
             var document = documents[i];
@@ -130,6 +131,7 @@ internal static class CsharpScanner
                 pending[i] = null;
             }
             if (document == null) return;
+            if (listChecked != null) listChecked[i] = !document.MayShadowRazorList();
             using (context.Profile?.Measure("symbol_rules")) document.CollectHttp();
             if (handoffs != null)
             {
@@ -144,6 +146,9 @@ internal static class CsharpScanner
             if (models != null && document.HasModelOperations()) documents[i] = document;
             else Complete(i, document, null);
         });
+        if (listChecked != null)
+            context.RazorListCheckedFiles = Enumerable.Range(0, files.Length).Where(i => listChecked[i])
+                .Select(i => files[i].Relative).ToHashSet(StringComparer.Ordinal);
         CsharpDocument.EfModel? projectModel = null;
         if (models != null)
         {

@@ -9,6 +9,13 @@ internal sealed partial class CsharpDocument(SourceFile file, SourceText source,
     public SourceText Snapshot => source;
     public bool HasSyntaxErrors => tree[0].HasError;
 
+    // A custom collection or projection can ignore the supplied encoder.
+    // Only use this check for the narrow Razor list proof.
+    internal bool MayShadowRazorList() => HasSyntaxErrors ||
+        declaredTypes.Any(t => t.TrimStart('@') == "List" || t.Contains('\\')) ||
+        usings.Any(u => u.Contains("List=", StringComparison.Ordinal) || u.Contains('\\')) ||
+        methods.Select(Name).Any(name => name.TrimStart('@') == "Select" || name.Contains('\\'));
+
     public void FilterInvalidSyntax()
     {
         if (!HasSyntaxErrors || Evidence.Count == 0) return;

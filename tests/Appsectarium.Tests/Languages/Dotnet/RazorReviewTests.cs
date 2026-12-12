@@ -621,6 +621,103 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void EncodedListProofPreservesTheWholeProjectionAndInheritedBinding()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        repo.Write("Views/_ViewImports.cshtml", "@using System.Text.Encodings.Web");
+        repo.Write("Views/Home.cshtml", """
+            @model Page
+            @{
+                var messages = new List<string>();
+                var other = new List<string>();
+                messages.Add(Model.Title);
+            }
+            <script asp-location="Footer">
+                const heading = 'Résumé';
+                const labels = { 'main': [
+                    @Html.Raw(string.Join(", ", messages.Select(value => $" '{JavaScriptEncoder.Default.Encode(value)}' ")))
+                ] };
+                let more = [@Html.Raw(string.Join(",",other.Select(y=>$"'{JavaScriptEncoder.Default.Encode(y)}'")))];
+            </script>
+            """);
+        string dir = Path.Combine(artifacts.Root, "inv");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var inventory = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "inventory.json")))!;
+        Assert.Empty(inventory["entries"]!.AsArray());
+        var proofs = inventory["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(2, proofs.Count);
+        byte[] bytes = File.ReadAllBytes(Path.Combine(repo.Root, "Views/Home.cshtml"));
+        foreach (var row in proofs)
+        {
+            var fact = row!["operand_fact"]!;
+            Assert.Equal(Razor.ScriptListProof, (string?)fact["remaining_checks"]![0]);
+            Assert.Equal("Views/_ViewImports.cshtml", (string?)fact["remaining_checks"]![1]);
+            int start = (int)fact["location"]!["start"]!["byte_offset"]!, end = (int)fact["location"]!["end"]!["byte_offset"]!;
+            Assert.Equal(System.Text.Encoding.UTF8.GetString(bytes, start, end - start), (string?)fact["value"]);
+            Assert.StartsWith("string.Join(", (string)fact["value"]!);
+        }
+    }
+
+    private const string ListView = """
+        @using System.Text.Encodings.Web
+        @{ var labels = new List<string>(); }
+        <script>const items = [@Html.Raw(string.Join(", ", labels.Select(x => $"'{JavaScriptEncoder.Default.Encode(x)}'")))];</script>
+        """;
+
+    [Theory]
+    [InlineData("Encode(x)", "Encode(y)")]
+    [InlineData("Encode(x)", "Encode(x) + x")]
+    [InlineData("Default.Encode(x)", "Custom.Encode(x)")]
+    [InlineData("'{JavaScriptEncoder.Default.Encode(x)}'", "{JavaScriptEncoder.Default.Encode(x)}")]
+    [InlineData("Encode(x)}", "Encode(x)}{x}")]
+    [InlineData("Join(\", \"", "Join(Model.Separator")]
+    [InlineData("Join(\", \"", "Join(\"; \"")]
+    [InlineData("labels.Select", "Model.Labels.Select")]
+    [InlineData("labels.Select", "labels.AsEnumerable().Select")]
+    [InlineData("Encode(x)}", "Encode(x).Trim()}")]
+    [InlineData(")))]", ")) + labels.First())]")]
+    [InlineData("];</script>", "]; @Model.Script</script>")]
+    [InlineData("];</script>", "]; const broken = ;</script>")]
+    [InlineData("labels.Select", "labels.Project")]
+    [InlineData("new List<string>()", "LoadValues()")]
+    [InlineData("new List<string>()", "new List<object>()")]
+    [InlineData("new List<string>();", "new List<string>(); labels = other;")]
+    [InlineData("= [@", "= [other, @")]
+    [InlineData("];", ", other];")]
+    [InlineData("= [@", "= other[@")]
+    [InlineData("= [@", "= // [@")]
+    [InlineData("= [@", "= /* [@")]
+    [InlineData("= [@", "= '@")]
+    [InlineData("<script>", "<script type=\"application/json\">")]
+    [InlineData("@using System.Text.Encodings.Web", "@using A")]
+    [InlineData("@using System.Text.Encodings.Web", "@using System.Text.Encodings.Web\n@using List = Other")]
+    [InlineData("@{ var labels = new List<string>(); }", "@* @{ var labels = new List<string>(); } *@")]
+    public void IncompleteListProofKeepsTheReview(string original, string replacement)
+    {
+        using var repo = new TestRepository();
+        Assert.Contains(original, ListView);
+        repo.Write("Page.cshtml", ListView.Replace(original, replacement, StringComparison.Ordinal));
+        Assert.Single(Jobs(repo));
+    }
+
+    [Theory]
+    [InlineData("class JavaScriptEncoder { }")]
+    [InlineData("class List<T> { }")]
+    [InlineData("static class Extensions { public static string[] Select(this List<string> values, Func<string,string> f) => values.ToArray(); }")]
+    public void CustomListOrEncoderShadowsOnlyItsOwnProject(string alternate)
+    {
+        using var repo = new TestRepository();
+        repo.Write("App.csproj", "<Project />");
+        repo.Write("Page.cshtml", ListView);
+        repo.Write("Other/App.csproj", "<Project />");
+        repo.Write("Other/Page.cshtml", ListView);
+        repo.Write("Other/Alternate.cs", alternate);
+        var job = Assert.Single(Jobs(repo))!;
+        Assert.Equal("Other/Page.cshtml", (string?)job["evidence"]![0]!["location"]!["path"]);
+    }
+
+    [Fact]
     public void AProjectTypeCanShadowTheImportedEncoder()
     {
         using var repo = new TestRepository();

@@ -13,6 +13,7 @@ internal sealed class ScanContext(List<SourceFile> discovered, ImpactScope? scop
     internal CsharpSyntaxCache? CsharpSyntax => csharpSyntax;
     internal JavaProject? JavaTypes { get; set; }
     internal Dictionary<string, bool>? RazorEncoderShadows { get; set; }
+    internal HashSet<string>? RazorListCheckedFiles { get; set; }
     public ParallelOptions Workers { get; } = new() { MaxDegreeOfParallelism = jobs };
     public Dictionary<string, ChangedFile>? Changes { get; } = scope?.ResultPolicy == "changed_locations"
         ? scope.ChangedFiles.ToDictionary(f => f.Path, StringComparer.Ordinal) : null;

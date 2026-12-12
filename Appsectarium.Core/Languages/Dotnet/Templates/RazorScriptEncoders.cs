@@ -10,6 +10,7 @@ internal sealed class RazorScriptEncoders
     private const string Call = Encoder + ".Default.Encode(";
     private const string Namespace = "System.Text.Encodings.Web";
     private readonly RazorViewScope scope;
+    private readonly HashSet<string> unverifiedLists;
 
     internal RazorScriptEncoders(ScanContext context)
     {
@@ -18,7 +19,14 @@ internal sealed class RazorScriptEncoders
         var known = context.RazorEncoderShadows;
         scope = new(context.Discovered, f =>
             known != null && known.TryGetValue(f.Relative, out bool value) ? value : MayShadow(f));
+        unverifiedLists = context.Discovered.Where(f => f.Language == AstGrep.Language.Csharp &&
+            context.RazorListCheckedFiles?.Contains(f.Relative) != true)
+            .Select(f => scope.Project(f.Relative)).ToHashSet(StringComparer.Ordinal);
     }
+
+    internal bool CheckListScope(TemplateDocument doc) =>
+        !unverifiedLists.Contains(scope.Project(doc.Path)) && !RazorScriptLists.MayShadow(doc.Text) &&
+        scope.Imports(doc.Path).All(i => i.Source != null && !RazorScriptLists.MayShadow(i.Source));
 
     private static bool MayShadow(SourceFile file)
     {

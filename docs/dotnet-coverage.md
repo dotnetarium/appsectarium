@@ -40,6 +40,20 @@ Each `@Html.Raw` review uses the control linked to that output ID, expression an
 
 In HTML text, a complete expression made of ordinary or verbatim string literals, parentheses and string concatenation can close the fixed-value question in both queues. The inventory records `fixed_razor_string_expression` in `admission_audit.closed_operands` for these compositions. Plain literals remain validation evidence. An expression containing a model value stays open even when it begins and ends with quotes.
 
+For JavaScript arrays in `.cshtml`, the scanner can close a narrow list construction in both queues. For example, the following declaration and projection qualify when the default encoder and collection operations are unambiguous.
+
+```cshtml
+@using System.Text.Encodings.Web
+@{ var labels = new List<string>(); labels.Add(Model.Title); }
+<script>
+    const titles = [@Html.Raw(string.Join(", ", labels.Select(x => $"'{JavaScriptEncoder.Default.Encode(x)}'")))];
+</script>
+```
+
+The local list must be declared at the start of the first Razor code block. The separator must be a literal comma with optional spaces or tabs. Each projected element must contain only the encoded lambda parameter in single quotes. The JavaScript parser must place the whole projection alone in an array assigned to a variable or used as an object property. A different projection, a dynamic separator, a custom collection or projection method, or an unresolved encoder keeps the review open.
+
+The original sink stays in scanner evidence. `admission_audit.closed_operands` records `default_javascript_encoder_quoted_list`, the exact expression and the encoder binding. The proof covers only the initial JavaScript array construction. Later uses of the strings require their own checks.
+
 `review-inventory-list --group-by implementation` keeps separate review IDs. Within one view, repeated direct `Model.Property` reads with a simple `@model` declaration can share a navigation group for the same output context. Repeated HTML text reads such as `@Html.Raw(item.Price)` can also share a group inside one `@foreach (var item in Model.Items)` block. Separate loops and output contexts keep separate groups.
 
 For a counted loop such as `@for (var i = 0; i < Model.Items.Count; i++)`, the first statement must bind the same collection and index, for example `var item = Model.Items[i];`. The citation points to that binding. A bare use of the local, including a reassignment or a by-reference argument, stops reuse for subsequent reads.

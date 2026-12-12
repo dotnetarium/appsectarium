@@ -51,7 +51,7 @@ internal sealed class RazorViewScope
 
     private static string DirectoryOf(string path) => path[..(path.LastIndexOf('/') + 1)];
 
-    private string Project(string path)
+    internal string Project(string path)
     {
         string directory = DirectoryOf(path);
         while (directory.Length > 0 && !projects.Contains(directory))
