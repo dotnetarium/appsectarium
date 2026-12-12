@@ -69,6 +69,10 @@ internal sealed partial class CsharpDocument
             facts = [.. facts ?? [], new("query", "query_structure", capture.Location, capture.Text,
                 [procedure ? FixedProcedureProof : FixedSqlTextProof])];
         }
+        if (mode != SqlMode.Unknown && !append && !SqlStringLiteral(expression) &&
+            SqlIdentifierChoices(expression) is >= 0 and var choice)
+            facts = [.. facts ?? [], new("query", "query_structure", Capture(choice).Location, FixedSqlChoices,
+                ["approved_identifier_set", "caller_authorization"])];
         var comp = fixedText ? null : QueryComposition(expression);
         if (comp != null)
         {

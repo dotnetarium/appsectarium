@@ -102,7 +102,15 @@ internal static partial class ReviewBundles
                 CaptureText(anchor, "next_state") is {} next && CaptureText(anchor, "state_resource") is {} resource)
                 established.Add($"The bounded {(rule.StartsWith("csharp-", StringComparison.Ordinal) ? "ASP.NET Core" : "Next.js")} classifier established that request field `{field}` supplies next-state expression `{next}` to the state-changing operation for resource `{resource}` at {path}:{Start(anchor)}. This establishes the exact operation relationship; it does not prove which current-to-next transitions policy allows.");
             var open = new List<string>(); var missing = new List<string>();
-            if (conditionalNoSql) { open.Add(conditionalQuestion); missing.Add(conditionalQuestion); }
+            if (Objects(anchor["context"]?["operand_facts"]).Any(f => Str(f["value"]) == CsharpDocument.FixedSqlChoices &&
+                Words(f, "remaining_checks").Contains("approved_identifier_set")))
+            {
+                established.Add("The selected SQL name comes from a finite set of identifier-shaped literals.");
+                const string check = "Does the application approve every selectable name for this caller and operation?";
+                open.Add(check);
+                missing.Add(check);
+            }
+            else if (conditionalNoSql) { open.Add(conditionalQuestion); missing.Add(conditionalQuestion); }
             else if (kind == "sink" && V(anchor, "capability") == "outbound_network_request" && Str(anchor["context"]?["runtime_environment"]) == "browser")
             {
                 const string check = "This request executes in browser-only code. Can attacker-controlled input redirect it to an unintended origin, leak credentials or data, or bypass an intended client trust boundary? Do not classify it as server-side SSRF unless separate evidence shows server execution.";

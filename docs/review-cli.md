@@ -64,6 +64,38 @@ Use `investigate source-review-check ROOT --inventory DIR --input admission.json
 
 Use `investigate review-facts ROOT --inventory DIR --notes notes.json --output facts.json` to attach notes with a contract, statement, source citations, and remaining checks. Reopen with `--facts facts.json` to verify citations, or add `--contract` to select a set. Use `--runtime observations.json` in place of `--notes` for supplied Kotlin deployment observations. Ktor and Spring observations bind to the exact review, fingerprint, and cited source hashes. [Kotlin observation format](https://github.com/dotnetarium/appsectarium/blob/main/docs/kotlin-parity-audit.md#kotlin-runtime-observations)
 
+### SQL review evidence
+
+When a scan includes SQL files or SQL query observations, read `sql_assessment` in `overview.json`. Its `observed` counts cover the inventory snapshot, including fixed procedure names that have left both queues. Its `open_checks` are shared questions. They add no per-call reviews and survive closure of a caller's procedure-name question.
+
+| Contract | Evidence to check |
+| --- | --- |
+| `sql:procedure_body` | When routine evidence exists, compare the source and deployed definition and review how the routine constructs statements. |
+| `sql:value_binding` | Verify the provider's actual treatment of values at every execution boundary. |
+| `sql:identifier_mapping` | Compare selectable names and sort options with the application's approved choices for that caller. |
+| `sql:stored_data` | Trace who can write stored values, where they are read and how later statements use them. |
+| `sql:permissions` | Compare the effective database principal, execution context and grants with the access policy. |
+
+For example, save the following as `notes.json` for an inventory whose source contains the cited declaration.
+
+```json
+{
+  "facts": [{
+    "contract": "sql:procedure_body",
+    "statement": "The source declares the Titles routine.",
+    "citations": [{"path": "Library.sql", "start_line": 1, "end_line": 1}],
+    "remaining_checks": ["Confirm the deployed definition and execution context."]
+  }]
+}
+```
+
+```sh
+appsectarium investigate review-facts ROOT --inventory DIR --notes notes.json --output facts.json
+appsectarium investigate review-facts ROOT --inventory DIR --facts facts.json --contract sql:procedure_body
+```
+
+The returned assessment marks `evidence_recorded` for checks with valid citations in the returned facts. The original overview stays unchanged. Reuse checks source and scanner fingerprints and the cited excerpts. A note can cover just one routine, so each question stays open for the reviewer to assess across the snapshot.
+
 ## Track and record work
 
 Claim a prepared project before recording work. Start with expected generation zero on a fresh stream. The claim supplies the private owner and generation. Keep it with the attempt.

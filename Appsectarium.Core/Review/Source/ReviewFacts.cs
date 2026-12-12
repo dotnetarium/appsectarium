@@ -16,6 +16,8 @@ internal static partial class ReviewBundles
         Require(Text(summary, "source_fingerprint") == Str(cache["source_fingerprint"]) && Text(summary, "input_fingerprint") == fingerprint,
             "Inventory summary and source cache disagree");
         var known = Array(summary, "entries").SelectMany(e => Contracts(JsonObject.Create(e)!)).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        var sql = SqlAssessment(cache["scan"]!);
+        if (sql?["open_checks"] is JsonObject questions) known.UnionWith(questions.Select(q => q.Key));
         JsonObject? runtimeBinding = null;
         JsonElement data;
         if (runtime != null)
@@ -67,6 +69,16 @@ internal static partial class ReviewBundles
             ["notice"] = runtimeBinding == null ? "Source binding validates reuse, not the reviewer's reasoning. Compare each caller and effect; no verdict transfers." :
                 "The supplied observation is bound to the reviewed source. Confirm the collector and deployment identity before relying on it. No verdict transfers.",
             ["facts"] = facts };
+        if (sql != null && (contract == null || contract.StartsWith("sql:", StringComparison.Ordinal)))
+        {
+            var checks = sql["open_checks"]!.AsObject();
+            if (contract != null)
+                foreach (string key in checks.Select(c => c.Key).Where(key => key != contract).ToArray())
+                    checks.Remove(key);
+            foreach (var fact in Objects(facts))
+                if (checks[Str(fact["contract"])!] is JsonObject check) check["evidence_recorded"] = true;
+            result["sql_assessment"] = sql;
+        }
         if (runtimeBinding != null) result["runtime"] = runtimeBinding;
         if (output != null)
         {

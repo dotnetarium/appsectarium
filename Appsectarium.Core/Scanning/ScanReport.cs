@@ -63,6 +63,10 @@ internal static class ScanReport
             writer.WriteLine($"T-SQL syntax only: files read={sql["files_read"]}, skipped={sql["files_skipped"]}, incomplete={sql["incomplete_files"]}, " +
                 $"named calls={sql["named_calls"]}, variable calls={sql["variable_calls"]}, parenthesized batches={sql["parenthesized_batches"]}, " +
                 $"sp_executesql calls={sql["sp_executesql_calls"]}, unclassified={sql["unclassified_exec"]}");
+        if (coverage["sql_syntax"] is {} syntax)
+            writer.WriteLine($"SQL syntax only: routines={syntax["routine_declarations"]}, CALL={syntax["call_statements"]}, " +
+                $"EXECUTE IMMEDIATE={syntax["execute_immediate"]}, EXECUTE … USING={syntax["execute_using"]}, PREPARE … FROM={syntax["prepare_from"]}, " +
+                $"ambiguous={syntax["ambiguous_execute"]}, unsupported={syntax["unsupported_forms"]}, possible implicit calls={syntax["possible_implicit_calls"]}");
         foreach (var item in evidence)
         {
             var loc = item!["location"]!;
@@ -214,7 +218,11 @@ internal static class ScanReport
             ["files"] = new JsonArray(discovered.Concat(context).Concat(parsed).Cast<JsonNode>().ToArray()),
             ["ignored_subtrees"] = Strings(excluded.Order(ChangedSnapshot.PathOrder))
         };
-        if (sql != null) coverage["tsql_syntax"] = sql.Summary();
+        if (sql != null)
+        {
+            coverage["tsql_syntax"] = sql.Summary();
+            coverage["sql_syntax"] = sql.Dialects();
+        }
         if (omitted.Count > 0) coverage["omitted_files_by_extension"] = omitted;
         AddCweCoverage(coverage, evidence, entries, profile);
         return coverage;

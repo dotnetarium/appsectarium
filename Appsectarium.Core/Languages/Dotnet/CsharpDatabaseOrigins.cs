@@ -89,17 +89,21 @@ internal sealed partial class CsharpDocument
             }
         }
         if (!slots.TryGetValue(signature[0], out int sql)) { facts.Add(BoundaryFact("query", query, "command_text_slot")); return -1; }
-        if (slots.TryGetValue(signature[1], out int parameters)) captures["query_values"] = Capture(parameters);
+        if (slots.TryGetValue(signature[1], out int parameters) && Kind(parameters) != "null_literal")
+            captures["query_values"] = Capture(parameters);
         if (slots.TryGetValue("commandType", out int commandType))
         {
             captures["query_command_type"] = Capture(commandType);
             mode = ReadSqlMode(commandType);
         }
         else mode = SqlMode.Text;
+        if (mode == SqlMode.Text && captures.ContainsKey("query_values") && DapperNamesMatch(sql, parameters))
+            facts.Add(new("query_values", "query_structure", Capture(parameters).Location, MatchedSqlNames,
+                ["driver_and_overload_contract", "runtime_parameter_binding"]));
         if (!definition) return -1;
         captures["query_text"] = Capture(sql);
         facts.Add(new("query", "query_structure", source.Locate(tree[sql].Start, tree[sql].End),
-            SqlStringLiteral(sql) ? slots.ContainsKey("parameters") ? "fixed_text_with_values" : "fixed_text" : "nonliteral_text",
+            SqlStringLiteral(sql) ? captures.ContainsKey("query_values") ? "fixed_text_with_values" : "fixed_text" : "nonliteral_text",
             ["driver_and_overload_contract", "effective_command_type", "parameter_behavior", "data_access_policy"]));
         return sql;
     }
