@@ -11,6 +11,67 @@ public sealed class RazorReviewTests
     private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
 
     [Fact]
+    public void RecordWritersIncludeExactCallsAndKeepEachRenderSeparate()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Card.cs", """
+            public record Card { public string Total { get; set; } }
+            class Builder {
+                async Task Fill(Card card) {
+                    card.Total = await printer.DisplayAsync(amount, true);
+                    var local = await printer.DisplayAsync(amount, false);
+                    if (enabled) card.Total = local;
+                }
+                void Other() {
+                    var card = new Card();
+                    card.Total = Render(value);
+                }
+            }
+            """);
+        repo.Write("Show.cshtml", "\uFEFF@model Card\n@Html.Raw(Model.Total)\n@Html.Raw(Model.Total)");
+        var jobs = Jobs(repo);
+        Assert.Equal(2, jobs.Count);
+        foreach (var job in jobs)
+        {
+            var facts = job!["facts"]!.AsArray();
+            var sink = Assert.Single(facts, f => (string?)f!["role"] == "raw_output_sink")!;
+            Assert.Equal((string?)job["anchor_evidence_ids"]![0], (string?)sink["evidence_id"]);
+            Assert.Single(facts, f => (string?)f!["role"] == "model_property");
+            var writes = facts.Where(f => (string?)f!["role"] == "property_assignment").ToArray();
+            Assert.Equal(3, writes.Length);
+            Assert.Contains(writes, f => (string?)f!["excerpt"] == "card.Total = await printer.DisplayAsync(amount, true)");
+            Assert.Contains(writes, f => (string?)f!["excerpt"] == "card.Total = Render(value)");
+            var init = Assert.Single(facts, f => (string?)f!["role"] == "local_value_initializer")!;
+            Assert.Equal("await printer.DisplayAsync(amount, false)", (string?)init["excerpt"]);
+            Assert.Equal(5UL, (ulong)init["location"]!["start"]!["line"]!);
+            Assert.DoesNotContain(facts, f => (string?)f!["role"] is "bound_remote_input" or "persistence_call_observed");
+        }
+    }
+
+    [Theory]
+    [InlineData("if (flag) text = other;")]
+    [InlineData("Change(ref text);")]
+    [InlineData("Change(out text);")]
+    [InlineData("(text, other) = Pair();")]
+    public void ReassignedLocalsDoNotSupplyAFormatter(string change)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Card.cs", $$"""
+            record Card { public string Title { get; set; } }
+            class Builder {
+                void Fill(Card card) {
+                    var text = Format(value);
+                    {{change}}
+                    card.Title = text;
+                }
+            }
+            """);
+        repo.Write("Show.cshtml", "@model Card\n" + Raw);
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] == "local_value_initializer");
+    }
+
+    [Fact]
     public void OnlyCompleteQuotedRoutesWithFixedArgumentsMoveToComprehensive()
     {
         using var repo = new TestRepository();

@@ -21,10 +21,12 @@ internal static partial class ReviewBundles
             internal Call? Persist(string carrier) => Calls.FirstOrDefault(c => c.Name is "Add" or "AddAsync" or "Update" or "UpdateRange" && c.Arguments.Contains(carrier));
         }
         private sealed record Assignment(string Owner, string Property, string Value, string? Carrier, Method Method, Site Site);
+        private sealed record ProducerCall(string Owner, string Property, string Function, Site Write, Site? Initializer);
 
         private readonly Dictionary<(string Path, string ModelProperty, string Context), (JsonObject[] Facts, bool Limited)> producerFacts = [];
         private readonly List<Property> properties = [];
         private readonly List<Assignment> assignments = [];
+        private readonly List<ProducerCall> producerCalls = [];
         private readonly List<Method> methods = [];
         private readonly List<Call> calls = [];
         private readonly ILookup<(string Path, string Method, string Parameter), JsonObject> remoteInputs;
@@ -81,6 +83,36 @@ internal static partial class ReviewBundles
             string Field(int n, string field) => Text(tree.Field(n, field));
             Site SiteAt(int n) => new(source.Locate(tree[n].Start, tree[n].End), Excerpt(Text(n)));
             int Ancestor(int n, string kind) => tree.Ancestors(n).FirstOrDefault(i => tree.KindName(i) == kind, -1);
+            int Value(int n) => tree.Children(n).LastOrDefault(c => tree[c].Named && !tree[c].Extra, -1);
+            // Only follow a local initialized in an enclosing block. Drop the
+            // candidate on reassignment or a by-reference use, even in a branch.
+            var locals = new Dictionary<(int Method, string Name), (int Block, int Value)>();
+            int Initializer(int method, string name, int use) =>
+                locals.TryGetValue((method, name), out var local) && local.Block >= 0 &&
+                tree[local.Value].Next <= use && use < tree[local.Block].Next ? local.Value : -1;
+            void Forget(int target, int method)
+            {
+                if (target < 0) return;
+                if (tree.KindName(target) == "identifier") locals.Remove((method, Text(target)));
+                else if (tree.KindName(target) is "tuple_expression" or "argument" or "parenthesized_expression")
+                    foreach (int child in tree.Children(target).Where(n => tree[n].Named)) Forget(child, method);
+            }
+            void Producer(int site, int method, string type, string property)
+            {
+                int right = tree.Field(site, "right");
+                Site? initializer = null;
+                if (Identifier(Text(right)) is {} variable)
+                {
+                    right = Initializer(method, variable, site);
+                    if (right < 0) return;
+                    initializer = SiteAt(right);
+                }
+                if (tree.KindName(right) == "await_expression") right = Value(right);
+                if (right < 0 || tree.KindName(right) != "invocation_expression") return;
+                string function = Compact(Field(right, "function"));
+                if (!function.Split('.').All(part => Identifier(part) != null)) return;
+                producerCalls.Add(new(type, property, function, SiteAt(site), initializer));
+            }
             var byMethod = new Dictionary<int, Method>();
             for (int i = 0; i < tree.Count; i++)
             {
@@ -90,7 +122,10 @@ internal static partial class ReviewBundles
                         AddDefinition(source, tree, i, Field(i, "name"), true);
                         break;
                     case "property_declaration":
-                        if (Identifier(Field(Ancestor(i, "class_declaration"), "name")) is {} owner && Identifier(Field(i, "name")) is {} prop)
+                        int container = tree.Ancestors(i).FirstOrDefault(n => tree.KindName(n) is
+                            "class_declaration" or "record_declaration" or "interface_declaration" or "struct_declaration", -1);
+                        if (container >= 0 && tree.KindName(container) is "class_declaration" or "record_declaration" &&
+                            Identifier(Field(container, "name")) is {} owner && Identifier(Field(i, "name")) is {} prop)
                             properties.Add(new(owner, prop, Compact(Field(i, "type")), SiteAt(i)));
                         break;
                     case "method_declaration":
@@ -105,17 +140,28 @@ internal static partial class ReviewBundles
                         var method = new Method(methodName, parameters.ToArray(), []);
                         byMethod.Add(i, method); methods.Add(method);
                         break;
+                    case "variable_declarator" when tree.KindName(tree[tree[i].Parent].Parent) == "local_declaration_statement":
+                        if (Identifier(Field(i, "name")) is {} localName && Value(i) is int init && init >= 0 &&
+                            tree.KindName(init) is "object_creation_expression" or "invocation_expression" or "await_expression")
+                            locals[(Ancestor(i, "method_declaration"), localName)] = (Ancestor(i, "block"), init);
+                        break;
+                    case "ref_expression" or "postfix_unary_expression" or "prefix_unary_expression":
+                    case "argument" when tree.Children(i).Any(n => tree.KindName(n) is "ref" or "out"):
+                        Forget(Value(i), Ancestor(i, "method_declaration"));
+                        break;
                     case "assignment_expression":
                     {
                         int enclosing = Ancestor(i, "method_declaration");
                         if (!byMethod.TryGetValue(enclosing, out var parent)) break;
                         string left = Field(i, "left");
-                        if (Terminal(left) is not {} property || Identifier(Field(i, "right")) is not {} value) break;
-                        string? type, carrier;
+                        Forget(tree.Field(i, "left"), enclosing);
+                        if (Terminal(left) is not {} property) break;
+                        string? type, carrier, producerType;
                         int creation = Ancestor(i, "object_creation_expression");
                         if (creation > enclosing)
                         {
                             type = Element(Field(creation, "type"));
+                            producerType = left == property ? Identifier(Field(creation, "type")) : null;
                             carrier = Identifier(Field(Ancestor(creation, "variable_declarator"), "name"));
                         }
                         else
@@ -124,8 +170,15 @@ internal static partial class ReviewBundles
                             carrier = dot < 0 ? null : Identifier(left[..dot]);
                             var parameter = parent.Parameters.FirstOrDefault(p => p.Name == carrier);
                             type = parameter == null ? null : Element(parameter.Type);
+                            int initNode = carrier == null ? -1 : Initializer(enclosing, carrier, i);
+                            producerType = parameter != null ? Identifier(parameter.Type.TrimEnd('?')) :
+                                initNode >= 0 && tree.KindName(initNode) == "object_creation_expression" ? Identifier(Field(initNode, "type")) : null;
                         }
-                        if (type != null) assignments.Add(new(type, property, value, carrier, parent, SiteAt(i)));
+                        if (type != null && Identifier(Field(i, "right")) is {} value)
+                            assignments.Add(new(type, property, value, carrier, parent, SiteAt(i)));
+                        if (producerType != null && Field(i, "operator") == "=" &&
+                            !tree.Ancestors(i).TakeWhile(n => n != enclosing).Any(n => tree.KindName(n) is "lambda_expression" or "local_function_statement" or "anonymous_method_expression"))
+                            Producer(i, enclosing, producerType, property);
                         break;
                     }
                     case "invocation_expression":
@@ -174,6 +227,9 @@ internal static partial class ReviewBundles
             string path = EvidencePath(anchor);
             if (Terminal(expression) is not {} property) return false;
             string? declared = RazorFact(anchor, "local_operand_origin");
+            if (declared == null && expression == "Model." + property && source.Bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble) &&
+                new RazorBindings(Encoding.UTF8.GetString(source.Bytes.AsSpan(Encoding.UTF8.Preamble.Length))).DeclaredModel is {} model)
+                declared = model + "." + property;
             var key = (path, declared ?? "", RazorFact(anchor, "output_context") ?? "");
             if (declared != null && producerFacts.TryGetValue(key, out var cached))
             {
@@ -193,6 +249,14 @@ internal static partial class ReviewBundles
                     definitions.Count(d => d.IsType && d.Name == owner) == 1;
                 if (declared != null && !direct) continue;
                 var facts = declarations.Select(p => SyntaxFact("model_property", $"{member}: {p.Type}", p.Site)).ToList();
+                if (direct)
+                    foreach (var call in producerCalls.Where(c => c.Owner == owner && c.Property == property))
+                    {
+                        if (call.Initializer == null || !assignments.Any(a => a.Site.Location == call.Write.Location))
+                            facts.Add(SyntaxFact("property_assignment", $"{member} <- {call.Function}(...)", call.Write));
+                        if (call.Initializer != null)
+                            facts.Add(SyntaxFact("local_value_initializer", $"{member} <- {call.Function}(...)", call.Initializer));
+                    }
                 bool stored = false;
                 foreach (var a in assignments.Where(a => a.Owner == owner && a.Property == property))
                 {
