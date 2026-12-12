@@ -40,12 +40,17 @@ def check_skill(send, hello, skill):
             "digest": "sha256:" + hashlib.sha256(bytes_on_disk).hexdigest(),
             "size": len(bytes_on_disk),
         }, address
-    for relative in ["SKILL.md", "references/worker-api.md", "references/second-pass-review.md",
+    for relative in ["SKILL.md", "references/commands.md", "references/worker-api.md", "references/second-pass-review.md",
                      "references/package/docs/review-worker.md", "scripts/codex_reviewer.py"]:
         address = prefix + relative
         contents, = send("resources/read", {"uri": address})["contents"]
         received = contents["text"].encode("utf-8") if "text" in contents else base64.b64decode(contents["blob"])
         assert received == files[address].read_bytes(), address
+        if relative == "SKILL.md":
+            assert b"--group-by handoff" in received
+        if relative == "references/commands.md":
+            for group in ("contract", "implementation", "handoff"):
+                assert f"--group-by {group}".encode() in received, group
     send("resources/read", {"uri": prefix + "../Example.cs"}, error=-32002)
     send("resources/read", {"uri": (skill.parent.parent / "release-manifest.json").as_uri()}, error=-32002)
 

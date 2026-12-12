@@ -3,12 +3,16 @@ namespace Appsectarium;
 internal sealed partial class CsharpDocument
 {
     public const string Forwarded = "csharp-controller-service-parameter-source";
-    public sealed record HandoffOwner(string Name, int Arity, bool Interface, ImportScope Imports, string? PartialProject);
+    public sealed record HandoffOwner(string Name, string[] TypeParameters, bool Interface, ImportScope Imports, string? Project, bool Partial)
+    {
+        public int Arity => TypeParameters.Length;
+        public string? PartialProject => Partial ? Project : null;
+    }
     public sealed record HandoffMethod(HandoffOwner Owner, string Name, SourceMatch[] Parameters, string[] Types, bool[] Optional, int File, string? ExplicitInterface, bool Generic);
     public sealed record HandoffValue(int From, string? Member, SourceMatch[] Copies, string? Uncertainty);
     public sealed record HandoffCall(HandoffMethod Caller, HandoffValue Value, string? ReceiverType, string Receiver,
-        string Method, string[] Names, string?[] Types, int Argument, SourceMatch Operand, Location Call, string? SourceRule);
-    public sealed record HandoffStep(HandoffMethod Target, int Index, HandoffCall[] Sites)
+        string Method, string[] Names, string?[] Types, int Argument, SourceMatch Operand, Location Call, string? SourceRule, bool Injected);
+    public sealed record HandoffStep(HandoffMethod Target, int Index, HandoffCall[] Sites, bool Registered)
     {
         public HandoffCall Primary => Sites[0];
     }
@@ -18,8 +22,10 @@ internal sealed partial class CsharpDocument
         public int Index => Steps[^1].Index;
         public HandoffCall First => Steps[0].Primary;
     }
+    public sealed record Registration(string Project, HandoffOwner Scope, string Contract, string? Implementation);
     public sealed class HandoffFile
     {
+        public readonly List<Registration> Registrations = [];
         public readonly Dictionary<int, HandoffOwner> Owners = [];
         public readonly List<(HandoffOwner Owner, string Base)> Bases = [];
         public readonly List<(HandoffOwner Owner, string Name, string Type, bool Data)> Members = [];
@@ -36,6 +42,8 @@ internal sealed partial class CsharpDocument
         var result = new HandoffFile();
         int fileNamespace = Children(0, "file_scoped_namespace_declaration").FirstOrDefault(-1);
         var imports = new ImportScope(Children(0, "using_directive").Select(Text), project);
+        var injected = new HashSet<(HandoffOwner, string)>();
+        var assigned = new HashSet<string>(StringComparer.Ordinal);
         for (int n = 0; n < tree.Count; n++)
         {
             if (Kind(n) is "class_declaration" or "record_declaration" or "interface_declaration")
@@ -44,14 +52,24 @@ internal sealed partial class CsharpDocument
                 string name = string.Join('.', parents.Select(i => Compact(Name(i))).Append(Name(n)));
                 if (fileNamespace >= 0) name = Compact(Name(fileNamespace)) + "." + name;
                 var scope = parents.Length == 0 ? imports : new ImportScope(parents.SelectMany(i => Children(tree.Field(i, "body"), "using_directive")).Select(Text), imports);
-                int arity = Children(n, "type_parameter_list").SelectMany(i => Children(i, "type_parameter")).Count();
-                var declared = new HandoffOwner(name, arity, Kind(n) == "interface_declaration", scope, Modifier(n, "partial") ? projectKey : null);
+                var typeParameters = Children(n, "type_parameter_list").SelectMany(i => Children(i, "type_parameter")).Select(Name).ToArray();
+                var declared = new HandoffOwner(name, typeParameters, Kind(n) == "interface_declaration", scope, projectKey, Modifier(n, "partial"));
                 result.Owners.Add(n, declared);
                 if (!declared.Interface)
                     foreach (int b in Bases(n))
                         if (HandoffType(b) is {} type) result.Bases.Add((declared, type));
                 foreach (int p in Children(n, "parameter_list").SelectMany(list => Children(list, "parameter")))
+                {
                     result.Members.Add((declared, Name(p), ParameterType(p), Kind(n) == "record_declaration"));
+                    if (Kind(n) == "class_declaration" && !declared.Partial && !Attributes(p).Contains("FromKeyedServices"))
+                        injected.Add((declared, Name(p)));
+                }
+            }
+            else if (Kind(n) == "assignment_expression")
+            {
+                int left = tree.Field(n, "left");
+                if (Kind(left) == "identifier") assigned.Add(Text(left));
+                else if (Kind(left) == "member_access_expression") assigned.Add(Name(left));
             }
             else if (Kind(n) is "field_declaration" or "property_declaration" && !Modifier(n, "static") &&
                 result.Owners.TryGetValue(Owner(n), out var owner))
@@ -71,6 +89,7 @@ internal sealed partial class CsharpDocument
             }
         }
 
+        if (projectKey != null) ReadRegistrations(result, projectKey, imports, assigned);
         var memberNames = result.Members.Select(m => (m.Owner, m.Name)).ToHashSet();
         // Only route lambdas already recognized by CollectHttp may seed a handoff.
         foreach (int method in methods.Concat(inputParameters.Keys.Where(k => Kind(k) == "lambda_expression")))
@@ -79,7 +98,7 @@ internal sealed partial class CsharpDocument
             if (!result.Owners.TryGetValue(Owner(method), out var declared))
             {
                 if (!minimal) continue;
-                declared = new("<top-level>", 0, false, imports, null);
+                declared = new("<top-level>", [], false, imports, projectKey, false);
             }
             if (!minimal && (!Identifier(Name(method)) || Modifier(method, "static"))) continue;
             int[] parameters = [.. Parameters(method)];
@@ -124,10 +143,12 @@ internal sealed partial class CsharpDocument
                 string name = self ? Name(receiver) : Text(receiver);
                 if (!Identifier(name)) continue;
                 string? receiverType = null;
+                bool injection = !self && injected.Contains((declared, name));
                 if (!self && Local(name, n) is { } local)
                 {
                     if (local.Type == null || tree[local.Node].End > tree[n].Start) continue;
                     receiverType = local.Type;
+                    injection = Kind(local.Node) == "parameter" && Attributes(local.Node).Contains("FromServices");
                 }
                 else if (declared.PartialProject == null && !memberNames.Contains((declared, name))) continue;
                 var args = Children(tree.Field(n, "arguments"), "argument").ToArray();
@@ -141,7 +162,7 @@ internal sealed partial class CsharpDocument
                     var sourceRule = sources?.FirstOrDefault(s => s.RuleId is Controller or Minimal && Usable(s) &&
                         s.Location == record.Parameters[origin.From].Location)?.RuleId;
                     result.Calls.Add(new(record, origin, receiverType, name, Name(fn), names ??= args.Select(Name).ToArray(),
-                        types ??= args.Select(ArgumentType).ToArray(), i, Capture(value), source.Locate(tree[n].Start, tree[n].End), sourceRule));
+                        types ??= args.Select(ArgumentType).ToArray(), i, Capture(value), source.Locate(tree[n].Start, tree[n].End), sourceRule, injection && !assigned.Contains(name)));
                 }
             }
 
@@ -387,7 +408,7 @@ internal sealed partial class CsharpDocument
                     2 => "controller-service-repository-handoff",
                     _ => "controller-multi-service-handoff"
                 },
-                    HopNames[depth - 1] + "-hop", "unique-syntactic-target"], "medium", new("ast", "mehscan csharp-controller-service-summary 1", 1),
+                    HopNames[depth - 1] + "-hop", h.Steps[0].Registered ? "explicit-service-registration" : "unique-syntactic-target"], "medium", new("ast", "mehscan csharp-controller-service-summary 1", 1),
                 new(false, Reach(param.Name), (regions ??= new(source.Bytes)).At(tree[param.Name].Start, tree[param.Name].End)),
                 [EvidenceId.For(input.Location.Path, h.First.SourceRule!, input.Location.Start.ByteOffset, input.Location.End.ByteOffset)]);
             if (uncertainty != null)

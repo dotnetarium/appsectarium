@@ -942,7 +942,7 @@ index b0b70f2..089e60f 100644
 +   supplies a question.
 +   Use [scope policy](references/review-scope.md) for admission and noisy families,
 +   once per relevant decision. Reuse supplied Roslyn or TypeScript enrichment
-+   across IDs.
++   across IDs. For converging C# routes, use `--group-by handoff` to share reads only.
 +3. **Investigate and admit.** Review selected bundles and named source checks in
 +   the same session. Treat scanner candidates as leads until source evidence
 +   supports a verdict. Give each operation an owner. Keep source facts, verdicts
@@ -1728,3 +1728,10 @@ index ae67960..8d0fe46 100644
 -| [`sql-query`](categories/sql-query.md) | SQL value-versus-grammar contracts, bound parameters, templates, query wrappers or identifiers |
 +| [`sql-query`](categories/sql-query.md) | SQL text, bound values, identifiers, templates, wrappers, routines or second-order reuse |
  | [`structured-query`](categories/structured-query.md) | NoSQL/BSON operators, executable predicates, search filters or selector objects |
+diff --git a/skills/mehscan-security/references/commands.md b/skills/mehscan-security/references/commands.md
+--- a/skills/mehscan-security/references/commands.md
++++ b/skills/mehscan-security/references/commands.md
+@@ -85,2 +85,3 @@
+ | Implementation reading queue | `mehscan investigate review-inventory-list --inventory RUN/inventory --selection value --group-by implementation --limit 12` (file/reported symbol/category groups with exact IDs; independent site decisions) |
++| C# handoffs | `mehscan investigate review-inventory-list --inventory RUN/inventory --selection comprehensive --group-by handoff --limit 12` (use the active selection and ledger filters). Read the shared implementation once, then check each route's inputs and controls. Decide and record each review ID separately. A group never resolves a deferral or follow-up. |
+ | Contract members | `mehscan investigate review-inventory-list --inventory RUN/inventory --contract KEY --limit 50` (combine with ledger/component filters) |

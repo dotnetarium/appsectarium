@@ -15,7 +15,9 @@ internal static partial class ReviewBundles
         root = BoundRoot(root);
         var syntax = CsharpSyntaxCache.Open(root, syntaxCachePath);
         var cache = InitialInventory(root, material, changes, key, sourceKey, out scanTime, timing: timing, syntax: syntax, csharpHops: csharpHops);
-        WriteNewInventory(output, root, cache, InventoryFingerprint(cache), allowExisting: true);
+        string fingerprint;
+        using (timing?.Measure("inventory_fingerprint")) fingerprint = InventoryFingerprint(cache);
+        using (timing?.Measure("inventory_write")) WriteNewInventory(output, root, cache, fingerprint, allowExisting: true);
         var receipt = new JsonObject { ["overview"] = Path.Combine(output, "overview.json"), ["inventory"] = Path.Combine(output, "inventory.json"), ["review_count"] = cache["entries"]!.AsArray().Count };
         if (syntax != null) receipt["syntax_cache"] = syntax.Summary();
         return receipt;
@@ -37,11 +39,12 @@ internal static partial class ReviewBundles
         scanTime = System.Diagnostics.Stopwatch.GetElapsedTime(started);
         job?.Profile?.Finish("scan");
         scan["root"] = root;
-        scan = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(scan, OutputContext.Default.JsonObject), "ScanResult");
+        using (timing?.Measure("inventory_normalize_scan"))
+            scan = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(scan, OutputContext.Default.JsonObject), "ScanResult");
         var files = repository.Discover().ToDictionary(f => f.Relative);
         var catalog = SourceCatalog(root, files.Values, key, sourceKey, out var fingerprint);
         var cache = new JsonObject { ["identity_catalog"] = catalog, ["schema_version"] = "38", ["portable_input_fingerprint"] = true,
-            ["source_fingerprint"] = fingerprint, ["include_review_material"] = material, ["scan"] = scan };
+            ["source_fingerprint"] = fingerprint, ["include_review_material"] = material };
         if (CatalogPack.Current.Revision != CatalogPack.LegacyRevision) cache["rule_catalog_revision"] = CatalogPack.Current.Revision;
         var languages = scan["coverage"]!["languages"]!;
         if (HasAnalyzedLanguage(languages["rust"]))
@@ -51,8 +54,13 @@ internal static partial class ReviewBundles
         if (languages["cpp"] != null)
             cache["cpp_effect_revision"] = NativeEvidence.ReviewRevision;
         job?.Profile?.Finish("source_load");
-        BuildReviewEntries(files, scan, catalog, cache, material, job);
-        return FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject));
+        using (timing?.Measure("inventory_entries"))
+            BuildReviewEntries(files, scan, catalog, cache, material, job);
+        using (timing?.Measure("inventory_normalize_cache"))
+            cache = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject), "InitialInventoryFields");
+        // The scan has already passed the contract. Enrichment fields follow it only on subsequent updates.
+        cache["scan"] = scan;
+        return cache;
     }
 
     private static string EvidencePath(JsonNode e) => Str(e["location"]!["path"])!;

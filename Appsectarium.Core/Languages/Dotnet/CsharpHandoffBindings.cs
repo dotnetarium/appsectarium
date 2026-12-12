@@ -2,7 +2,7 @@ namespace Appsectarium;
 
 internal sealed partial class CsharpDocument
 {
-    public static ILookup<int, Handoff> ResolveHandoffs(IEnumerable<HandoffFile> catalogs, int maxHops)
+    public static ILookup<int, Handoff> ResolveHandoffs(IEnumerable<HandoffFile> catalogs, int maxHops, ScanProfile? profile)
     {
         var files = catalogs.ToArray();
         var calls = files.SelectMany(f => f.Calls).ToArray();
@@ -18,6 +18,7 @@ internal sealed partial class CsharpDocument
         var methods = files.SelectMany(f => f.Methods).ToLookup(m => (Key(m.Owner), m.Name));
         var implementations = files.SelectMany(f => f.Bases).Select(b => (Owner: Key(b.Owner), Contract: Bind(b.Base, b.Owner)))
             .Where(b => b.Contract != null).Distinct().ToLookup(b => b.Contract, b => b.Owner);
+        var registrations = files.SelectMany(f => f.Registrations).ToLookup(r => r.Project);
         var forwards = calls.ToLookup(c => (c.Caller, c.Value.From));
         var cache = new Dictionary<(HandoffMethod, int), HandoffStep[]>();
         foreach (var root in calls.Where(c => c.SourceRule != null).GroupBy(c => (c.Caller, c.Value.From)))
@@ -27,19 +28,28 @@ internal sealed partial class CsharpDocument
         HandoffStep[] Edges(IEnumerable<HandoffCall> sites) => sites.Select(c => (Call: c, Destination: Resolve(c)))
             .Where(x => x.Destination.HasValue)
             .GroupBy(x => (Target: x.Destination!.Value, x.Call.Value.Member, x.Call.Value.Uncertainty))
-            .Select(g => new HandoffStep(g.Key.Target.Method, g.Key.Target.Slot, g.Select(x => x.Call).ToArray())).ToArray();
+            .Select(g => new HandoffStep(g.Key.Target.Method, g.Key.Target.Slot, g.Select(x => x.Call).ToArray(), g.Key.Target.Registered)).ToArray();
 
         void Visit(HandoffStep[] edges, HandoffStep[] prefix)
         {
             foreach (var edge in edges)
             {
-                if (edge.Target == edge.Primary.Caller || prefix.Any(step => step.Primary.Caller == edge.Target)) continue;
+                if (edge.Target == edge.Primary.Caller || prefix.Any(step => step.Primary.Caller == edge.Target))
+                {
+                    if (profile != null) foreach (var site in edge.Sites) profile.HandoffStop(site, "cycle");
+                    continue;
+                }
                 HandoffStep[] path = [.. prefix, edge];
                 found.Add(new(path));
-                if (path.Length >= maxHops) continue;
+                if (path.Length >= maxHops && profile == null) continue;
                 var key = (edge.Target, edge.Index);
                 if (!cache.TryGetValue(key, out var next)) cache.Add(key, next = Edges(forwards[key]));
-                Visit(next, path);
+                if (path.Length >= maxHops)
+                {
+                    foreach (var step in next)
+                        foreach (var site in step.Sites) profile!.HandoffStop(site, "hop_limit");
+                }
+                else Visit(next, path);
             }
         }
         return found.OrderBy(h => h.Target.Parameters[h.Index].Location.Start.ByteOffset)
@@ -53,44 +63,73 @@ internal sealed partial class CsharpDocument
             return (matches[0].Owner, matches[0].Type);
         }
 
-        (HandoffMethod Method, int Slot)? Resolve(HandoffCall c)
+        (HandoffMethod Method, int Slot, bool Registered)? Resolve(HandoffCall c)
         {
+            (HandoffMethod, int, bool)? Stop(string reason)
+            {
+                profile?.HandoffStop(c, reason);
+                return null;
+            }
+
             var scope = c.Caller.Owner;
             string? type = c.ReceiverType;
             if (type == null)
             {
-                if (Member(scope, c.Receiver, false) is not {} member) return null;
+                if (Member(scope, c.Receiver, false) is not {} member) return Stop("unresolved_member");
                 (scope, type) = member;
             }
-            if (Bind(type, scope) is not {} receiver) return null;
+            if (Bind(type, scope) is not {} receiver) return Stop("unresolved_receiver");
             string input = c.Caller.Types[c.Value.From];
             scope = c.Caller.Owner;
             if (c.Value.Member is {} projection)
             {
-                if (Bind(input, scope) is not {} model || Member(model.Owner, projection, true) is not {} property) return null;
+                if (Bind(input, scope) is not {} model || Member(model.Owner, projection, true) is not {} property) return Stop("unresolved_projection");
                 (scope, input) = property;
             }
-            if (TypeIdentity(input, scope) is not {} identity) return null;
+            if (TypeIdentity(input, scope) is not {} identity) return Stop("unresolved_argument");
             var overloads = methods[(receiver.Owner, c.Method)].Where(m => m.ExplicitInterface == null).ToArray();
-            if (overloads.Length > 1 && c.Types.Where((_, i) => i != c.Argument).Any(t => t == null)) return null;
-            var possible = overloads.Select(m => (Method: m, Slot: ArgumentSlot(m, c, identity)))
+            if (overloads.Length == 0) return Stop("missing_method");
+            string[] arguments = receiver.Arguments.Length == 0 ? [] : receiver.Arguments[1..^1].Split(',');
+            if (overloads.Length > 1 && c.Types.Where((_, i) => i != c.Argument).Any(t => t == null)) return Stop("unknown_overload_argument");
+            var possible = overloads.Select(m => (Method: m, Slot: ArgumentSlot(m, c, identity, arguments)))
                 .Where(s => s.Slot >= 0).Take(2).ToArray();
-            if (possible.Length != 1 || possible[0].Method.Generic) return null;
+            if (possible.Length == 0) return Stop("signature_mismatch");
+            if (possible.Any(p => p.Method.Generic)) return Stop("generic_method");
+            if (possible.Length > 1) return Stop("ambiguous_overload");
             var (signature, slot) = possible[0];
-            if (!receiver.Owner.Interface) return (signature, slot);
+            if (!receiver.Owner.Interface) return (signature, slot, false);
 
             // Named arguments and defaults bind to the contract, even if the implementation renames a parameter.
-            var targets = implementations[receiver].Take(2).ToArray();
-            if (targets.Length != 1) return null;
-            var candidates = methods[(targets[0], c.Method)].Where(m => !m.Generic && m.Types.Length == signature.Types.Length &&
+            var targets = implementations[receiver].ToArray();
+            if (targets.Length == 0) return Stop("missing_implementation");
+            var target = targets[0];
+            if (targets.Length > 1)
+            {
+                if (!c.Injected || c.SourceRule == null || c.Caller.Owner.Project is not {} project)
+                    return Stop("multiple_implementations");
+                var choices = registrations[project].Where(r => r.Contract == "" || Bind(r.Contract, r.Scope) == receiver).Take(2).ToArray();
+                if (choices.Length == 0) return Stop("multiple_implementations");
+                if (choices.Length != 1 || choices[0].Implementation is not {} implementation ||
+                    Bind(implementation, choices[0].Scope) is not {} binding || binding.Arguments.Length != 0 ||
+                    !targets.Contains(binding.Owner)) return Stop("ambiguous_registration");
+                target = binding.Owner;
+            }
+            var candidates = methods[(target, c.Method)].Where(m => !m.Generic && m.Types.Length == signature.Types.Length &&
                 m.Types.Select((t, i) => TypeIdentity(t, m.Owner) is {} actual &&
-                    actual == TypeIdentity(signature.Types[i], signature.Owner)).All(match => match)).ToArray();
+                    actual == Formal(signature, i, arguments)).All(match => match)).ToArray();
             var specific = candidates.Where(m => m.ExplicitInterface != null && Bind(m.ExplicitInterface, m.Owner) == receiver).ToArray();
             candidates = specific.Length > 0 ? specific : candidates.Where(m => m.ExplicitInterface == null).ToArray();
-            return candidates.Length == 1 ? (candidates[0], slot) : null;
+            return candidates.Length == 1 ? (candidates[0], slot, targets.Length > 1) : Stop("implementation_signature");
         }
 
-        int ArgumentSlot(HandoffMethod method, HandoffCall call, string input)
+        string? Formal(HandoffMethod method, int index, string[] arguments)
+        {
+            string type = method.Types[index];
+            int slot = Array.IndexOf(method.Owner.TypeParameters, type);
+            return slot < 0 ? TypeIdentity(type, method.Owner) : arguments[slot];
+        }
+
+        int ArgumentSlot(HandoffMethod method, HandoffCall call, string input, string[] arguments)
         {
             if (call.Names.Length > method.Parameters.Length) return -1;
             var used = new bool[method.Parameters.Length];
@@ -103,12 +142,10 @@ internal sealed partial class CsharpDocument
                 int index = name.Length == 0 ? i : Array.FindIndex(method.Parameters, p => p.Text == name);
                 if (index < 0 || used[index]) return -1;
                 // An applicable generic method can win by inference. Do not guess its substitutions.
-                if (!method.Generic)
-                {
-                    string? actual = i == call.Argument ? input :
-                        call.Types[i] is {} type ? TypeIdentity(type, call.Caller.Owner) : null;
-                    if (actual != null && actual != TypeIdentity(method.Types[index], method.Owner)) return -1;
-                }
+                string? actual = i == call.Argument ? input :
+                    call.Types[i] is {} type ? TypeIdentity(type, call.Caller.Owner) : null;
+                bool incompatiblePrimitive = actual is "int" or "bool" or "string" && method.Types[index] is "int" or "bool" or "string";
+                if ((!method.Generic || incompatiblePrimitive) && actual != null && actual != Formal(method, index, arguments)) return -1;
                 used[index] = true;
                 reordered |= index != i;
                 if (i == call.Argument) slot = index;
@@ -120,6 +157,7 @@ internal sealed partial class CsharpDocument
 
         string? TypeIdentity(string type, HandoffOwner scope)
         {
+            if (scope.TypeParameters.Contains(type)) return null;
             if (type is "string" or "System.String") return "string";
             if (type == "System.Int32") return "int";
             if (type == "System.Boolean") return "bool";

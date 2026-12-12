@@ -124,7 +124,7 @@ internal static class CsharpScanner
             using (context.Profile?.Measure("csharp_model_context"))
                 foreach (var model in models) if (model != null) projectModel.Merge(model);
         }
-        var forwarded = handoffs == null ? null : CsharpDocument.ResolveHandoffs(handoffs.OfType<CsharpDocument.HandoffFile>(), context.CsharpHops);
+        var forwarded = handoffs == null ? null : CsharpDocument.ResolveHandoffs(handoffs.OfType<CsharpDocument.HandoffFile>(), context.CsharpHops, context.Profile);
         // Impact selection initially knows only directories and imports. Include the bounded
         // downstream targets of changed callers once their contracts have been resolved.
         if (selected != null && forwarded != null)

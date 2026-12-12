@@ -389,6 +389,132 @@ public sealed class CsharpHandoffTests
     }
 
     [Fact]
+    public void BindsClosedContractTypesByPositionIncludingNamedArguments()
+    {
+        const string contract = "public interface IReportService<TKey, TValue> { void Show(TValue label, TKey key); }";
+        var implementation = Service.Replace(": IReportService", ": IReportService<int, string>")
+            .Replace("string message)", "string message, int id)");
+        EvidenceReport Run(string type) => Scan("service.Show(key: 1, label: label);", type, contract, implementation);
+        Assert.Single(Run("IReportService<int, System.String>").SecurityPaths!);
+        Unlinked(Run("IReportService<string, int>"));
+        Unlinked(Run("IReportService<int, List<string>>"));
+    }
+
+    [Fact]
+    public void ExcludesIncompatibleFixedParametersOnAnOtherwiseGenericOverload()
+    {
+        var implementation = Service.Replace("private readonly", "public void Show<T>(int level, T data) {} private readonly")
+            .Replace("string message)", "string message, int id)");
+        Assert.Single(Scan("service.Show(label, 1);", "ReportService", service: implementation).SecurityPaths!);
+        Unlinked(Scan("service.Show(label, 1);", "ReportService", service: implementation.Replace("int level", "string level")));
+    }
+
+    private const string Registration = "builder.Services.AddScoped<IReportService, ReportService>();";
+
+    private static EvidenceReport Registered(string registration, ScanProfile profile, string site = "IReportService service",
+        string startup = "Program.cs", string before = "")
+    {
+        using var repo = new TestRepository();
+        repo.Write("Routes.cs", $$"""
+            using Microsoft.AspNetCore.Mvc;
+            public class ReportController({{site}}) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) { {{before}} service.Show(label); }
+            }
+            """);
+        repo.Write("Contract.cs", Contract);
+        repo.Write("Service.cs", "using Microsoft.Extensions.Logging;\n" + Service +
+            " public class Other : IReportService { public void Show(string label) {} }");
+        repo.Write(startup, $$"""
+            using Microsoft.AspNetCore.Builder;
+            using Microsoft.Extensions.DependencyInjection;
+            var builder = WebApplication.CreateBuilder(args);
+            {{registration}}
+            """);
+        return Scanner.Evidence(repo.Repository, false, 2, null, profile);
+    }
+
+    [Theory]
+    [InlineData("AddScoped")]
+    [InlineData("AddSingleton")]
+    [InlineData("AddTransient")]
+    public void UniqueExplicitStartupRegistrationCanDisambiguateInjection(string lifetime)
+    {
+        var report = Registered(Registration.Replace("AddScoped", lifetime), new());
+        Assert.Contains("runtime_dispatch_unverified", Assert.Single(report.SecurityPaths!).UncertaintyReasons!);
+        var item = Assert.Single(report.Evidence.OfType<DotnetEvidence>(), e => e.RuleId == CsharpDocument.Forwarded);
+        Assert.Contains("explicit-service-registration", item.Tags);
+        Unlinked(Registered(Registration.Replace(", ReportService>", ", Other>"), new()));
+    }
+
+    [Fact]
+    public void MinimalApiRegistrationAppliesOnlyToExplicitServiceParameters()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Program.cs", $$"""
+            using Microsoft.AspNetCore.Builder;
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.Extensions.DependencyInjection;
+            var builder = WebApplication.CreateBuilder(args);
+            {{Registration}}
+            var app = builder.Build();
+            app.MapGet("/show", ([FromQuery] string label, [FromServices] IReportService service) => service.Show(label));
+            app.MapGet("/other", ([FromQuery] string label, [FromQuery] IReportService service) => service.Show(label));
+            """);
+        repo.Write("Service.cs", "using Microsoft.Extensions.Logging;\n" + Contract + Service +
+            " public class Other : IReportService { public void Show(string label) {} }");
+        Assert.Equal(7, Assert.Single(repo.Evidence().SecurityPaths!).Steps[0].Location.Start.Line);
+    }
+
+    [Fact]
+    public void StopExamplesAreBoundedAndDoNotChangeTheReport()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(IReportService service) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) {
+                    service.Show(label);
+                    service.Show(label);
+                    service.Show(label);
+                    service.Show(label);
+                }
+            }
+            """);
+        repo.Write("Contract.cs", Contract);
+        var profile = new ScanProfile();
+        var report = ScanReport.Read(repo.Repository, false, 2, null, profile);
+        Assert.Equal(repo.Scan().ToJsonString(), report.ToJsonString());
+        var stop = profile.Result()["csharp_handoff_stops"]!["missing_implementation"]!;
+        Assert.Equal(4, (int)stop["count"]!);
+        Assert.Equal(new[] { 4, 5, 6 }, stop["examples"]!.AsArray().Select(s => (int)s!["line"]!));
+    }
+
+    [Theory]
+    [InlineData("", "multiple_implementations")]
+    [InlineData("if (enabled) " + Registration, "ambiguous_registration")]
+    [InlineData(Registration + "builder.Services.AddSingleton<IReportService, Other>();", "ambiguous_registration")]
+    [InlineData(Registration + "builder.Services.AddScoped<IReportService>(factory);", "ambiguous_registration")]
+    [InlineData(Registration + "builder.Services.AddScoped(typeof(IReportService), typeof(Other));", "ambiguous_registration")]
+    [InlineData("other.Services.AddScoped<IReportService, ReportService>();", "ambiguous_registration")]
+    public void ExplainsAmbiguousDispatchWithoutMakingAPath(string startup, string reason)
+    {
+        var profile = new ScanProfile();
+        Unlinked(Registered(startup, profile));
+        var stop = profile.Result()["csharp_handoff_stops"]![reason]!;
+        Assert.Equal(1, (int)stop["count"]!);
+        Assert.Equal("Routes.cs", (string?)stop["examples"]![0]!["path"]);
+    }
+
+    [Fact]
+    public void RegistrationCannotSelectForKeyedReassignedLocalOrUnrelatedReceivers()
+    {
+        Unlinked(Registered(Registration, new(), site: "[FromKeyedServices(1)] IReportService service"));
+        Unlinked(Registered(Registration, new(), before: "service = new Other();"));
+        Unlinked(Registered(Registration, new(), site: "", before: "IReportService service = new Other();"));
+        Unlinked(Registered(Registration, new(), startup: "other/Program.cs"));
+    }
+
+    [Fact]
     public void HopLimitIsLocalToTheScanAndKeepsShorterPathsStable()
     {
         using var repo = new TestRepository();
@@ -414,7 +540,11 @@ public sealed class CsharpHandoffTests
         string[] depths = ["two", "three", "four", "five", "six", "seven"];
         for (int hops = 2; hops <= 7; hops++)
         {
-            var paths = Scanner.Evidence(repo.Repository, false, 2, null, csharpHops: hops).SecurityPaths!;
+            var profile = new ScanProfile();
+            var paths = Scanner.Evidence(repo.Repository, false, 2, null, profile, csharpHops: hops).SecurityPaths!;
+            var limit = profile.Result()["csharp_handoff_stops"]!["hop_limit"]!;
+            Assert.Equal(1, (int)limit["count"]!);
+            Assert.Equal($"Layer{hops}.cs", (string?)limit["examples"]![0]!["path"]);
             Assert.Equal(hops, paths.Length);
             Assert.Contains(paths, p => p.UncertaintyReasons!.Contains(depths[hops - 2] + "_formal_parameter_hops"));
             Assert.Equal(Math.Min(hops, 3), paths.Select(p => p.Id).Intersect(baseline.Select(p => p.Id)).Count());
