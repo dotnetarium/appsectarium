@@ -11,6 +11,7 @@ Appsectarium can open inventories, ledgers, and review requests produced by v0.1
 ```sh
 appsectarium investigate review-inventory-list --inventory inventory-dir --ledger ledger.json --selection value
 appsectarium investigate review-inventory-list --inventory inventory-dir --group-by implementation --limit 20
+appsectarium investigate review-inventory-list --inventory inventory-dir --selection comprehensive --group-by handoff
 appsectarium investigate review-jobs ./app --limit 20 --offset 0
 appsectarium investigate review-tasks ./app --context-lines 4
 appsectarium investigate review-bundles ./app --output ./review-run
@@ -20,6 +21,8 @@ appsectarium investigate review-bundles ./app --inventory ./inventory --review-i
 Jobs list a page of reviews. Tasks show individual evidence questions. Bundles write a manifest, request files, a source binding, and a response directory. Limit request size with `--max-reviews` and `--max-bytes`. Use `--max-total-reviews` on a full run to reserve capacity across families and record deferred IDs. Selected runs inherit their inventory's repository identity, source scope, and material policy, and check the fingerprint before writing. Pass `--ledger` with a selection to check for finalized decisions. Use `--timings true` for phase details.
 
 Filter the inventory by capability, CWE, path prefix, operand kind, or contract. Group by contract to find shared evidence questions or by implementation to plan source reads. A ledger must match both inventory fingerprints and the entry count. Value omits completed entries and reopens deferred questions when relevant dependencies or observations change.
+
+Use `--group-by handoff` to read [converging C# paths](cross-file-coverage.md#grouping-converging-calls) together. This optional view reads the matching `scan-cache.json`. Filters, ledger decisions and the selected queue apply before grouping. Page by group with `next_offset`. Use `matching_review_count` to count the individual reviews. A representative helps locate shared code. Check and record each member independently.
 
 ```sh
 appsectarium investigate review-bundle-list --bundle request.json

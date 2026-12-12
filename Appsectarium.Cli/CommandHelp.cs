@@ -119,7 +119,7 @@ internal static partial class Program
         appsectarium investigate review-ledger --inventory DIR --history RUN_ROOT[,RUN_ROOT] --output FILE
         appsectarium investigate review-inventory-list --inventory DIR [--ledger FILE] [--selection all|value|deferred|comprehensive|excluded]
                          [--capability NAME] [--cwe CWE] [--path-prefix PATH] [--contract KEY] [--operand-kind KIND]
-                         [--group-by contract|implementation] [--offset N] [--limit N]
+                         [--group-by contract|implementation|handoff] [--offset N] [--limit N]
         appsectarium investigate review-card --bundle FILE --review-id ID
         appsectarium investigate review-sweep --bundle FILE
         appsectarium investigate review-bundle-list --bundle FILE

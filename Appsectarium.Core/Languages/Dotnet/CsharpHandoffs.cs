@@ -304,7 +304,7 @@ internal sealed partial class CsharpDocument
         return Identifier(Terminal(type.Split('<', 2)[0])) ? type : null;
     }
 
-    private static string HandoffRole(int index) => index switch { 0 => "controller", 1 => "service", _ => $"service{index}" };
+    internal static string HandoffRole(int index) => index switch { 0 => "controller", 1 => "service", _ => $"service{index}" };
     private static readonly string[] HopNames = ["single", "two", "three", "four", "five", "six", "seven"];
 
     private static string HandoffReason(Dictionary<string, SourceMatch> captures)

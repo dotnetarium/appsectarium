@@ -52,6 +52,12 @@ Three calls cover a controller, a service, a handler and a final consumer. Reser
 
 In `full` diff mode, a changed alternate call can retain the relationship. In `impact` mode, a changed caller adds resolved downstream target files within the configured call limit. The scope labels additions `resolved_handoff`. This expansion is file-based and may include other observations in those files. A change to an unrelated declaration alone does not trigger a whole-project search. The `files` mode stays limited to the listed files.
 
+### Grouping converging calls
+
+Two helpers can carry the same controller input to the same operation. To plan shared reading without changing review identities, run the [inventory query](review-cli.md#open-an-inventory-or-review-bundle) with `--group-by handoff`. The view groups propagated C# paths that share the original input location, receiving parameter location, operation, uncertainty reasons and sequence of intermediate parameter names and member reads. Other paths and observations stay visible individually. A different intermediate name can keep equivalent routes apart.
+
+The view returns every matching ID exactly once. `representative_review_id` is a starting point. Inspect the calls, guards and writers on each route in `review_ids` before deciding it. If a member is resolved, its siblings keep their own decisions and follow-up eligibility. The view reads the saved scan and verifies the inventory fingerprint. It leaves scan results, ledger entries, memory, plan membership and the contract and implementation queues unchanged.
+
 ### Parity checks for another language
 
 Port the decisions using that language's binding rules. For example, use the declaring module's imports in Python, package identity in Java and the receiver method set in Go. Use the framework's route and injection metadata to distinguish inputs from service dependencies.

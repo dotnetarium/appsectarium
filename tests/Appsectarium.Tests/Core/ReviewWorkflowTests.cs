@@ -336,6 +336,85 @@ public sealed class ReviewWorkflowTests
     }
 
     [Fact]
+    public void HandoffQueuePreservesIndividualDecisionsAndExistingGroups()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Route.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public record Filter(string Title, string Label);
+            public class RouteController(Left l, Right r, Maybe m) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] Filter a, [FromQuery] Filter b) {
+                    l.Run(a.Title);
+                    r.Run(a.Title);
+                    l.Run(a.Label);
+                    l.Run(b.Title);
+                    m.Run(a.Title);
+                }
+            }
+            """);
+        source.Write("Helpers.cs", """
+            public class Left(Report report) { public void Run(string text) => report.Show(text); }
+            public class Right(Report report) { public void Run(string text) => report.Show(text); }
+            public class Maybe(Report report) {
+                public void Run(string text) { if (text == "") text = "fixed"; report.Show(text); }
+            }
+            """);
+        source.Write("Report.cs", """
+            using Microsoft.Extensions.Logging;
+            public class Report(ILogger<Report> log) {
+                public void Show(string message) => log.LogWarning(message);
+            }
+            """);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var original = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"));
+        var ids = original["entries"]!.AsArray().Select(e => (string)e!["review_id"]!).Order().ToArray();
+        Assert.Equal(5, ids.Length);
+        var implementation = ReviewBundles.InventoryList(inventory, new(Grouping: "implementation"));
+        var contract = ReviewBundles.InventoryList(inventory, new(Grouping: "contract"));
+        JsonObject Queue(string selection, string? ledger = null, ulong offset = 0, ulong limit = 50) =>
+            ReviewBundles.InventoryList(inventory, new(Selection: selection, Grouping: "handoff", Ledger: ledger, Offset: offset, Limit: limit));
+
+        var page = Queue("comprehensive", limit: 1);
+        Assert.Equal(4, (int)page["group_count"]!);
+        Assert.Equal(5, (int)page["matching_review_count"]!);
+        var pair = Assert.Single(page["groups"]!.AsArray())!;
+        Assert.False((bool)pair["verified"]!);
+        Assert.Equal(2, (int)pair["hops"]!);
+        string first = (string)pair["representative_review_id"]!;
+        string second = (string)pair["review_ids"]![1]!;
+        Assert.NotEqual(first, second);
+        var rest = Queue("comprehensive", offset: (ulong)page["next_offset"]!);
+        Assert.Equal(ids, page["groups"]!.AsArray().Concat(rest["groups"]!.AsArray())
+            .SelectMany(g => g!["review_ids"]!.AsArray()).Select(x => (string)x!).Order());
+        Assert.Empty(Queue("value")["groups"]!.AsArray());
+        Assert.Equal(5, (int)Queue("deferred")["matching_review_count"]!);
+
+        var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!;
+        string Ledger(string decision) => artifacts.Write("ledger.json", new JsonObject
+        {
+            ["schema_version"] = "2", ["source_fingerprint"] = (string)summary["source_fingerprint"]!,
+            ["input_fingerprint"] = (string)summary["input_fingerprint"]!, ["inventory_count"] = ids.Length,
+            ["reviewed"] = new JsonObject { [first] = decision }, ["conflicts"] = new JsonArray()
+        }.ToJsonString());
+        var pending = Queue("comprehensive", Ledger("not_issue"));
+        Assert.Equal(ids.Where(id => id != first), pending["groups"]!.AsArray()
+            .SelectMany(g => g!["review_ids"]!.AsArray()).Select(x => (string)x!).Order());
+        var reopened = Queue("value", Ledger("needs_review"));
+        Assert.Contains(reopened["groups"]!.AsArray(), g => (string?)g!["representative_review_id"] == second);
+        Assert.True(JsonNode.DeepEquals(original, ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))));
+        Assert.True(JsonNode.DeepEquals(implementation, ReviewBundles.InventoryList(inventory, new(Grouping: "implementation"))));
+        Assert.True(JsonNode.DeepEquals(contract, ReviewBundles.InventoryList(inventory, new(Grouping: "contract"))));
+        foreach (string id in new[] { first, second })
+        {
+            var manifest = ReviewBundles.BuildRun(source.Root, Path.Combine(artifacts.Root, id), 4, false, 128_000, 5, null,
+                new(Inventory: inventory, ReviewIds: [id]), null);
+            Assert.Equal(1, (int)manifest["review_count"]!);
+        }
+    }
+
+    [Fact]
     public void ReviewPaginationPreservesTotalAndStableIds()
     {
         using var repo = new TestRepository();
