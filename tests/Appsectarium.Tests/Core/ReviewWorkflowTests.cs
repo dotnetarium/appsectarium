@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Appsectarium.Testing;
@@ -6,6 +7,54 @@ namespace Appsectarium.Core.Tests;
 
 public sealed class ReviewWorkflowTests
 {
+    [Fact]
+    public void WorkPackageRetainsApplicableKnowledgeAboveFormerByteLimit()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("first.ts", "export function first(v: string) { document.body.innerHTML = v; }");
+        source.Write("second.ts", "export function second(v: string) { document.body.innerHTML = v; }");
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        string store = Path.Combine(artifacts.Root, "memory.db");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        string project = (string)ReviewBundles.BindProject(source.Root, inventory, "main",
+            Path.Combine(artifacts.Root, "journal"), store, null, null)["project_run"]!;
+        var plan = ReviewBundles.StateTemplate("state-plan-template", new() { ["--project-run"] = project, ["--policy"] = "value" });
+        var ids = plan["selected_review_ids"]!.AsArray().Select(v => (string)v!).ToArray();
+        Assert.Equal(2, ids.Length);
+
+        const int knowledgeCount = 132;
+        for (int i = 0; i < knowledgeCount; i++)
+        {
+            var draft = new JsonObject
+            {
+                ["key"] = $"observation-{i}", ["author"] = "team", ["origin"] = "source_observation",
+                ["statement"] = new string('x', 2048), ["scope"] = new JsonObject { ["path"] = "first.ts" },
+                ["source_paths"] = new JsonArray((JsonNode?)"first.ts")
+            };
+            ReviewBundles.KnowledgeOperation("memory-knowledge-put", source.Root, inventory, store,
+                artifacts.Write($"observation-{i}.json", draft.ToJsonString()), null, null, null, false);
+        }
+
+        var claim = ReviewBundles.StateCommand("state-claim", new() { ["--project-run"] = project,
+            ["--attempt-id"] = "value", ["--expected-generation"] = "0", ["--operation-key"] = "claim-value" });
+        string owner = artifacts.Write("value-claim.json", claim.ToJsonString());
+        ReviewBundles.StateCommand("state-plan", new() { ["--project-run"] = project, ["--claim"] = owner,
+            ["--input"] = artifacts.Write("plan.json", plan.ToJsonString()), ["--operation-key"] = "plan-value" });
+
+        var work = ReviewBundles.StateCommand("state-work", new() { ["--project-run"] = project, ["--claim"] = owner })["payload"]!;
+        var knowledge = work["knowledge"]!;
+        Assert.True(Encoding.UTF8.GetByteCount(knowledge.ToJsonString()) > 256 * 1024);
+        Assert.Equal(knowledgeCount, knowledge["items"]!.AsArray().Count);
+        var linked = Assert.Single(knowledge["by_review"]!.AsObject());
+        Assert.Equal(knowledgeCount, linked.Value!.AsArray().Count);
+
+        string otherId = Assert.Single(ids, id => id != linked.Key);
+        var scoped = ReviewBundles.StateCommand("state-work", new() { ["--project-run"] = project, ["--claim"] = owner,
+            ["--review-ids"] = otherId })["payload"]!;
+        Assert.Null(scoped["knowledge"]);
+    }
+
     [Fact]
     public void LookupScopeFollowsTheDecidingFact()
     {

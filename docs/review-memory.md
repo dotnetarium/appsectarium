@@ -56,7 +56,7 @@ appsectarium memory model-list --source-root . --inventory ../inventory --model 
 
 Use source-relative paths for citations. Put deployment artifacts beside the input model and reference them by relative path and SHA-256. Appsectarium checks citations and deployment scopes and retains the original model and artifact bytes. An update names the current head as its parent. Retrying the same import returns the stored revision. The archive also carries the schema under `schemas/`. [Threat-model schema](https://github.com/dotnetarium/appsectarium/blob/main/Appsectarium.Core/Contracts/threat-model.schema.json)
 
-Bind the project with `project bind --deployment ID` or set `deployment` in the project configuration. A work package includes source-only checks and checks for the bound deployment. Projects without a deployment receive source-only checks. Model checks can appear even with zero native review IDs. The work package puts open model checks first and counts overflow in `omitted_model_checks`.
+Bind the project with `project bind --deployment ID` or set `deployment` in the project configuration. A work package includes source-only checks and checks for the bound deployment. Projects without a deployment receive source-only checks. Model checks can appear even with zero native review IDs. The work package includes applicable model checks and puts open checks first.
 
 ### Record an answer
 
