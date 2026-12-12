@@ -11,8 +11,8 @@ internal sealed partial class CsharpDocument
     public sealed record HandoffMethod(HandoffOwner Owner, string Name, SourceMatch[] Parameters, string[] Types, bool[] Optional, int File, string? ExplicitInterface, bool Generic);
     public sealed record HandoffValue(int From, string? Member, SourceMatch[] Copies, string? Uncertainty);
     public sealed record HandoffCall(HandoffMethod Caller, HandoffValue Value, string? ReceiverType, string Receiver,
-        string Method, string[] Names, string?[] Types, int Argument, SourceMatch Operand, Location Call, string? SourceRule, bool Injected);
-    public sealed record HandoffStep(HandoffMethod Target, int Index, HandoffCall[] Sites, bool Registered)
+        string Method, string[] Names, string?[] Types, int Argument, SourceMatch Operand, Location Call, string? SourceRule, bool Injected, bool ImplicitService, StartupBuilder? Builder);
+    public sealed record HandoffStep(HandoffMethod Target, int Index, HandoffCall[] Sites, SourceMatch? Registration)
     {
         public HandoffCall Primary => Sites[0];
     }
@@ -22,10 +22,11 @@ internal sealed partial class CsharpDocument
         public int Index => Steps[^1].Index;
         public HandoffCall First => Steps[0].Primary;
     }
-    public sealed record Registration(string Project, HandoffOwner Scope, string Contract, string? Implementation);
     public sealed class HandoffFile
     {
         public readonly List<Registration> Registrations = [];
+        public readonly List<StartupBuilder> Builders = [];
+        public readonly List<StartupBuilder> BuiltProviders = [];
         public readonly Dictionary<int, HandoffOwner> Owners = [];
         public readonly List<(HandoffOwner Owner, string Base)> Bases = [];
         public readonly List<(HandoffOwner Owner, string Name, string Type, bool Data)> Members = [];
@@ -89,7 +90,7 @@ internal sealed partial class CsharpDocument
             }
         }
 
-        if (projectKey != null) ReadRegistrations(result, projectKey, imports, assigned);
+        var apps = projectKey == null ? [] : ReadRegistrations(result, projectKey, imports, assigned);
         var memberNames = result.Members.Select(m => (m.Owner, m.Name)).ToHashSet();
         // Only route lambdas already recognized by CollectHttp may seed a handoff.
         foreach (int method in methods.Concat(inputParameters.Keys.Where(k => Kind(k) == "lambda_expression")))
@@ -113,7 +114,16 @@ internal sealed partial class CsharpDocument
             if (!minimal) result.Methods.Add(record);
             if (declared.Interface || record.Generic || invocations.Count == 0) continue;
 
+            Dictionary<int, (int Declaration, int Value)> tupleCopies = [];
             Dictionary<string, List<(int Scope, int Node, string? Type)>> locals = new(StringComparer.Ordinal);
+            StartupBuilder? routeBuilder = null;
+            if (minimal)
+            {
+                int route = tree.Ancestors(method).FirstOrDefault(a => Kind(a) == "invocation_expression", -1);
+                int receiver = tree.Field(tree.Field(route, "function"), "expression");
+                if (apps.TryGetValue(Text(receiver), out var app) && tree[app.Build].End < tree[method].Start)
+                    routeBuilder = app.Builder;
+            }
             foreach (int p in parameters)
             {
                 bool boundInput = sources != null && (Binding(p) != null || !IsService(p, Terminal(ParameterType(p))));
@@ -131,24 +141,42 @@ internal sealed partial class CsharpDocument
                 int scope = tree.Ancestors(n).FirstOrDefault(a => Kind(a) is "block" or "for_statement" or "foreach_statement" or "using_statement" or "fixed_statement", method);
                 string? type = Kind(n) == "declaration_pattern" ? null : HandoffType(tree.Field(tree[n].Parent, "type"));
                 AddLocal(Name(n), scope, n, type == "var" ? null : type);
+                if (Kind(n) == "variable_declarator" && TupleDeclaration(n) is {} items)
+                    foreach (var (part, value) in items)
+                    {
+                        tupleCopies[part] = (n, value);
+                        AddLocal(Text(part), scope, part, null);
+                    }
             }
             for (int n = method + 1; n < tree[method].Next; n++)
             {
                 if (Skip(n)) { n = tree[n].Next - 1; continue; }
                 if (Kind(n) != "invocation_expression") continue;
                 int fn = tree.Field(n, "function");
-                if (Kind(fn) != "member_access_expression" || !Identifier(Name(fn))) continue;
-                int receiver = tree.Field(fn, "expression");
+                bool conditionalReceiver = Kind(fn) == "conditional_access_expression";
+                int methodName = conditionalReceiver ? tree.Field(Children(fn, "member_binding_expression").FirstOrDefault(-1), "name") : tree.Field(fn, "name");
+                if (Kind(fn) is not ("member_access_expression" or "conditional_access_expression") || !Identifier(Text(methodName))) continue;
+                int receiver = tree.Field(fn, conditionalReceiver ? "condition" : "expression");
                 bool self = Kind(receiver) == "member_access_expression" && Text(tree.Field(receiver, "expression")) == "this";
                 string name = self ? Name(receiver) : Text(receiver);
                 if (!Identifier(name)) continue;
                 string? receiverType = null;
+                bool implicitService = false;
                 bool injection = !self && injected.Contains((declared, name));
                 if (!self && Local(name, n) is { } local)
                 {
-                    if (local.Type == null || tree[local.Node].End > tree[n].Start) continue;
+                    if (tree[local.Node].End > tree[n].Start) continue;
+                    var attributes = Kind(local.Node) == "parameter" ? Attributes(local.Node).ToArray() : [];
                     receiverType = local.Type;
-                    injection = Kind(local.Node) == "parameter" && Attributes(local.Node).Contains("FromServices");
+                    injection = attributes.Contains("FromServices");
+                    implicitService = minimal && routeBuilder != null && Kind(local.Node) == "parameter" &&
+                        Binding(local.Node) == null && attributes.Length == 0;
+                    if (receiverType == null && implicitService) receiverType = HandoffType(tree.Field(local.Node, "type"));
+                    if (receiverType == null) continue;
+                    if (conditionalReceiver && Kind(local.Node) == "variable_declarator" &&
+                        Kind(UnwrapCopy(Initializer(local.Node))) == "null_literal" &&
+                        CarriesParameter(method, receiver, name, tree[local.Node].End, out var receiverWrite, out _) && receiverWrite == null)
+                        continue;
                 }
                 else if (declared.PartialProject == null && !memberNames.Contains((declared, name))) continue;
                 var args = Children(tree.Field(n, "arguments"), "argument").ToArray();
@@ -161,8 +189,9 @@ internal sealed partial class CsharpDocument
                     if (Origin(value, 0) is not {} origin) continue;
                     var sourceRule = sources?.FirstOrDefault(s => s.RuleId is Controller or Minimal && Usable(s) &&
                         s.Location == record.Parameters[origin.From].Location)?.RuleId;
-                    result.Calls.Add(new(record, origin, receiverType, name, Name(fn), names ??= args.Select(Name).ToArray(),
-                        types ??= args.Select(ArgumentType).ToArray(), i, Capture(value), source.Locate(tree[n].Start, tree[n].End), sourceRule, injection && !assigned.Contains(name)));
+                    if (conditionalReceiver) origin = origin with { Uncertainty = origin.Uncertainty ?? UncertainCall };
+                    result.Calls.Add(new(record, origin, receiverType, name, Text(methodName), names ??= args.Select(Name).ToArray(),
+                        types ??= args.Select(ArgumentType).ToArray(), i, Capture(value), source.Locate(tree[n].Start, tree[n].End), sourceRule, injection && !assigned.Contains(name), implicitService && !assigned.Contains(name), routeBuilder));
                 }
             }
 
@@ -193,36 +222,45 @@ internal sealed partial class CsharpDocument
                 return match.Scope == 0 ? null : (match.Node, match.Type);
             }
 
-            HandoffValue? Origin(int use, int depth)
+            HandoffValue? Origin(int use, int depth, string? storage = null, int memberDepth = 0)
             {
                 use = UnwrapCopy(use);
                 if (Kind(use) == "member_access_expression")
                 {
                     int root = tree.Field(use, "expression");
-                    if (Kind(root) != "identifier" || Origin(root, depth) is not { Member: null } origin ||
+                    if (memberDepth >= 3 || Origin(root, depth, memberDepth: memberDepth + 1) is not {} origin ||
+                        (origin.Member?.Count(c => c == '.') ?? -1) >= 2 ||
                         !CarriesParameter(method, use, Compact(Text(use)), 0, out var write, out _)) return null;
+                    string member = origin.Member == null ? Name(use) : origin.Member + "." + Name(use);
                     if (origin.Copies.Length > 0)
                     {
-                        string original = record.Parameters[origin.From].Text + "." + Name(use);
+                        string original = record.Parameters[origin.From].Text + "." + member;
                         if (!CarriesParameter(method, use, original, 0, out var changed, out _)) return null;
                         write ??= changed;
                     }
-                    return origin with { Member = Name(use), Uncertainty = origin.Uncertainty ?? write };
+                    return origin with { Member = member, Uncertainty = origin.Uncertainty ?? write };
                 }
                 if (Kind(use) != "identifier") return null;
-                string name = Text(use);
+                if (storage == null && ReferenceTargets(Effects(method), method, use) is {} references)
+                {
+                    var origins = references.Where(Identifier).Select(n => Origin(use, depth, n)).OfType<HandoffValue>().ToArray();
+                    if (origins.Length == 0 || origins.Any(o => o.From != origins[0].From)) return null;
+                    return origins[0] with { Uncertainty = references.Count == 1 ? origins[0].Uncertainty : UncertainWrite };
+                }
+                string name = storage ?? Text(use);
                 if (Local(name, use) is not {} local || tree[local.Node].End > tree[use].Start) return null;
-                if (CarriesParameter(method, use, name, tree[local.Node].End, out var uncertainty, out int assignment))
+                if (CarriesParameter(method, use, name, tree[local.Node].End, out var uncertainty, out var assignment))
                 {
                     int from = Array.IndexOf(parameters, local.Node);
                     if (from >= 0) return new(from, null, [], uncertainty);
+                    if (tupleCopies.TryGetValue(local.Node, out var tuple))
+                        return depth < 4 && Origin(tuple.Value, depth + 1) is {} copied ?
+                            copied with { Copies = [.. copied.Copies, Capture(tuple.Declaration)], Uncertainty = copied.Uncertainty ?? uncertainty } : null;
                     if (Kind(local.Node) != "variable_declarator") return null;
-                    assignment = local.Node;
+                    assignment = (local.Node, Initializer(local.Node));
                 }
-                if (depth >= 4 || assignment < 0) return null;
-                int value = assignment == local.Node ? Initializer(assignment) : tree.Field(assignment, "right");
-                if (Origin(value, depth + 1) is not {} prior) return null;
-                return prior with { Copies = [.. prior.Copies, Capture(assignment)], Uncertainty = prior.Uncertainty ?? uncertainty };
+                if (depth >= 4 || assignment.Node < 0 || Origin(assignment.Right, depth + 1) is not {} prior) return null;
+                return prior with { Copies = [.. prior.Copies, Capture(assignment.Node)], Uncertainty = prior.Uncertainty ?? uncertainty };
             }
         }
         return result;
@@ -233,7 +271,6 @@ internal sealed partial class CsharpDocument
 
     private const string UncertainWrite = "handoff_parameter_may_have_changed";
     private const string UncertainCall = "handoff_call_condition_unresolved";
-    private readonly Dictionary<int, List<(int Node, string Name, int Right)>> parameterWrites = [];
 
     private int UnwrapCopy(int value)
     {
@@ -242,57 +279,39 @@ internal sealed partial class CsharpDocument
     }
 
     // Search backwards to the last definite definition. Writes after a copy cannot change its saved value.
-    private bool CarriesParameter(int method, int use, string name, int since, out string? uncertainty, out int assignment)
+    private bool CarriesParameter(int method, int use, string name, int since, out string? uncertainty, out (int Node, int Right) assignment)
     {
-        assignment = -1;
+        assignment = (-1, -1);
         regions ??= new(source.Bytes);
         string reach = Reach(use).State, availability = regions.At(tree[use].Start, tree[use].End).State;
         uncertainty = reach == "unknown" || availability != "always" ? UncertainCall : null;
         if (reach == "unreachable" || availability == "excluded") return false;
-        if (!parameterWrites.TryGetValue(method, out var writes))
-        {
-            parameterWrites.Add(method, writes = []);
-            for (int n = method + 1; n < tree[method].Next; n++)
-            {
-                if (Callable(Kind(n)) || Kind(n) == "anonymous_method_expression") { n = tree[n].Next - 1; continue; }
-                if (Kind(n) == "assignment_expression")
-                {
-                    int left = tree.Field(n, "left"), right = tree.Field(n, "right");
-                    if (Kind(left) != "tuple_expression") writes.Add((n, Compact(Text(left)), right));
-                    else
-                    {
-                        var values = Kind(right) == "tuple_expression" ? Children(right, "argument").ToArray() : [];
-                        int i = 0;
-                        foreach (int part in Children(left, "argument"))
-                            writes.Add((n, Compact(Text(part)), i < values.Length ? values[i++] : -1));
-                    }
-                }
-                else if (Kind(n) == "argument" && tree.Children(n).Any(child => Kind(child) is "ref" or "out"))
-                    writes.Add((n, Compact(Text(Named(n).LastOrDefault(-1))), -1));
-            }
-        }
+        var writes = Effects(method).Writes;
         for (int i = writes.Count - 1; i >= 0; i--)
         {
-            var (node, written, right) = writes[i];
-            if (written != name || tree[node].Start < since || tree[node].End > tree[use].Start ||
+            var (node, written, right, possible, indirect, replacedByHelper) = writes[i];
+            if (written != name && !(possible && indirect && written.Length == 0) || tree[node].Start < since || tree[node].End > tree[use].Start ||
                 regions.At(tree[node].Start, tree[node].End).State == "excluded" || !regions.CanCoexist(tree[node], tree[use])) continue;
             var writeReach = Reach(node).State;
             if (writeReach == "unreachable") continue;
-            if (right < 0 || writeReach == "unknown" || !regions.Covers(tree[node], tree[use]) ||
+            bool conditionalWrite = InControlFlow(node, method) && !BranchContains(node, use);
+            if (replacedByHelper && !possible && !conditionalWrite && writeReach == "reachable" &&
+                regions.Covers(tree[node], tree[use])) return false;
+            if (possible || right < 0 || writeReach == "unknown" || !regions.Covers(tree[node], tree[use]) ||
                 Text(tree.Field(node, "operator")) != "=")
             {
                 uncertainty = UncertainWrite;
                 continue;
             }
             if (Text(right) == name) continue;
-            if (InControlFlow(node, method) && !BranchContains(node, use) && !DefiniteBranch(node, use, method, name))
+            if (conditionalWrite && !DefiniteBranch(node, use, method, name) && !DefiniteSwitch(node, use, method, name))
             {
                 uncertainty = UncertainWrite;
                 continue;
             }
             if (!IdentifierNodes(right).Any(id => Text(id) == name))
             {
-                if (right == tree.Field(node, "right")) assignment = node;
+                if (!indirect) assignment = (node, Kind(right) == "argument" ? Named(right).LastOrDefault(-1) : right);
                 return false;
             }
             uncertainty = UncertainWrite;
@@ -317,6 +336,36 @@ internal sealed partial class CsharpDocument
         return sibling >= 0 && Text(tree.Field(sibling, "operator")) == "=" &&
             Compact(Text(tree.Field(sibling, "left"))) == name && Kind(tree.Field(sibling, "right")).EndsWith("_literal", StringComparison.Ordinal) &&
             Kind(tree.Field(node, "right")).EndsWith("_literal", StringComparison.Ordinal) && regions!.Covers(tree[sibling], tree[use]);
+    }
+
+    private (int Part, int Value)[]? TupleDeclaration(int node)
+    {
+        int pattern = Children(node, "tuple_pattern").FirstOrDefault(-1);
+        int tuple = Initializer(node);
+        if (pattern < 0 || Kind(tuple) != "tuple_expression") return null;
+        var parts = Named(pattern).Where(p => Kind(p) != "comment").ToArray();
+        var values = Children(tuple, "argument").Select(a => Named(a).LastOrDefault(-1)).ToArray();
+        if (parts.Length != values.Length || parts.Any(p => Kind(p) is not ("identifier" or "discard"))) return null;
+        return parts.Zip(values).Where(pair => Kind(pair.First) == "identifier").ToArray();
+    }
+
+    private bool DefiniteSwitch(int write, int use, int method, string name)
+    {
+        int section = tree[tree[write].Parent].Parent;
+        if (Kind(section) != "switch_section") return false;
+        int statement = tree[tree[section].Parent].Parent;
+        if (tree[statement].End > tree[use].Start || InControlFlow(statement, method) && !BranchContains(statement, use)) return false;
+        var sections = Children(tree.Field(statement, "body"), "switch_section").ToArray();
+        return sections.Any(s => tree.Children(s).Any(n => Kind(n) == "default")) && sections.All(s =>
+        {
+            var statements = Named(s).Where(n => Kind(n).EndsWith("_statement", StringComparison.Ordinal)).ToArray();
+            if (statements.Length != 2 || Kind(statements[0]) != "expression_statement" || Kind(statements[1]) != "break_statement") return false;
+            int assignment = Children(statements[0], "assignment_expression").FirstOrDefault(-1);
+            return assignment >= 0 && Text(tree.Field(assignment, "operator")) == "=" &&
+                Compact(Text(tree.Field(assignment, "left"))) == name &&
+                Kind(tree.Field(assignment, "right")).EndsWith("_literal", StringComparison.Ordinal) &&
+                regions!.Covers(tree[assignment], tree[use]);
+        });
     }
 
     private string? HandoffType(int n)
@@ -357,6 +406,8 @@ internal sealed partial class CsharpDocument
             var argument = captures[role + "_argument"];
             expanded.Add(new("alias", argument.Location, null, "argument " + argument.Text));
             expanded.Add(step);
+            if (captures.TryGetValue(role + "_registration", out var registration))
+                expanded.Add(new("alias", registration.Location, null, "service registration " + registration.Text));
             string prefix = "additional_" + role + "_";
             foreach (var pair in captures)
                 if (pair.Key.StartsWith(prefix, StringComparison.Ordinal))
@@ -392,6 +443,7 @@ internal sealed partial class CsharpDocument
                 captures.Add(role + "_argument", call.Operand);
                 if (call.Value.Member is {} member) captures.Add(role + "_member", new(member, call.Operand.Location));
                 for (int i = 0; i < call.Value.Copies.Length; i++) captures.Add($"{role}_copy_{i}", call.Value.Copies[i]);
+                if (step.Registration is {} registration) captures.Add(role + "_registration", registration);
                 uncertainty ??= call.Value.Uncertainty;
                 foreach (var other in step.Sites.Skip(1))
                 {
@@ -408,7 +460,7 @@ internal sealed partial class CsharpDocument
                     2 => "controller-service-repository-handoff",
                     _ => "controller-multi-service-handoff"
                 },
-                    HopNames[depth - 1] + "-hop", h.Steps[0].Registered ? "explicit-service-registration" : "unique-syntactic-target"], "medium", new("ast", "mehscan csharp-controller-service-summary 1", 1),
+                    HopNames[depth - 1] + "-hop", h.Steps[0].Registration != null ? "explicit-service-registration" : "unique-syntactic-target"], "medium", new("ast", "mehscan csharp-controller-service-summary 1", 1),
                 new(false, Reach(param.Name), (regions ??= new(source.Bytes)).At(tree[param.Name].Start, tree[param.Name].End)),
                 [EvidenceId.For(input.Location.Path, h.First.SourceRule!, input.Location.Start.ByteOffset, input.Location.End.ByteOffset)]);
             if (uncertainty != null)

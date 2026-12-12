@@ -97,6 +97,21 @@ internal static class CsharpScanner
         var changes = context.Changes;
         var models = declaresContext.Contains(true) ? new CsharpDocument.EfModel?[files.Length] : null;
         var handoffs = mentionsController.Contains(true) ? new CsharpDocument.HandoffFile?[files.Length] : null;
+        ILookup<(string Project, string Name), CsharpDocument.OutHelper>? outHelpers = null;
+        if (handoffs != null)
+        {
+            CsharpDocument.OutHelper[]?[] summaries = new CsharpDocument.OutHelper[files.Length][];
+            Parallel.For(0, files.Length, workers, i =>
+            {
+                var snapshot = pending[i] ?? documents[i]?.Snapshot;
+                if (snapshot == null || !CsharpDocument.MayDefineOutHelper(snapshot.Bytes) ||
+                    projects.ProjectKey(files[i].Relative) is not {} project) return;
+                var document = documents[i] ??= Parse(i, snapshot);
+                pending[i] = null;
+                summaries[i] = document?.ReadOutHelpers(project).ToArray();
+            });
+            outHelpers = summaries.OfType<CsharpDocument.OutHelper[]>().SelectMany(s => s).ToLookup(h => (h.Project, h.Name));
+        }
         // Keep compact signatures and source snapshots for the project pass. Reparse only files that actually receive a cross-file parameter.
         var snapshots = handoffs != null ? new SourceText?[files.Length] : null;
         Parallel.For(0, files.Length, workers, i =>
@@ -109,7 +124,12 @@ internal static class CsharpScanner
             }
             if (document == null) return;
             using (context.Profile?.Measure("symbol_rules")) document.CollectHttp();
-            if (handoffs != null) handoffs[i] = document.ReadHandoffs(i, fileImports, projects.ProjectKey(files[i].Relative));
+            if (handoffs != null)
+            {
+                var project = projects.ProjectKey(files[i].Relative);
+                document.UseOutHelpers(outHelpers, project);
+                handoffs[i] = document.ReadHandoffs(i, fileImports, project);
+            }
             if (models != null)
                 using (context.Profile?.Measure("csharp_model_context")) models[i] = document.ReadEfModel();
             if (handoffs?[i] is { Methods.Count: > 0 }) snapshots![i] = document.Snapshot;
@@ -131,7 +151,8 @@ internal static class CsharpScanner
         {
             var changed = context.ImpactChanges.ToHashSet(StringComparer.Ordinal);
             foreach (var group in forwarded)
-                if (group.Any(h => h.Steps.Any(step => changed.Contains(step.Primary.Call.Path))))
+                if (group.Any(h => h.Steps.Any(step => changed.Contains(step.Primary.Call.Path) ||
+                    step.Registration is {} registration && changed.Contains(registration.Location.Path))))
                     selected.Add(files[group.Key].Relative);
         }
         if (models != null || forwarded is { Count: > 0 })
@@ -146,6 +167,7 @@ internal static class CsharpScanner
                         document = Parse(i, snapshot);
                         if (document == null) return;
                         using (context.Profile?.Measure("symbol_rules")) document.CollectHttp();
+                        document.UseOutHelpers(outHelpers, projects.ProjectKey(files[i].Relative));
                     }
                     document.AddHandoffs(forwarded[i]);
                 }

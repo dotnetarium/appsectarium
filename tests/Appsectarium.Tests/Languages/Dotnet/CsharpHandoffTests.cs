@@ -607,4 +607,115 @@ public sealed class CsharpHandoffTests
         repo.Write("First.cs", "public class First(Second second) { public void Run(string a) { a = \"fixed\"; second.Run(a); } }");
         Unlinked(repo.Evidence());
     }
+    [Theory]
+    [InlineData("ref string slot = ref label; slot = \"fixed\"; service.Show(label);", null)]
+    [InlineData("ref var slot = ref label; if (label.Length == 0) slot = \"fixed\"; service.Show(label);", "unknown")]
+    [InlineData("ref string first = ref label; ref string second = ref first; second = \"fixed\"; service.Show(label);", null)]
+    [InlineData("string other = \"other\"; ref var slot = ref label; slot = ref other; slot = \"fixed\"; service.Show(label);", "propagated")]
+    [InlineData("string other = \"other\"; ref var slot = ref other; slot = ref label; slot = \"fixed\"; service.Show(label);", null)]
+    [InlineData("string other = \"other\"; ref var slot = ref (label.Length == 0 ? ref label : ref other); slot = \"fixed\"; service.Show(label);", "unknown")]
+    [InlineData("ref readonly var slot = ref label; service.Show(slot);", "propagated")]
+    [InlineData("string saved = label; ref var slot = ref label; slot = \"fixed\"; service.Show(saved);", "propagated")]
+    [InlineData("ref var slot = ref label; service.Show(label); slot = \"fixed\";", "propagated")]
+    public void ResolvesMutationsThroughRefStorageAtTheCall(string body, string? state)
+    {
+        var paths = Scan(body).SecurityPaths!;
+        if (state == null) Assert.Empty(paths);
+        else Assert.Equal(state, Assert.Single(paths).State);
+    }
+
+    [Theory]
+    [InlineData("slot = \"fixed\";", null)]
+    [InlineData("if (message.Length == 0) slot = \"fixed\";", "unknown")]
+    [InlineData("", "propagated")]
+    public void AppliesTheSameRefWriteRulesInsideAReceiver(string write, string? state)
+    {
+        var source = Service.Replace("logger.LogWarning(message);", $"ref string slot = ref message; {write} logger.LogWarning(slot);");
+        var paths = Scan(service: source).SecurityPaths!;
+        if (state == null) Assert.Empty(paths);
+        else Assert.Equal(state, Assert.Single(paths).State);
+    }
+
+    [Theory]
+    [InlineData("builder.Services.Replace(ServiceDescriptor.Scoped<IReportService, Other>());")]
+    [InlineData("builder.Services.RemoveAll<IReportService>();")]
+    [InlineData("builder.Services.Add(ServiceDescriptor.Scoped<IReportService, Other>());")]
+    [InlineData("builder.Services.Clear();")]
+    public void ServiceCollectionMutationsVetoTheEarlierTarget(string mutation)
+    {
+        Unlinked(Registered(Registration + mutation, new()));
+    }
+
+    [Fact]
+    public void UsesTheProviderBuiltForTheRouteAndRecordsTheRegistration()
+    {
+        const string preview = "var preview = WebApplication.CreateBuilder(args); ";
+        const string build = "var provider = builder.Services.BuildServiceProvider();";
+        var report = Registered(preview + Registration + build, new());
+        var path = Assert.Single(report.SecurityPaths!);
+        Assert.Contains(path.Steps, s => s.Location.Path == "Program.cs" && s.Symbol == "service registration ReportService");
+        Unlinked(Registered(preview + Registration.Replace("builder.", "preview.") + build, new()));
+        Assert.Single(Registered("builder.Services.AddScoped<IReportService>(sp => new ReportService());", new()).SecurityPaths!);
+    }
+
+    [Fact]
+    public void FollowsTupleSlotsAndTreatsNullConditionalReceiversAsConditional()
+    {
+        Assert.Equal("propagated", Assert.Single(Scan("var (caption, _) = (label, \"fixed\"); service.Show(caption);").SecurityPaths!).State);
+        Assert.Equal("propagated", Assert.Single(Scan("string caption; (caption, _) = (label, \"fixed\"); service.Show(caption);").SecurityPaths!).State);
+        Assert.Equal("unknown", Assert.Single(Scan("service?.Show(label);").SecurityPaths!).State);
+        Unlinked(Scan("IReportService local = null; local?.Show(label);"));
+    }
+
+    [Fact]
+    public void NestedProjectionRequiresDataMembersAndAnUnchangedParent()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Report.cs", "using Microsoft.Extensions.Logging; " + Contract + Service);
+        string route = """
+            using Microsoft.AspNetCore.Mvc;
+            public record Page(string Caption);
+            public class Model { public Page Page { get; set; } }
+            public class ReportController(IReportService report) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] Model model) { report.Show(model.Page.Caption); }
+            }
+            """;
+        repo.Write("Route.cs", route);
+        var path = Assert.Single(repo.Evidence().SecurityPaths!);
+        Assert.Equal("propagated", path.State);
+
+        repo.Write("Route.cs", route.Replace("report.Show", "model.Page = new Page(\"fixed\"); report.Show"));
+        Assert.Empty(repo.Evidence().SecurityPaths!);
+
+        repo.Write("Route.cs", route.Replace("{ get; set; }", "=> new Page(\"fixed\");"));
+        Assert.Empty(repo.Evidence().SecurityPaths!);
+    }
+
+    [Fact]
+    public void OnlyExhaustiveConstantSwitchesBreakTheOriginalFlow()
+    {
+        const string first = "case \"\": label = \"empty\"; break;";
+        Unlinked(Scan("switch (label) { " + first + " default: label = \"fixed\"; break; } service.Show(label);"));
+        Assert.Equal("unknown", Assert.Single(Scan("switch (label) { " + first + " } service.Show(label);").SecurityPaths!).State);
+    }
+
+    [Theory]
+    [InlineData("public void Reset(out string label) => label = \"fixed\";", null)]
+    [InlineData("public void Reset(out string label) { label = \"fixed\"; }", null)]
+    [InlineData("public void Reset(out string label) { label = GetLabel(); }", "unknown")]
+    public void RequiresAnExactConstantOutHelperBeforeDroppingTheLink(string helper, string? state)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Controller.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            public class RouteController(Printer printer) : ControllerBase {
+                [HttpGet] public void Run([FromQuery] string label) { printer.Reset(out label); printer.Write(label); }
+            }
+            """);
+        repo.Write("Printer.cs", "using Microsoft.Extensions.Logging; public class Printer(ILogger logger) { public void Write(string label) => logger.LogWarning(label); " + helper + " }");
+        var paths = repo.Evidence().SecurityPaths!;
+        if (state == null) Assert.Empty(paths);
+        else Assert.Equal(state, Assert.Single(paths).State);
+    }
+
 }
