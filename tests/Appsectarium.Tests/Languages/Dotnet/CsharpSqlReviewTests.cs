@@ -140,7 +140,7 @@ public sealed class CsharpSqlReviewTests
     }
 
     [Fact]
-    public void LiteralProcedureNamesAreDeferredAcrossDapperAndAdoNetWithoutClosingTheReview()
+    public void FixedProcedureNamesCloseOnlyTheSelectorAcrossDapperAndAdoNet()
     {
         using var source = new TestRepository();
         using var artifacts = new TestRepository();
@@ -186,11 +186,57 @@ public sealed class CsharpSqlReviewTests
         Assert.Equal(2, queries.Count(e => e.Captures!.GetValueOrDefault("query_values")?.Text == "new { label }"));
         var inventory = new SqlInventory(source, artifacts);
         Assert.Empty(inventory.List("value")["entries"]!.AsArray());
-        var deferred = inventory.List("deferred")["entries"]!.AsArray();
-        Assert.Equal(queries.Length, deferred.Count);
-        Assert.All(deferred, entry => Assert.Equal("fixed_procedure_name", (string?)entry?["value_hint"]?["reason"]));
-        var ids = deferred.Select(e => (string)e!["review_id"]!).ToHashSet(StringComparer.Ordinal);
-        Assert.True(ids.SetEquals(inventory.Plan("comprehensive")["selected_review_ids"]!.AsArray().Select(id => (string)id!)));
+        Assert.Empty(inventory.List("deferred")["entries"]!.AsArray());
+        Assert.Empty(inventory.Plan("comprehensive")["selected_review_ids"]!.AsArray());
+        var closed = inventory.Closed();
+        Assert.Equal(queries.Length, closed.Count);
+        Assert.All(closed, row =>
+        {
+            var query = Assert.Single(queries, q => q.Id == (string?)row!["evidence_id"]);
+            var fact = Assert.Single(query.Context.OperandFacts!, f => f.RemainingChecks.SequenceEqual([CsharpDocument.FixedProcedureProof]));
+            Assert.Equal(query.Captures!["query"].Location, fact.Location);
+            Assert.Equal(query.Captures["query"].Text, fact.Value);
+            Assert.Equal(CsharpDocument.FixedProcedureProof, (string?)row!["operand_fact"]!["remaining_checks"]![0]);
+        });
+    }
+
+    [Fact]
+    public void ProcedureSelectionRequiresOneStableName()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Catalog.cs", """
+            using Dapper;
+            using System.Data;
+            class Catalog
+            {
+                private readonly string prefix = "dbo.";
+                void Fixed(IDbConnection db)
+                {
+                    const string title = "Books";
+                    db.Query(title, commandType: CommandType.StoredProcedure);
+                    db.Execute(prefix + title, commandType: CommandType.StoredProcedure);
+                    db.Query($"{prefix}Books", commandType: CommandType.StoredProcedure);
+                }
+                void Reassigned(IDbConnection db, string other)
+                {
+                    var name = "Books";
+                    name = other;
+                    db.Execute(name, commandType: CommandType.StoredProcedure);
+                }
+                void Choice(IDbConnection db, bool first) =>
+                    db.Execute(first ? "Books" : "Titles", commandType: CommandType.StoredProcedure);
+                void Indirect(IDbConnection db, bool first)
+                {
+                    var name = first ? "Books" : "Titles";
+                    db.Query($"dbo.{name}", commandType: CommandType.StoredProcedure);
+                }
+            }
+            """);
+        var inventory = new SqlInventory(source, artifacts);
+        Assert.Equal(3, inventory.Closed().Count);
+        Assert.Equal(["Choice", "Indirect", "Reassigned"], inventory.List("value")["entries"]!.AsArray()
+            .Select(entry => (string)entry!["symbol"]!).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -261,7 +307,7 @@ public sealed class CsharpSqlReviewTests
     }
 
     [Fact]
-    public void ALinkedQueryDoesNotHideANearbyLiteralProcedureOrChangeItsOwnPriority()
+    public void NearbyProcedureClosurePreservesTheLinkedQuery()
     {
         using var source = new TestRepository();
         using var artifacts = new TestRepository();
@@ -281,9 +327,9 @@ public sealed class CsharpSqlReviewTests
             """);
         var inventory = new SqlInventory(source, artifacts);
         Assert.Equal("path", (string?)Assert.Single(inventory.List("value")["entries"]!.AsArray())?["review_kind"]);
-        var deferred = Assert.Single(inventory.List("deferred")["entries"]!.AsArray());
-        Assert.Equal("fixed_procedure_name", (string?)deferred?["value_hint"]?["reason"]);
-        Assert.Equal(2, inventory.List("comprehensive")["entries"]!.AsArray().Count);
+        Assert.Empty(inventory.List("deferred")["entries"]!.AsArray());
+        Assert.Single(inventory.List("comprehensive")["entries"]!.AsArray());
+        Assert.Single(inventory.Closed());
     }
 
     private sealed class SqlInventory
@@ -297,6 +343,9 @@ public sealed class CsharpSqlReviewTests
             Directory = Path.Combine(artifacts.Root, "inventory");
             ReviewBundles.CreateInventory(root, Directory, false, null, null, null, out _);
         }
+
+        public JsonArray Closed() => JsonNode.Parse(File.ReadAllText(Path.Combine(Directory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
 
         public JsonObject List(string selection, string? grouping = null)
         {

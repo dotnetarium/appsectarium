@@ -30,6 +30,9 @@ internal static partial class ReviewBundles
                 "non_html_response" => role == "content" && Words(f,"remaining_checks").SequenceEqual(["explicit_non_html_response"]),
                 "numeric_output" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.NumericOutputProof]),
                 "operand_boundary" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.FixedOutputProof]),
+                "query_structure" when CsharpCommandTarget(e) => role == "query" &&
+                    Tagged(e, "query-role:stored-procedure-name") && !Tagged(e, CsharpDocument.UnknownModeTag) &&
+                    !Tagged(e, "command-text-append") && Words(f,"remaining_checks").SequenceEqual([CsharpDocument.FixedProcedureProof]),
                 "query_structure" => role == "query" && (Words(f,"remaining_checks").SequenceEqual([JavaDocument.FixedSqlTextProof]) ||
                     Words(f,"remaining_checks").SequenceEqual([CsharpDocument.FixedSqlTextProof]) ||
                     Words(f,"remaining_checks").SequenceEqual([JavaScriptDocument.FixedSqlTextProof]) ||
@@ -80,8 +83,8 @@ internal static partial class ReviewBundles
         string? cap = Str(e["capability"]);
         if (Tagged(e,"file-root:unresolved-options") || e["captures"]?["root"] != null && !KnownString(e,"root") || cap == "outbound_network_request" &&
             (Tagged(e,"outbound-request:unresolved-proxy-policy") || Tagged(e,"outbound-request:unresolved-client-options"))) return false;
-        if (cap == "database_query" && CsharpCommandTarget(e)) return false;
         if (ClosedOperand(e) != null) return true;
+        if (cap == "database_query" && CsharpCommandTarget(e)) return false;
         if (Str(e["kind"]) != "sink" || Str(e["rule_id"]) == "php-file-inclusion") return false;
         if (cap == "process_execution")
             return e["captures"]?["command"] != null && !Words(e,"tags").Any(t => t is "process-invocation:unresolved-builder-state" or "process-invocation:unresolved-shell" or "process-invocation:unresolved-execution") &&

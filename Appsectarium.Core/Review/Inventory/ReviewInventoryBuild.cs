@@ -278,9 +278,6 @@ internal static partial class ReviewBundles
         else if (Tagged(anchor, PhpDocument.SymfonyWriteResearch))
             entry["value_hint"] = new JsonObject { ["reason"] = "mutation_authorization_research", ["target"] = EvidencePath(anchor),
                 ["assumption"] = "Verify the saved entity, the caller's authority, and the effective route and form controls." };
-        else if (kind == "observation" && Tagged(anchor, CsharpDocument.FixedProcedureTag))
-            entry["value_hint"] = new JsonObject { ["reason"] = "fixed_procedure_name", ["target"] = EvidencePath(anchor),
-                ["assumption"] = "The procedure name is a literal. Its body, parameter handling and access policy remain unassessed." };
         else if (kind == "observation" && (Tagged(anchor, JavaScriptDocument.SdkQueryResearchTag) || Tagged(anchor, JavaDocument.OperandResearchTag) ||
                  Tagged(anchor, CsharpDocument.SqlOperandResearchTag) || Tagged(anchor, GoDocument.SqlResearchTag) ||
                  Tagged(anchor, RustDocument.SqlResearchTag) || Tagged(anchor, NativeDocument.SqlResearchTag) ||

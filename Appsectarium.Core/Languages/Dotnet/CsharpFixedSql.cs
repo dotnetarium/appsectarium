@@ -3,6 +3,7 @@ namespace Appsectarium;
 internal sealed partial class CsharpDocument
 {
     internal const string FixedSqlTextProof = "fixed_csharp_sql_text";
+    internal const string FixedProcedureProof = "fixed_csharp_procedure_name_only";
     internal const string SqlOperandResearchTag = "csharp-query:unresolved-operand-origin";
     private HashSet<int>? fixedSqlHelpers;
 
@@ -16,26 +17,30 @@ internal sealed partial class CsharpDocument
         return node;
     }
 
-    private bool FixedSqlText(int expression)
+    private bool FixedSqlText(int expression, bool procedureName = false)
     {
         int budget = 512;
-        return FixedSqlText(expression, 48, ref budget);
+        return FixedSqlText(expression, 48, ref budget, procedureName);
     }
 
-    private bool FixedSqlText(int expression, int depth, ref int budget)
+    private bool FixedSqlText(int expression, int depth, ref int budget, bool procedureName = false)
     {
         int n = SqlExpression(expression);
         if (n < 0 || tree[n].HasError || tree[n].Missing || depth == 0 || --budget < 0) return false;
         depth--;
         switch (Kind(n))
         {
-            case "string_literal" or "verbatim_string_literal" or "raw_string_literal" or "character_literal":
+            case "string_literal" or "verbatim_string_literal" or "raw_string_literal":
                 return true;
+            case "character_literal":
+                return !procedureName;
             case "binary_expression" when Text(tree.Field(n, "operator")) == "+":
-                return FixedSqlText(tree.Field(n, "left"), depth, ref budget) && FixedSqlText(tree.Field(n, "right"), depth, ref budget);
-            case "conditional_expression":
+                return FixedSqlText(tree.Field(n, "left"), depth, ref budget, procedureName) &&
+                    FixedSqlText(tree.Field(n, "right"), depth, ref budget, procedureName);
+            // A caller choosing between two fixed strings can still select a different procedure.
+            case "conditional_expression" when !procedureName:
                 return FixedSqlText(tree.Field(n, "consequence"), depth, ref budget) && FixedSqlText(tree.Field(n, "alternative"), depth, ref budget);
-            case "switch_expression":
+            case "switch_expression" when !procedureName:
                 bool arm = false;
                 foreach (int child in Children(n, "switch_expression_arm"))
                 {
@@ -48,12 +53,12 @@ internal sealed partial class CsharpDocument
                 {
                     // Only string and character values with no formatting are evaluated.
                     int part = SingleOrDefaultWhenOne(Named(hole), c => Kind(c) is not ("interpolation_brace" or "comment"));
-                    if (!FixedSqlText(part, depth, ref budget)) return false;
+                    if (!FixedSqlText(part, depth, ref budget, procedureName)) return false;
                 }
                 return true;
             case "identifier" or "member_access_expression":
-                return FixedSqlText(SqlValueInitializer(n), depth, ref budget);
-            case "invocation_expression":
+                return FixedSqlText(SqlValueInitializer(n), depth, ref budget, procedureName);
+            case "invocation_expression" when !procedureName:
                 int function = tree.Field(n, "function");
                 if (ArgumentValues(n).Any()) return false;
                 if (Name(function) == "ToString" && FixedSqlBuilder(tree.Field(function, "expression"), depth, ref budget)) return true;
