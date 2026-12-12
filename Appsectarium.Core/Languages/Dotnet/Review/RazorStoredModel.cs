@@ -259,6 +259,7 @@ internal static partial class ReviewBundles
             if (properties.Where(p => p.QualifiedOwner == read.Model && p.Name == read.Collection).ToArray() is not [var collection]) return null;
             string type = collection.Type.TrimEnd('?');
             int open = type.IndexOf('<');
+            if (read.Indexed && (open <= 0 || type[..open] is not ("List" or "IList" or "IReadOnlyList"))) return null;
             string? element = type.EndsWith("[]", StringComparison.Ordinal) ? Identifier(type[..^2]) :
                 open > 0 && type.EndsWith('>') && type[..open] is "List" or "IList" or "IReadOnlyList" or "ICollection" or "IEnumerable"
                     ? Identifier(type[(open + 1)..^1]) : null;

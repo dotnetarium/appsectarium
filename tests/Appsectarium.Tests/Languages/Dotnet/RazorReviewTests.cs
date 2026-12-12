@@ -193,6 +193,60 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void IndexedLoopCitesTheLocalBindingAndStopsAtReassignment()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Rows.cs", """
+            record Page { public IList<Row> Rows { get; set; } }
+            record Row { public string Name { get; set; } }
+            class Factory { void Build(Row row) { row.Name = data.Label; } }
+            """);
+        repo.Write("List.cshtml", """
+            @model Page
+            @for (var i = 0; i < Model.Rows.Count; i++)
+            {
+                var item = Model.Rows[i];
+                <div class="item">@Html.Raw(item.Name)</div>
+                if (other) { item = replacement; }
+                @Html.Raw(item.Name)
+            }
+            @Html.Raw(item.Name)
+            """);
+        var jobs = Jobs(repo);
+        Assert.Equal(3, jobs.Count);
+        foreach (var job in jobs)
+        {
+            var facts = job!["facts"]!.AsArray();
+            if ((ulong)job["evidence"]![0]!["location"]!["start"]!["line"]! == 5)
+            {
+                var read = Assert.Single(facts, f => (string?)f!["role"] == "collection_read")!;
+                Assert.Equal(4UL, (ulong)read["location"]!["start"]!["line"]!);
+                Assert.Single(facts, f => (string?)f!["excerpt"] == "row.Name = data.Label");
+            }
+            else Assert.DoesNotContain(facts, f => (string?)f!["role"] is "collection_read" or "property_assignment");
+        }
+    }
+
+    [Theory]
+    [InlineData("var item = Model.Rows[j];")]
+    [InlineData("var item = Model.Other[i];")]
+    [InlineData("var item = Model.Rows[i];\nReplace(ref item);")]
+    [InlineData("var item = Model.Rows[i];\nReplace(out item);")]
+    [InlineData("var item = Model.Rows[i];\n(item, x) = Next();")]
+    public void IndexedLoopRequiresTheSameCollectionAndUnchangedLocal(string binding)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Rows.cs", """
+            record Page { public List<Row> Rows { get; set; } }
+            record Row { public string Name { get; set; } }
+            class Factory { void Build(Row row) { row.Name = data.Label; } }
+            """);
+        repo.Write("List.cshtml", "@model Page\n@for(var i=0;i<Model.Rows.Count;i++) {\n" + binding + "\n@Html.Raw(item.Name)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] is "collection_read" or "property_assignment");
+    }
+
+    [Fact]
     public void AmbiguousCollectionElementTypesDoNotSupplyWriters()
     {
         using var repo = new TestRepository();
