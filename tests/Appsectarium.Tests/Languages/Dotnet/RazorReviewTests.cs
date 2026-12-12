@@ -174,6 +174,37 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void QualifiedCollectionWritersKeepTheOuterTypeAndStopAtAReassignedLocal()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Models.cs", """
+            record Page {
+                public List<Row> Rows { get; set; }
+                public record Row { public string Label { get; set; } }
+            }
+            record Other { public record Row { public string Label { get; set; } } }
+            class Builder {
+                void Add(Page.Row entry, Other.Row unrelated) {
+                    entry.Label = Title(value);
+                    unrelated.Label = Wrong(value);
+                    var row = new Page.Row();
+                    row.Label = string.Format(template, start, end);
+                    if (flag) row = replacement;
+                    row.Label = Changed(value);
+                    var other = new Other.Row();
+                    other.Label = Unrelated(value);
+                }
+            }
+            """);
+        repo.Write("Page.cshtml", "@model Page\n@foreach (var item in Model.Rows) {\n@Html.Raw(item.Label)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        var writes = facts.Where(f => (string?)f!["role"] == "property_assignment").ToArray();
+        Assert.Equal(2, writes.Length);
+        Assert.Contains(writes, f => (string?)f!["excerpt"] == "entry.Label = Title(value)");
+        Assert.Contains(writes, f => (string?)f!["excerpt"] == "row.Label = string.Format(template, start, end)");
+    }
+
+    [Fact]
     public void CollectionCannotBorrowANestedElementFromAnotherDeclaration()
     {
         using var repo = new TestRepository();

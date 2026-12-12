@@ -78,6 +78,11 @@ internal static partial class ReviewBundles
             return first ? null : name;
         }
         private static string? Terminal(string text) => Identifier(text[(text.LastIndexOf('.') + 1)..]);
+        private static string? ProducerType(string type)
+        {
+            string name = Compact(type).TrimEnd('?');
+            return name.Split('.').All(part => Identifier(part) != null) ? name : null;
+        }
         private static string? Element(string text)
         {
             string value = Compact(text).TrimEnd('?');
@@ -193,8 +198,7 @@ internal static partial class ReviewBundles
                         if (creation > enclosing)
                         {
                             type = Element(Field(creation, "type"));
-                            string created = Compact(Field(creation, "type"));
-                            producerType = left == property && created.Split('.').All(s => Identifier(s) != null) ? created : null;
+                            producerType = left == property ? ProducerType(Field(creation, "type")) : null;
                             carrier = Identifier(Field(Ancestor(creation, "variable_declarator"), "name"));
                         }
                         else
@@ -204,8 +208,8 @@ internal static partial class ReviewBundles
                             var parameter = parent.Parameters.FirstOrDefault(p => p.Name == carrier);
                             type = parameter == null ? null : Element(parameter.Type);
                             int initNode = carrier == null ? -1 : Initializer(enclosing, carrier, i);
-                            producerType = parameter != null ? Identifier(parameter.Type.TrimEnd('?')) :
-                                initNode >= 0 && tree.KindName(initNode) == "object_creation_expression" ? Identifier(Field(initNode, "type")) : null;
+                            producerType = parameter != null ? ProducerType(parameter.Type) :
+                                initNode >= 0 && tree.KindName(initNode) == "object_creation_expression" ? ProducerType(Field(initNode, "type")) : null;
                         }
                         if (type != null && Identifier(Field(i, "right")) is {} value)
                             assignments.Add(new(type, property, value, carrier, parent, SiteAt(i)));
