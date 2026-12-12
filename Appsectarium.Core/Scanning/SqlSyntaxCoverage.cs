@@ -6,6 +6,7 @@ namespace Appsectarium;
 // Count syntax, never infer parameterization or the deployed database from an execution keyword.
 internal sealed class SqlSyntaxCoverage
 {
+    private char[] buffer = [];
     private int files, skipped, incomplete, named, variable, batches, executeSql, unknown;
     private int routines, calls, immediate, usingClauses, prepareFrom, ambiguous, unsupported, implicitCalls;
     private int tsqlFiles, postgresFiles, mysqlFiles, oracleFiles, mixedFiles, unknownFiles;
@@ -31,8 +32,8 @@ internal sealed class SqlSyntaxCoverage
 
     internal void Read(SourceFile file)
     {
-        string text;
-        try { text = Encoding.UTF8.GetString(SourceText.ReadBytes(file)); }
+        byte[] bytes;
+        try { bytes = SourceText.ReadBytes(file); }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
         {
             skipped++;
@@ -47,7 +48,10 @@ internal sealed class SqlSyntaxCoverage
             ".plsql" or ".oracle" => Dialect.Oracle,
             _ => Dialect.None
         };
-        if (ReadStatements(text, ref dialect, body: false)) incomplete++;
+        // Reuse one decode buffer across files. UTF-8 needs at most one UTF-16 code unit per byte.
+        if (buffer.Length < bytes.Length) buffer = new char[Math.Max(bytes.Length, buffer.Length * 2)];
+        int length = Encoding.UTF8.GetChars(bytes, buffer);
+        if (ReadStatements(buffer.AsSpan(0, length), ref dialect, body: false)) incomplete++;
         switch (dialect)
         {
             case Dialect.None: unknownFiles++; break;
@@ -59,7 +63,8 @@ internal sealed class SqlSyntaxCoverage
         }
     }
 
-    private static bool Is(ReadOnlySpan<char> token, string word) => token.Equals(word, StringComparison.OrdinalIgnoreCase);
+    private static bool Is(ReadOnlySpan<char> token, string word) =>
+        token.Length == word.Length && token.Equals(word, StringComparison.OrdinalIgnoreCase);
     private static bool Name(ReadOnlySpan<char> t) => !t.IsEmpty && (char.IsLetter(t[0]) || t[0] is '_' or '#' or '[' or '"' or '`');
 
     private bool ReadStatements(ReadOnlySpan<char> text, ref Dialect dialect, bool body)
@@ -71,6 +76,7 @@ internal sealed class SqlSyntaxCoverage
             var look = tokens;
             if (first && Name(token) && look.Next().SequenceEqual(".") && Name(look.Next()) &&
                 look.Next() is [] or [';']) implicitCalls++;
+            if (token.Length < 2) { first = false; continue; }
             first = Is(token, "go");
             if (Is(token, "create") || Is(token, "alter"))
             {

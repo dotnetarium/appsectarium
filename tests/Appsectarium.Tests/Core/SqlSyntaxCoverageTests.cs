@@ -55,6 +55,19 @@ public sealed class SqlSyntaxCoverageTests
     }
 
     [Fact]
+    public void OnlyDecodedCharactersFromTheCurrentFileAreCounted()
+    {
+        using var repo = new TestRepository();
+        repo.Write("A.sql", "SELECT '📚'; EXEC dbo.ListTitles;");
+        repo.Write("B.sql", "SELECT '本';");
+        repo.Write("C.sql", "");
+        var syntax = repo.Scan()["coverage"]!["tsql_syntax"]!;
+        Assert.Equal(3, (int)syntax["files_read"]!);
+        Assert.Equal(1, (int)syntax["named_calls"]!);
+        Assert.Equal(0, (int)syntax["incomplete_files"]!);
+    }
+
+    [Fact]
     public void ScopeAndIncompleteReadsAreExplicit()
     {
         using var repo = new TestRepository();
