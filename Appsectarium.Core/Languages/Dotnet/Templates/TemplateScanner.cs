@@ -9,6 +9,7 @@ internal static class TemplateScanner
     internal static LanguageEvidence Scan(SourceFile[] files, ScanContext context)
     {
         var reports = new FileEvidence<DotnetEvidence>[files.Length];
+        var encoders = new RazorScriptEncoders(context);
         var changes = context.Changes;
         Parallel.For(0, files.Length, context.Workers, i =>
         {
@@ -24,7 +25,7 @@ internal static class TemplateScanner
                 {
                     using var scan = context.Profile?.Measure("summaries");
                     if (webForms) WebForms.Collect(doc);
-                    else Razor.Collect(doc);
+                    else Razor.Collect(doc, encoders);
                     if (changes?.GetValueOrDefault(file.Relative)?.ChangedLines is { Length: > 0 } lines)
                     {
                         doc.Paths.RemoveAll(p => !p.Steps.Any(s => Scanner.Overlaps(lines, s.Location)));

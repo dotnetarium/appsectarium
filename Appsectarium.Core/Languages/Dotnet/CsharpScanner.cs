@@ -70,6 +70,8 @@ internal static class CsharpScanner
         var declaresContext = new bool[files.Length];
         var mentionsController = new bool[files.Length];
         var globalImports = new string[]?[files.Length];
+        var encoderShadows = context.Discovered.Any(f => f.Relative.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase))
+            ? new bool[files.Length] : null;
         var workers = context.Workers;
         using (context.Profile?.Measure("source_loading_and_secret_scan"))
             Parallel.For(0, files.Length, workers, i =>
@@ -78,6 +80,7 @@ internal static class CsharpScanner
                 try
                 {
                     var source = new SourceText(file, scanInput: true, context.Profile);
+                    if (encoderShadows != null) encoderShadows[i] = RazorScriptEncoders.MayShadow(source.Bytes);
                     mentionsController[i] = CsharpDocument.MayBindController(source.Bytes);
                     declaresContext[i] = source.Bytes.AsSpan().IndexOf("DbContext"u8) >= 0;
                     if (source.Bytes.AsSpan().IndexOf("global using "u8) >= 0)
@@ -87,9 +90,13 @@ internal static class CsharpScanner
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
+                    if (encoderShadows != null) encoderShadows[i] = true;
                     results[i] = new(new(file.Relative, "csharp", "unreadable", 0, e.Message), [], []);
                 }
             });
+        if (encoderShadows != null)
+            context.RazorEncoderShadows = Enumerable.Range(0, files.Length)
+                .ToDictionary(i => files[i].Relative, i => encoderShadows[i], StringComparer.Ordinal);
         var fileImports = new CsharpDocument.ImportScope(globalImports.OfType<string[]>().SelectMany(a => a));
         var contracts = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
         using (context.Profile?.Measure("csharp_rpc_context"))
