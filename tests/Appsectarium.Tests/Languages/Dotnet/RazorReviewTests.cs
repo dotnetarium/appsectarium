@@ -240,6 +240,99 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void RelatedModelsResolveImportsOnBothTheViewModelAndTheWriter()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Public.cs", "namespace Public.Models; record Entry { public string Label { get; set; } }");
+        repo.Write("Internal.cs", "namespace Internal.Models; record Entry { public string Label { get; set; } }");
+        repo.Write("Models.cs", """
+            using Public.Models;
+            namespace Display;
+            record Page {
+                public record Details { public Entry Current { get; set; } }
+                public IList<Entry> Items { get; set; }
+            }
+            """);
+        repo.Write("PublicFactory.cs", "using Public.Models; namespace Display; class Factory { void Fill(Entry e) { e.Label = PublicTitle(value); } }");
+        repo.Write("OtherFactory.cs", "using Internal.Models; namespace Admin; class Factory { void Fill(Entry e) { e.Label = PrivateTitle(value); } }");
+        repo.Write("Conflict.cs", "using Public.Models; using Internal.Models; namespace Other; class Factory { void Fill(Entry e) { e.Label = Ambiguous(value); } }");
+        repo.Write("Detail.cshtml", "@model Page.Details\n@Html.Raw(Model.Current.Label)\n@Html.Raw(Model.Current.Label)");
+        repo.Write("List.cshtml", "@model Page\n@foreach (var item in Model.Items) {\n@Html.Raw(item.Label)\n}");
+        var jobs = Jobs(repo);
+        Assert.Equal(3, jobs.Count);
+        foreach (var job in jobs)
+        {
+            var facts = job!["facts"]!.AsArray();
+            var write = Assert.Single(facts, f => (string?)f!["role"] == "property_assignment")!;
+            Assert.Equal("e.Label = PublicTitle(value)", (string?)write["excerpt"]);
+            var property = Assert.Single(facts, f => (string?)f!["role"] == "model_property")!;
+            Assert.Equal("Public.cs", (string?)property["location"]!["path"]);
+            var sink = Assert.Single(facts, f => (string?)f!["role"] == "raw_output_sink")!;
+            if ((string?)sink["location"]!["path"] == "Detail.cshtml")
+            {
+                Assert.Equal("Page.Details.Current.Label", (string?)sink["symbol"]);
+                Assert.Single(facts, f => (string?)f!["role"] == "model_relation");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("@using Shop", true)]
+    [InlineData("@using Admin", false)]
+    [InlineData("@using Shop\n@using Admin", false)]
+    [InlineData("@* @using Shop *@", false)]
+    public void DuplicateParentModelsRequireTheMatchingViewImport(string directive, bool expected)
+    {
+        using var repo = new TestRepository();
+        repo.Write("Views/_ViewImports.cshtml", directive);
+        repo.Write("Shop.cs", """
+            namespace Shop;
+            record Page { public List<Entry> Items { get; set; } }
+            record Entry { public string Name { get; set; } }
+            class Builder { void Build(Entry e) { e.Name = Print(value); } }
+            """);
+        repo.Write("Admin.cs", "namespace Admin; record Page { public int Count { get; set; } }");
+        repo.Write("Views/Page.cshtml", "@model Page\n@foreach (var item in Model.Items) {\n@Html.Raw(item.Name)\n}");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.Equal(expected, facts.Any(f => (string?)f!["role"] == "property_assignment"));
+    }
+
+    [Theory]
+    [InlineData("using A; using B;")]
+    [InlineData("using A; using Entry = B.Entry;")]
+    [InlineData("")]
+    public void UnresolvedRelatedTypesDoNotSupplyWriters(string imports)
+    {
+        using var repo = new TestRepository();
+        repo.Write("A.cs", "namespace A; record Entry { public string Label { get; set; } }");
+        repo.Write("B.cs", "namespace B; record Entry { public string Label { get; set; } }");
+        repo.Write("Models.cs", imports + " namespace Display; record Page { public Entry Detail { get; set; } }");
+        repo.Write("Factory.cs", "using A; namespace Display; class Factory { void Fill(Entry e) { e.Label = Title(value); } }");
+        repo.Write("Detail.cshtml", "@model Page\n@Html.Raw(Model.Detail.Label)");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        Assert.DoesNotContain(facts, f => (string?)f!["role"] is "model_property" or "property_assignment");
+    }
+
+    [Fact]
+    public void NestedModelRetainsTheConversionAndDisplayOptions()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Models.cs", """
+            record Page { public record Details { public string Title { get; set; } } }
+            class Factory {
+                async Task Build() {
+                    var entry = new Page.Details();
+                    entry.Title = (await clock.ConvertAsync(value)).ToString("D");
+                }
+            }
+            """);
+        repo.Write("Detail.cshtml", "@model Page.Details\n@Html.Raw(Model.Title)");
+        var facts = Assert.Single(Jobs(repo))!["facts"]!.AsArray();
+        var write = Assert.Single(facts, f => (string?)f!["role"] == "property_assignment")!;
+        Assert.Equal("entry.Title = (await clock.ConvertAsync(value)).ToString(\"D\")", (string?)write["excerpt"]);
+    }
+
+    [Fact]
     public void QualifiedCollectionWritersKeepTheOuterTypeAndStopAtAReassignedLocal()
     {
         using var repo = new TestRepository();
@@ -303,7 +396,7 @@ public sealed class RazorReviewTests
             @for (var i = 0; i < Model.Rows.Count; i++)
             {
                 var item = Model.Rows[i];
-                <div class="item">@Html.Raw(item.Name)</div>
+                <div class="section item-row">@Html.Raw(item.Name)</div>
                 if (other) { item = replacement; }
                 @Html.Raw(item.Name)
             }

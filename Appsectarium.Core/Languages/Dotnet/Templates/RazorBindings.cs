@@ -11,6 +11,7 @@ internal sealed class RazorBindings
     private readonly Dictionary<(string, string), bool> typeMatches = [];
 
     internal string? DeclaredModel { get; }
+    internal string? ModelDirective { get; }
 
     public RazorBindings(string source)
     {
@@ -22,6 +23,7 @@ internal sealed class RazorBindings
             if (line.StartsWith("@model ", StringComparison.Ordinal))
             {
                 string model = line[7..].Trim().ToString();
+                ModelDirective = modelSeen ? null : model;
                 DeclaredModel = !modelSeen && model.Length > 0 && model.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') ? model : null;
                 modelSeen = true;
             }

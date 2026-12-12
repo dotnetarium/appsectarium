@@ -28,6 +28,9 @@ internal static partial class ReviewBundles
         [GeneratedRegex(@"(?<![""'])\b\w+\b(?!\s*\.)", RegexOptions.CultureInvariant)]
         private static partial Regex BareName();
 
+        [GeneratedRegex(@"\sclass\s*=\s*""[\w -]*""", RegexOptions.CultureInvariant)]
+        private static partial Regex StaticClassAttribute();
+
         private readonly List<(int Start, int End, string Variable, string Collection, bool Indexed)> loops = [];
         private readonly string[] lines = [];
         private readonly string? model;
@@ -90,8 +93,12 @@ internal static partial class ReviewBundles
             if (matches is not [var loop]) return null;
             if (loop.Indexed)
                 for (int i = loop.Start; i < line; i++)
-                    if (lines[i].Contains(receiver, StringComparison.Ordinal) && BareName().Matches(lines[i]).Any(m => m.Value == receiver))
-                        return null;
+                {
+                    if (!lines[i].Contains(receiver, StringComparison.Ordinal)) continue;
+                    string code = lines[i].TrimStart();
+                    if (code.StartsWith('<')) code = StaticClassAttribute().Replace(code, "");
+                    if (BareName().Matches(code).Any(m => m.Value == receiver)) return null;
+                }
             return new(model, loop.Collection, member, loop.Start, loop.Indexed);
         }
     }
