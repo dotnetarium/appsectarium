@@ -11,6 +11,126 @@ public sealed class RazorReviewTests
     private static JsonArray Jobs(TestRepository repo) => repo.Reviews()["observation_reviews"]!.AsArray();
 
     [Fact]
+    public void OnlyCompleteQuotedRoutesWithFixedArgumentsMoveToComprehensive()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        repo.Write("Views/List.cshtml", """
+            <script>/* Résumé */
+            let a = '@Html.Raw(Url.Action("List", "Books", null))';
+            let b = "@Html.Raw(Url.RouteUrl("books.detail"))";
+            let c = '@Html.Raw(Url.Action("Next", "Books"))';
+            let d = '@Html.Raw(Url.RouteUrl("book", null))';
+            let e = '@Html.Raw(Url.Action("List", "Books", new { key = Model.Id }))';
+            let f = '@Html.Raw(Url.Action("List", "Books", null, "https", Model.Host))';
+            let g = '@Html.Raw(Url.RouteUrl(Model.Route))';
+            let h = '@Html.Raw(Url.RouteUrl("books"))?page=1';
+            let i = '@Html.Raw(Url.RouteUrl("books") + Model.Suffix)';
+            let j = `@Html.Raw(Url.RouteUrl("books"))`;
+            let k = @Html.Raw(Url.RouteUrl("books"));
+            let l = '@Html.Raw(Url.Action("List"))';
+            let m = '@Html.Raw(Url.RouteUrl($"books{Model.Name}"))';
+            let n = '@Html.Raw(Url.RouteUrl("a" + "b"))';
+            </script>
+            <a href="@Html.Raw(Url.RouteUrl("books"))">link</a>
+            """);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, inventory, false, null, null, null, out _);
+        JsonNode?[] Entries(string selection) =>
+            ReviewBundles.InventoryList(inventory, new(Selection: selection))["entries"]!.AsArray().ToArray();
+        var all = Entries("comprehensive");
+        var deferred = Entries("deferred");
+        var cache = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "scan-cache.json")))!;
+        var raw = cache["scan"]!["evidence"]!.AsArray();
+        Assert.Equal(15, raw.Count);
+        Assert.All(raw, e => Assert.Equal("output_context", (string?)Assert.Single(e!["context"]!["operand_facts"]!.AsArray())!["kind"]));
+        Assert.Equal(15, all.Length);
+        Assert.Equal([2, 3, 4, 5], deferred.Select(e => (int)e!["line"]!).Order());
+        Assert.All(deferred, e => Assert.Equal("razor_fixed_route_research", (string?)e!["value_hint"]!["reason"]));
+        Assert.Equal(11, Entries("value").Length);
+        var plan = ReviewBundles.StateTemplate("state-plan-template", new() { ["--policy"] = "value", ["--selection"] = "policy",
+            ["--source-root"] = repo.Root, ["--inventory"] = inventory });
+        Assert.Equal(deferred.Select(e => (string)e!["review_id"]!).Order(),
+            plan["deferred_review_ids"]!.AsObject().Select(p => p.Key).Order());
+        Assert.Equal(11, plan["selected_review_ids"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public void LocalAndInheritedUrlReplacementsStayInValueWithinTheirOwnProject()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        const string view = """<script>let path = '@Html.Raw(Url.RouteUrl("Books"))';</script>""";
+        repo.Write("Local.cshtml", "@{ var Url = Model.Custom; }\n" + view);
+        repo.Write("Views/_ViewImports.cshtml", "@inject CustomHelper Url");
+        repo.Write("Views/Books/Index.cshtml", view);
+        repo.Write("Views/Nested/App.csproj", "<Project/>");
+        repo.Write("Views/Nested/Index.cshtml", view);
+        repo.Write("Other/App.csproj", "<Project/>");
+        repo.Write("Other/Custom.cs", "class Custom : IUrlHelper { }");
+        repo.Write("Other/Index.cshtml", view);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, inventory, false, null, null, null, out _);
+        var deferred = ReviewBundles.InventoryList(inventory, new(Selection: "deferred"))["entries"]!.AsArray();
+        Assert.Equal("Views/Nested/Index.cshtml", (string?)Assert.Single(deferred)!["path"]);
+        Assert.Equal(3, ReviewBundles.InventoryList(inventory, new(Selection: "value"))["entries"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public void QuotedScriptProofRequiresAnUnambiguousDefaultEncoderAndACompleteOperand()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        const string encoder = "JavaScriptEncoder.Default.Encode(Model.Title)";
+        const string view = "<script>let title = '@Html.Raw(" + encoder + ")';</script>";
+        repo.Write("Views/_ViewImports.cshtml", "@using System.Text.Encodings.Web;");
+        repo.Write("Views/Books/List.cshtml", view + Raw);
+        repo.Write("Views/Books/Double.cshtml", view.Replace("'", "\""));
+        repo.Write("Views/Books/Template.cshtml", view.Replace("'", "`"));
+        repo.Write("Views/Books/Partial.cshtml", view.Replace("'@", "'prefix @"));
+        repo.Write("Views/Books/Changed.cshtml", view.Replace(encoder, encoder + " + Model.Title"));
+        repo.Write("Views/Books/Alias.cshtml", "@using JavaScriptEncoder = My.CustomEncoder\n" + view);
+        repo.Write("Views/Books/Suffix.cshtml", view.Replace(")';", ")suffix';"));
+        repo.Write("Views/Books/Unquoted.cshtml", view.Replace("'", ""));
+        repo.Write("Views/Books/Shadow.cshtml", "@{ var JavaScriptEncoder = Model.Custom; }\n" + view);
+        repo.Write("Views/Custom/_ViewImports.cshtml", "@inject CustomEncoder JavaScriptEncoder");
+        repo.Write("Views/Custom/Page.cshtml", view);
+        repo.Write("Views/Nested/App.csproj", "<Project/>");
+        repo.Write("Views/Nested/Page.cshtml", view);
+        repo.Write("Sibling/Page.cshtml", view);
+        repo.Write("Sibling/Comment.cshtml", "@*\n@using System.Text.Encodings.Web\n*@\n" + view);
+        var dir = Path.Combine(artifacts.Root, "inv");
+        ReviewBundles.CreateInventory(repo.Root, dir, false, null, null, null, out _);
+        var inventory = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "inventory.json")))!;
+        var proofs = inventory["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(2, proofs.Count);
+        Assert.All(proofs, row =>
+        {
+            var proof = row!["operand_fact"]!;
+            Assert.Equal(encoder, (string?)proof["value"]);
+            Assert.Equal(Razor.ScriptStringProof, (string?)proof["remaining_checks"]![0]);
+            Assert.Equal("Views/_ViewImports.cshtml", (string?)proof["remaining_checks"]![1]);
+        });
+        var paths = inventory["entries"]!.AsArray().Select(entry => (string)entry!["path"]!).Order().ToArray();
+        Assert.Equal(["Sibling/Comment.cshtml", "Sibling/Page.cshtml", "Views/Books/Alias.cshtml", "Views/Books/Changed.cshtml",
+            "Views/Books/List.cshtml", "Views/Books/Partial.cshtml", "Views/Books/Shadow.cshtml",
+            "Views/Books/Suffix.cshtml", "Views/Books/Template.cshtml", "Views/Books/Unquoted.cshtml",
+            "Views/Custom/Page.cshtml", "Views/Nested/Page.cshtml"], paths);
+    }
+
+    [Fact]
+    public void AProjectTypeCanShadowTheImportedEncoder()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Encoder.cs", "class JavaScriptEncoder { }");
+        repo.Write("Page.cshtml", """
+            @using System.Text.Encodings.Web
+            <script>const x = '@Html.Raw(JavaScriptEncoder.Default.Encode(Model.Name))';</script>
+            """);
+        Assert.Single(Jobs(repo));
+    }
+
+    [Fact]
     public void NearbyControlsDoNotBecomeEvidenceForAnotherOutput()
     {
         using var repo = new TestRepository();

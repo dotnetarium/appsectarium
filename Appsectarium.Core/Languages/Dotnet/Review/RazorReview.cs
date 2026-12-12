@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Appsectarium;
 
@@ -7,6 +9,51 @@ internal static partial class ReviewBundles
     private static string? RazorFact(JsonObject entry, string kind) =>
         Str(Objects(entry["operand_facts"] ?? entry["context"]?["operand_facts"])
             .FirstOrDefault(f => Str(f["kind"]) == kind)?["value"]);
+
+    [GeneratedRegex(@"(?:[:<,]\s*(?:[\w.]+\.)?I?UrlHelper(?:Factory)?\b\s*[,>{(]|\bUrl\s*(?:=>|\{))", RegexOptions.CultureInvariant)]
+    private static partial Regex UrlHelperReplacement();
+
+    private static bool CustomUrlHelper(SourceFile file)
+    {
+        try
+        {
+            var bytes = SourceText.ReadBytes(file, scanInput: true);
+            return (bytes.AsSpan().IndexOf("UrlHelper"u8) >= 0 || bytes.AsSpan().IndexOf("RazorPage"u8) >= 0) &&
+                UrlHelperReplacement().IsMatch(Encoding.UTF8.GetString(bytes));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return true; }
+    }
+
+    [GeneratedRegex(@"\bUrl\b(?!\.)", RegexOptions.CultureInvariant)]
+    private static partial Regex LocalUrlName();
+
+    // Only set review priority. Literal arguments do not establish which helper
+    // runs, the final URL or the encoding of the surrounding JavaScript string.
+    private static bool FixedRazorRoute(JsonObject anchor, string path, Func<string, SourceText> source, Lazy<RazorViewScope> scope)
+    {
+        if (!path.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) || RazorFact(anchor, "output_context") != "javascript-string" ||
+            CaptureText(anchor, "html") is not {} expression || !expression.EndsWith(')')) return false;
+        bool action = expression.StartsWith("Url.Action(", StringComparison.Ordinal);
+        if (!action && !expression.StartsWith("Url.RouteUrl(", StringComparison.Ordinal)) return false;
+        string[] args = expression[(expression.IndexOf('(') + 1)..^1].Split(',', 4, StringSplitOptions.TrimEntries);
+        static bool Name(string s) => s.Length > 2 && s[0] == '"' && s[^1] == '"' &&
+            s[1..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+        int names = action ? 2 : 1;
+        if (args.Length != names && (args.Length != names + 1 || args[^1] != "null")) return false;
+        if (!Name(args[0]) || action && !Name(args[1])) return false;
+
+        var bytes = source(path).Bytes;
+        int start = checked((int)(ulong)anchor["location"]!["start"]!["byte_offset"]!);
+        int end = checked((int)(ulong)anchor["location"]!["end"]!["byte_offset"]!);
+        if (start < 1 || end <= start || end >= bytes.Length || bytes[start - 1] != bytes[end]) return false;
+        string text = Encoding.UTF8.GetString(bytes);
+        var context = new RazorMarkupContext(text);
+        int offset = Encoding.UTF8.GetCharCount(bytes.AsSpan(0, start));
+        context.At(offset);
+        if (!context.CompleteScriptString(offset, offset + Encoding.UTF8.GetCharCount(bytes.AsSpan(start, end - start)))) return false;
+        if (LocalUrlName().IsMatch(text) || scope.Value.IsShadowed(path)) return false;
+        return scope.Value.Imports(path).All(i => i.Source != null && !LocalUrlName().IsMatch(i.Source));
+    }
 
     // A neighboring validation can describe a different output even on the same line.
     internal static bool RazorControlFor(JsonObject anchor, JsonObject control, RazorPosition position) =>

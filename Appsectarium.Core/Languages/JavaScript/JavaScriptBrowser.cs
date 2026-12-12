@@ -10,13 +10,14 @@ internal sealed partial class JavaScriptDocument
 
     private bool ValidSite(int n) => !errors.Any(e => Contains(e, n) || Contains(n, e));
     private void Procedural(int n, string family, string kind, string capability, Dictionary<string, int> operands,
-        string[] cwes, string[] tags, string confidence, string engine, ResolvedSymbol? symbol = null, string? literalRole = null)
+        string[] cwes, string[] tags, string confidence, string engine, ResolvedSymbol? symbol = null, string? literalRole = null,
+        string? anchorRule = null)
     {
         if (!ValidSite(n)) return;
         string id = Label + "-" + family;
         var captures = operands.ToDictionary(p => p.Key, p => Capture(p.Value));
         Dictionary<string, LiteralFact>? literals = literalRole == null ? null : new() { [literalRole] = Literal(operands[literalRole]) };
-        observations[(id, n)] = new(EvidenceId.For(path, id, tree[n].Start, tree[n].End), id, kind, capability, Location(n), Enclosing(n),
+        observations[(id, n)] = new(EvidenceId.For(path, anchorRule ?? id, tree[n].Start, tree[n].End), id, kind, capability, Location(n), Enclosing(n),
             captures, cwes.Length > 0 ? cwes : null, tags, confidence, new("ast", engine, 1),
             new(false, Reach(n), new("always"), literals, runtime), symbol);
         operandsBySite[(id, n)] = operands;
@@ -155,14 +156,28 @@ internal sealed partial class JavaScriptDocument
         Procedural(n, "browser-navigation", "sink", "browser_navigation", new() { ["destination"] = value }, ["CWE-601"],
             ["browser", "navigation", "open-redirect"], "high", BrowserEngine, new(canonical, observed, "fully_qualified", "exact"), "destination");
     }
-    private void Html(int n, int content, string family, string observed, string canonical, List<string> tags, bool style = false)
+    private void DocumentWrite(int n, int content, int? window, string anchorRule)
+    {
+        string root = window is int owner ? Text(owner) : "document";
+        bool global = window == null || root is "window" or "globalThis";
+        if (global && Lookup(root, n) != null) return;
+        // Keep the old anchor for matching saved reviews. The changed rule
+        // and evidence still invalidate the prior assessment. A frame or
+        // other qualified receiver may be a window, but has no exact binding.
+        Html(n, content, "browser-dom-html-output", Text(Callee(n)), global ? "Document.write" : null,
+            ["browser", "dom", "html", "xss"], anchorRule: anchorRule);
+    }
+
+    private void Html(int n, int content, string family, string observed, string? canonical, List<string> tags,
+        bool style = false, string? anchorRule = null)
     {
         if (content < 0 || Literal(content).State == "known" || observations.Any(p => p.Key.Node == n && p.Value.Capability == "html_output")) return;
         if (style) tags.Add("raw-output-container:style");
         tags.AddRange(["browser-interpretation:html-markup", "html-boundary:dom-insertion"]);
         if (!style) tags.AddRange(["review-origin:decision-critical", "review-language:" + Label]);
-        Procedural(n, family, "sink", "html_output", new() { ["content"] = content }, ["CWE-79"], [.. tags], "high", BrowserEngine,
-            new(canonical, observed, "fully_qualified", "exact"), "content");
+        Procedural(n, family, "sink", "html_output", new() { ["content"] = content }, ["CWE-79"], [.. tags],
+            canonical == null ? "medium" : "high", BrowserEngine,
+            canonical == null ? null : new(canonical, observed, "fully_qualified", "exact"), "content", anchorRule);
     }
 
     private static readonly string[] SecurityRoles = ["accesstoken", "activationcode", "apikey", "apitoken", "authtoken", "csrftoken", "invitecode",

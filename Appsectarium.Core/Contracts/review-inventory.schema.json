@@ -227,6 +227,7 @@
           "$ref": "#/$defs/ReviewMarkerAdmission",
           "default": {"page": 0, "recognized": 0, "previously_admitted": 0, "admitted": 0, "budget_deferred": 0}
         },
+        "marker_signals": {"type": "object", "additionalProperties": {"type": "string"}, "default": {}, "x-omit-default": true},
         "scan": {"$ref": "#/$defs/ScanResult"},
         "semantic_inputs": {"anyOf": [{"type": "null"}, {"type": "null"}], "default": null, "x-omit-default": true},
         "typescript_inputs": {"anyOf": [{"type": "null"}, {"type": "null"}], "default": null, "x-omit-default": true},
