@@ -86,6 +86,7 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
                                         "--claim", claim, "--status", status, "--operation-key", "end-" + name))
 
     plan = run("state", "plan-template", "--project-run", project, "--policy", "value", "--selection", "all")
+    assert "runtime" not in plan, plan
     ids = list(plan["selected_review_ids"])
     assert len(set(ids)) == len(ids) == 2, plan
     plan["selected_review_ids"].pop()

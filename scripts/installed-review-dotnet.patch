@@ -1473,7 +1473,7 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..a87bdc9 100644
+index b7ecadb..65490c7 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
 @@ -5,6 +5,24 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
@@ -1501,7 +1501,18 @@ index b7ecadb..a87bdc9 100644
  ## Prepare and authorize
 
  Keep the trusted CLI, private claims and run directory outside the target source.
-@@ -25,16 +43,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
+@@ -13,6 +31,10 @@ review inventory. Build Changed or Impact inventories with their original
+ comparison and scope. [Staged source](../../../docs/standalone-source.md) ·
+ [Changed review](changed-review.md)
+
++The commands below use a manual plan for the invoking session. Use
++`state plan-template` without `--skill-root` for this path. Adding that flag
++creates a runtime-bound plan for the worker workflow.
++
+ ```sh
+ mehscan project bind --source-root "$ROOT" --inventory "$INVENTORY" --stream "$STREAM"
+ PROJECT="$INVENTORY/project-run.json"
+@@ -25,16 +47,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
  ```
 
  Use generation 0 for a new stream. Read the current generation for an existing
@@ -1530,7 +1541,7 @@ index b7ecadb..a87bdc9 100644
  or unassessed work visible. [Review planning](review-planning.md) ·
  [Change-pass schema](../../../docs/review-worker.md#prepare-review-work)
 
-@@ -115,21 +139,29 @@ ones. This also works with an empty native bundle manifest.
+@@ -115,21 +143,29 @@ ones. This also works with an empty native bundle manifest.
 
  ## Close and report
 
@@ -1564,7 +1575,7 @@ index b7ecadb..a87bdc9 100644
  Keep earlier close receipts and their frozen findings.
 
  Save actionable Fast nominations beside the first-pass receipt. For each
-@@ -140,9 +172,26 @@ evidence fields, while `followup` is worker metadata.
+@@ -140,9 +176,28 @@ evidence fields, while `followup` is worker metadata.
 
  ## Continue Value into Comprehensive
 
@@ -1586,7 +1597,9 @@ index b7ecadb..a87bdc9 100644
 +  > "$RUN/comprehensive-work.json"
 +```
 +
-+Use the refreshed work package to prepare and admit Comprehensive results.
++Use the refreshed work package for the next source investigation and admission.
++The plan change opens Comprehensive work. Use its recorded results and close
++receipt to report coverage and enter the requested Fast audit.
 +
 +To widen a closed full-repository manual Value plan, claim its latest eligible
 +close receipt with `--policy comprehensive`. Use the Fast close as the parent
@@ -1594,7 +1607,7 @@ index b7ecadb..a87bdc9 100644
 
  ```sh
  (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
-@@ -156,7 +205,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+@@ -156,7 +211,6 @@ new, missing or changed deciding facts under the remaining allowance. The
  Comprehensive native plan selects all eligible IDs in that scope. For Changed
  or Impact, revise the open plan or claim a fresh attempt and build a
  Comprehensive plan on the same scoped inventory, keeping the change pass.
@@ -1602,7 +1615,7 @@ index b7ecadb..a87bdc9 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,22 +217,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +223,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
@@ -1683,7 +1696,7 @@ index b7ecadb..a87bdc9 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +297,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +303,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a
