@@ -1473,7 +1473,7 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..65490c7 100644
+index b7ecadb..01c0ab6 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
 @@ -5,6 +5,24 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
@@ -1512,7 +1512,12 @@ index b7ecadb..65490c7 100644
  ```sh
  mehscan project bind --source-root "$ROOT" --inventory "$INVENTORY" --stream "$STREAM"
  PROJECT="$INVENTORY/project-run.json"
-@@ -25,16 +47,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
+@@ -21,21 +43,27 @@ mehscan state status --project-run "$PROJECT"
+   --expected-generation "$GENERATION" --attempt-id value-1 \
+   --operation-key claim-value-1 > "$PRIVATE/claim.json")
+ mehscan state plan-template --project-run "$PROJECT" --policy value \
+-  --selection policy > "$RUN/plan.json"
++  --selection policy > "$RUN/value-eligible.json"
  ```
 
  Use generation 0 for a new stream. Read the current generation for an existing
@@ -1530,17 +1535,19 @@ index b7ecadb..65490c7 100644
 -exposure, deciding evidence and check cost. Record a reason for every deferred
 -ID. For Changed or Impact, complete the native change pass for every required
 -path, including deletions and zero-candidate files. Keep unsupported, unread
-+Use the Value template to see the eligible queue. Rank by credible effect,
-+actor exposure, deciding evidence and check cost. Before submitting the plan,
-+move eligible work you are deferring from `selected_review_ids` to
-+`deferred_review_ids` with its reason. Keep every native ID accounted for and
-+preserve the template's policy deferrals. Continue with the next ranked work
-+within the allowance when appropriate. For Changed or Impact, complete the
-+native change pass for every required path, including deletions and
-+zero-candidate files. Keep unsupported, unread
- or unassessed work visible. [Review planning](review-planning.md) ·
+-or unassessed work visible. [Review planning](review-planning.md) ·
++Build `plan.json` from `value-eligible.json`. Rank the eligible IDs by credible
++effect, actor exposure, deciding evidence and check cost. Schedule the IDs you
++expect to review during Value, allowing time for the later phases when requested.
++Move the other eligible IDs from `selected_review_ids` to `deferred_review_ids`
++with reasons and preserve the original policy deferrals. Continue with the next
++ranked work within the allowance when appropriate. For Changed or Impact,
++complete the native change pass for every required path, including deletions
++and zero-candidate files. Keep unsupported, unread or unassessed work visible.
++[Review planning](review-planning.md) ·
  [Change-pass schema](../../../docs/review-worker.md#prepare-review-work)
 
+ Save a short list of selected source checks with stable IDs, owner ranges,
 @@ -115,21 +143,29 @@ ones. This also works with an empty native bundle manifest.
 
  ## Close and report
