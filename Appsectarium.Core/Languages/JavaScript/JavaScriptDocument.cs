@@ -230,7 +230,18 @@ internal sealed partial class JavaScriptDocument(string path, SyntaxTree tree, S
             var rule = hit.Rule.Definition;
             string family = JavaScriptAnalysis.Family(rule.Id);
             if (family == "database-query" && hit.CaptureFirstNode("DATABASE") is int db && !AcceptDatabase(db)) continue;
-            if (family == "angular-html-trust-bypass" && hit.CaptureFirstNode("SANITIZER") is int receiver && !AngularSanitizer(receiver)) continue;
+            if (family == "angular-html-trust-bypass")
+            {
+                // Older catalogs also match document.write here. Dispatch it
+                // before Angular tags and RxJS flow tracking are applied.
+                if (hit.CaptureFirstNode("SANITIZER") is not int receiver)
+                {
+                    if (hit.CaptureFirstNode("HTML") is int content && Text(Field(Callee(hit.Node), "property")) == "write")
+                        DocumentWrite(hit.Node, content, hit.CaptureFirstNode("WINDOW"), rule.Id);
+                    continue;
+                }
+                if (!AngularSanitizer(receiver)) continue;
+            }
             if (rule.Symbols.Length != 0 && Callee(hit.Node) is int fn && fn >= 0)
             {
                 string name = Member(fn);

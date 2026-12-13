@@ -89,6 +89,9 @@ internal static partial class ReviewBundles
     {
         var scan = cache["scan"]!.AsObject();
         var evidence = Objects(scan["evidence"]).ToDictionary(e => Str(e["id"])!, e => Digest(WireJson(e)), StringComparer.Ordinal);
+        if (cache["marker_signals"] is JsonObject markers)
+            foreach (var (id, digest) in markers)
+                if (Str(digest) is {} hash && ValidPublishedHash(hash)) evidence.TryAdd(id, hash);
         var paths = Objects(ScanCandidates.Build(scan)["candidates"]).ToDictionary(c => "review-" + Str(c["id"])![5..],
             c => Digest(WireJson(c)), StringComparer.Ordinal);
         return subjects.ToDictionary(p => p.Key, p =>

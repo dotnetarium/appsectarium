@@ -7,6 +7,15 @@ namespace Appsectarium;
 
 internal static partial class ReviewBundles
 {
+    // Mutation markers are created after the scan. Freeze their evidence when
+    // admitted so a later delta never reconstructs a baseline from newer code.
+    private static void SaveMarkerSignals(JsonObject cache, List<JsonObject> markers)
+    {
+        if (markers.Count == 0) cache.Remove("marker_signals");
+        else cache["marker_signals"] = new JsonObject(markers.Select(m =>
+            KeyValuePair.Create(Str(m["id"])!, (JsonNode?)Digest(WireJson(m)))));
+    }
+
     public static JsonObject ContinueMarkers(string root, string directory, int page, string output, bool? material, string? repositoryKey, string? sourceRepositoryKey)
     {
         root = BoundRoot(root);
@@ -42,6 +51,7 @@ internal static partial class ReviewBundles
         catalog["subjects"] = new JsonObject(subjects.OrderBy(p => p.Key, order).Select(p => KeyValuePair.Create(p.Key, Copy(p.Value))));
         cache["entries"] = entries;
         cache["marker_admission"] = accounting;
+        SaveMarkerSignals(cache, markers);
         cache = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject));
         WriteNewInventory(output, root, cache, InventoryFingerprint(cache), allowExisting: true);
         return new() { ["overview"] = Path.Combine(output, "overview.json"), ["inventory"] = Path.Combine(output, "inventory.json"), ["review_count"] = entries.Count };

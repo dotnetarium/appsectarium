@@ -6,6 +6,66 @@ namespace Appsectarium.JavaScript.Tests;
 
 public sealed class FrontendScanTests
 {
+    [Theory]
+    [InlineData("script.js", "javascript")]
+    [InlineData("script.ts", "typescript")]
+    [InlineData("script.tsx", "tsx")]
+    public void DocumentWritesKeepTheirReviewAnchorsAndUseOnlyDomEvidence(string file, string language)
+    {
+        using var repo = new TestRepository();
+        repo.Write(file, """
+            function display(markup, frame) {
+              document.write(markup);
+              window.document.write(markup);
+              globalThis.document.write(markup);
+              frame.document.write(markup);
+              document.writeln(markup);
+              document.write("fixed");
+            }
+            function local(document, window, globalThis, markup) {
+              document.write(markup);
+              window.document.write(markup);
+              globalThis.document.write(markup);
+            }
+            """);
+        var sinks = repo.Evidence().Evidence.OfType<JavaScriptEvidence>().Where(e => e.Capability == "html_output")
+            .OrderBy(e => e.Location.Start.Line).ToArray();
+        Assert.Equal([2, 3, 4, 5, 6], sinks.Select(e => e.Location.Start.Line));
+        foreach (var sink in sinks)
+        {
+            Assert.Equal(language + "-browser-dom-html-output", sink.RuleId);
+            Assert.Contains("html-boundary:dom-insertion", sink.Tags);
+            Assert.DoesNotContain("angular", sink.Tags);
+            Assert.Equal("markup", sink.Captures!["content"].Text);
+            string prior = sink.Location.Start.Line == 6 ? sink.RuleId : language + "-angular-html-trust-bypass";
+            Assert.Equal(EvidenceId.For(file, prior, sink.Location.Start.ByteOffset, sink.Location.End.ByteOffset), sink.Id);
+        }
+        Assert.All(sinks.Take(3), e => Assert.Equal("Document.write", e.SymbolResolution?.Canonical));
+        Assert.Null(sinks[3].SymbolResolution);
+        Assert.Equal("medium", sinks[3].Confidence);
+    }
+
+    [Fact]
+    public void AngularTrustCallsAndDocumentWritesHaveSeparateBoundaries()
+    {
+        using var repo = new TestRepository();
+        repo.Write("card.ts", """
+            import { DomSanitizer } from '@angular/platform-browser';
+            function render(sanitizer: DomSanitizer, markup: string) {
+              document.write(markup);
+              sanitizer.bypassSecurityTrustHtml(markup);
+            }
+            """);
+        var sinks = repo.Evidence().Evidence.OfType<JavaScriptEvidence>().Where(e => e.Capability == "html_output").ToArray();
+        Assert.Equal(2, sinks.Length);
+        var angular = Assert.Single(sinks, e => e.RuleId == "typescript-angular-html-trust-bypass");
+        Assert.Equal(4, angular.Location.Start.Line);
+        Assert.Contains("html-boundary:framework-trust-bypass", angular.Tags);
+        var dom = Assert.Single(sinks, e => e.RuleId == "typescript-browser-dom-html-output");
+        Assert.Equal(3, dom.Location.Start.Line);
+        Assert.DoesNotContain("html-boundary:framework-trust-bypass", dom.Tags);
+    }
+
     [Fact]
     public void VueProducerResearchDefersOnlyWithoutAComponentInput()
     {

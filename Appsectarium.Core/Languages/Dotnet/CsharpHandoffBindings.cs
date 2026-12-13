@@ -18,7 +18,9 @@ internal sealed partial class CsharpDocument
         var methods = files.SelectMany(f => f.Methods).ToLookup(m => (Key(m.Owner), m.Name));
         var implementations = files.SelectMany(f => f.Bases).Select(b => (Owner: Key(b.Owner), Contract: Bind(b.Base, b.Owner)))
             .Where(b => b.Contract != null).Distinct().ToLookup(b => b.Contract, b => b.Owner);
-        var registrations = files.SelectMany(f => f.Registrations).ToLookup(r => r.Project);
+        var registrations = files.SelectMany(f => f.Registrations).ToLookup(r => r.Scope.Project);
+        var builders = files.SelectMany(f => f.Builders).ToLookup(b => b.Project);
+        var builtProviders = files.SelectMany(f => f.BuiltProviders).ToLookup(b => b.Project);
         var forwards = calls.ToLookup(c => (c.Caller, c.Value.From));
         var cache = new Dictionary<(HandoffMethod, int), HandoffStep[]>();
         foreach (var root in calls.Where(c => c.SourceRule != null).GroupBy(c => (c.Caller, c.Value.From)))
@@ -28,7 +30,7 @@ internal sealed partial class CsharpDocument
         HandoffStep[] Edges(IEnumerable<HandoffCall> sites) => sites.Select(c => (Call: c, Destination: Resolve(c)))
             .Where(x => x.Destination.HasValue)
             .GroupBy(x => (Target: x.Destination!.Value, x.Call.Value.Member, x.Call.Value.Uncertainty))
-            .Select(g => new HandoffStep(g.Key.Target.Method, g.Key.Target.Slot, g.Select(x => x.Call).ToArray(), g.Key.Target.Registered)).ToArray();
+            .Select(g => new HandoffStep(g.Key.Target.Method, g.Key.Target.Slot, g.Select(x => x.Call).ToArray(), g.Key.Target.Registration)).ToArray();
 
         void Visit(HandoffStep[] edges, HandoffStep[] prefix)
         {
@@ -63,9 +65,9 @@ internal sealed partial class CsharpDocument
             return (matches[0].Owner, matches[0].Type);
         }
 
-        (HandoffMethod Method, int Slot, bool Registered)? Resolve(HandoffCall c)
+        (HandoffMethod Method, int Slot, SourceMatch? Registration)? Resolve(HandoffCall c)
         {
-            (HandoffMethod, int, bool)? Stop(string reason)
+            (HandoffMethod, int, SourceMatch?)? Stop(string reason)
             {
                 profile?.HandoffStop(c, reason);
                 return null;
@@ -82,10 +84,11 @@ internal sealed partial class CsharpDocument
             string input = c.Caller.Types[c.Value.From];
             scope = c.Caller.Owner;
             if (c.Value.Member is {} projection)
-            {
-                if (Bind(input, scope) is not {} model || Member(model.Owner, projection, true) is not {} property) return Stop("unresolved_projection");
-                (scope, input) = property;
-            }
+                foreach (string segment in projection.Split('.'))
+                {
+                    if (Bind(input, scope) is not {} model || Member(model.Owner, segment, true) is not {} property) return Stop("unresolved_projection");
+                    (scope, input) = property;
+                }
             if (TypeIdentity(input, scope) is not {} identity) return Stop("unresolved_argument");
             var overloads = methods[(receiver.Owner, c.Method)].Where(m => m.ExplicitInterface == null).ToArray();
             if (overloads.Length == 0) return Stop("missing_method");
@@ -97,21 +100,35 @@ internal sealed partial class CsharpDocument
             if (possible.Any(p => p.Method.Generic)) return Stop("generic_method");
             if (possible.Length > 1) return Stop("ambiguous_overload");
             var (signature, slot) = possible[0];
-            if (!receiver.Owner.Interface) return (signature, slot, false);
+            if (!receiver.Owner.Interface)
+                return c.ImplicitService && !c.Injected && c.SourceRule == Minimal && !HasRegistration() ?
+                    Stop("unresolved_service") : (signature, slot, null);
+
+            bool HasRegistration() => c.Builder != null &&
+                registrations[c.Caller.Owner.Project].Any(r => r.Builder == c.Builder && r.Implementation != null &&
+                    Bind(r.Contract, r.Scope) == receiver);
 
             // Named arguments and defaults bind to the contract, even if the implementation renames a parameter.
             var targets = implementations[receiver].ToArray();
             if (targets.Length == 0) return Stop("missing_implementation");
             var target = targets[0];
-            if (targets.Length > 1)
+            Registration? registration = null;
+            bool implicitService = c.ImplicitService && !c.Injected && c.SourceRule == Minimal;
+            if (targets.Length > 1 || implicitService)
             {
-                if (!c.Injected || c.SourceRule == null || c.Caller.Owner.Project is not {} project)
+                if (!(c.Injected || implicitService) || c.SourceRule == null || c.Caller.Owner.Project is not {} project)
                     return Stop("multiple_implementations");
-                var choices = registrations[project].Where(r => r.Contract == "" || Bind(r.Contract, r.Scope) == receiver).Take(2).ToArray();
+                var providers = (builtProviders.Contains(project) ? builtProviders[project] : builders[project]).Take(2).ToArray();
+                var provider = c.SourceRule == Minimal ? c.Builder : providers.Length == 1 ? providers[0] : null;
+                var choices = registrations[project].Where(r => (r.Builder == null || r.Builder == provider) &&
+                    (r.Contract == "" || Bind(r.Contract, r.Scope) == receiver ||
+                     r.Implementation == null && Terminal(r.Contract) == Terminal(type!))).Take(2).ToArray();
                 if (choices.Length == 0) return Stop("multiple_implementations");
-                if (choices.Length != 1 || choices[0].Implementation is not {} implementation ||
+                if (provider == null || choices.Length != 1 || choices[0].Builder != provider ||
+                    choices[0].Implementation is not {} implementation ||
                     Bind(implementation, choices[0].Scope) is not {} binding || binding.Arguments.Length != 0 ||
                     !targets.Contains(binding.Owner)) return Stop("ambiguous_registration");
+                registration = choices[0];
                 target = binding.Owner;
             }
             var candidates = methods[(target, c.Method)].Where(m => !m.Generic && m.Types.Length == signature.Types.Length &&
@@ -119,7 +136,7 @@ internal sealed partial class CsharpDocument
                     actual == Formal(signature, i, arguments)).All(match => match)).ToArray();
             var specific = candidates.Where(m => m.ExplicitInterface != null && Bind(m.ExplicitInterface, m.Owner) == receiver).ToArray();
             candidates = specific.Length > 0 ? specific : candidates.Where(m => m.ExplicitInterface == null).ToArray();
-            return candidates.Length == 1 ? (candidates[0], slot, targets.Length > 1) : Stop("implementation_signature");
+            return candidates.Length == 1 ? (candidates[0], slot, registration?.Site) : Stop("implementation_signature");
         }
 
         string? Formal(HandoffMethod method, int index, string[] arguments)

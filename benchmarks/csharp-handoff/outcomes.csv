@@ -1,0 +1,33 @@
+app,case,source,first,second,empty,expected_messages,pr10_three_hops,three_hops,four_hops
+CaptionDesk,RefCaller,Routes/RefCallerController.cs,"[""fixed""]","[""fixed""]","[""fixed""]",absent,propagated,absent,absent
+CaptionDesk,RefCallee,Routes/RefCalleeController.cs,"[""fixed""]","[""fixed""]","[""fixed""]",absent,propagated,absent,absent
+CaptionDesk,ConditionalWrite,Routes/ConditionalWriteController.cs,"[""first marker""]","[""second marker""]","[""fixed""]",unknown,propagated,unknown,unknown
+CaptionDesk,ConditionalRef,Routes/ConditionalRefController.cs,"[""first marker""]","[""second marker""]","[""fixed""]",unknown,propagated,unknown,unknown
+CaptionDesk,Rebind,Routes/RebindController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+CaptionDesk,RetargetOriginal,Routes/RetargetOriginalController.cs,"[""fixed""]","[""fixed""]","[""fixed""]",absent,propagated,absent,absent
+CaptionDesk,ReadOnlyRef,Routes/ReadOnlyRefController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,propagated,propagated
+CaptionDesk,Snapshot,Routes/SnapshotController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+CaptionDesk,AfterCall,Routes/AfterCallController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+CaptionDesk,LoopWrite,Routes/LoopWriteController.cs,"[""fixed""]","[""fixed""]","[""""]",unknown,propagated,unknown,unknown
+PluginConsole,Single,Routes/SingleController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+PluginConsole,Replace,Routes/ReplaceController.cs,[],[],[],absent,propagated,absent,absent
+PluginConsole,OtherProvider,Routes/OtherProviderController.cs,[],[],[],absent,absent,absent,absent
+PluginConsole,Removed,Routes/RemovedController.cs,[],[],[],absent,propagated,absent,absent
+PluginConsole,Ordered,Routes/OrderedController.cs,[],[],[],absent,absent,absent,absent
+PluginConsole,Factory,Routes/FactoryController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,propagated,propagated
+PluginConsole,Inherited,Routes/InheritedController.cs,[],[],[],absent,absent,absent,absent
+PluginConsole,RegistrationHelper,Routes/RegistrationHelperController.cs,[],[],[],absent,propagated,absent,absent
+CatalogViewer,OptionalReceiver,Routes/OptionalReceiverController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,unknown,unknown
+CatalogViewer,MissingReceiver,Routes/MissingReceiverController.cs,[],[],[],absent,absent,unknown,unknown
+CatalogViewer,Tuple,Routes/TupleController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,propagated,propagated
+CatalogViewer,Projected,Routes/ProjectedController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+CatalogViewer,Nested,Routes/NestedController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,propagated,propagated
+CatalogViewer,Exhaustive,Routes/ExhaustiveController.cs,"[""selected""]","[""selected""]","[""none""]",absent,unknown,absent,absent
+CatalogViewer,OutHelper,Routes/OutHelperController.cs,"[""assigned""]","[""assigned""]","[""assigned""]",absent,unknown,absent,absent
+CatalogViewer,TwoRoutes,Routes/TwoRoutesController.cs,"[""first marker"", ""first marker""]","[""second marker"", ""second marker""]","["""", """"]",propagated+propagated,propagated+propagated,propagated+propagated,propagated+propagated
+CatalogViewer,Four,Routes/FourController.cs,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,absent,propagated
+LabelEndpoints,Explicit,Program.cs:17,"[""first marker""]","[""second marker""]","[""""]",propagated,propagated,propagated,propagated
+LabelEndpoints,Implicit,Program.cs:18,"[""first marker""]","[""second marker""]","[""""]",propagated,absent,propagated,propagated
+LabelEndpoints,Keyed,Program.cs:19,[],[],[],absent,absent,absent,absent
+LabelEndpoints,Overridden,Program.cs:20,[],[],[],absent,propagated,absent,absent
+LabelEndpoints,SiblingBuilder,Program.cs:21,[],[],[],absent,propagated,absent,absent

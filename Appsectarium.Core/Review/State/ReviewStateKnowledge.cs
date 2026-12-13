@@ -156,31 +156,16 @@ internal static partial class ReviewBundles
             if (matched.Length > 0) context["lead_matches"] = MapObjects(matched.Select(row => (JsonObject)row.DeepClone()));
             if (omitted > 0) context["omitted_source_links"] = omitted;
             if (Sharing != null) context["sharing"] = Copy(Sharing);
-            const int limit = 256 * 1024;
             if (Restored != null)
             {
                 var supplemental = Pick(Restored, "archive_id", "open_review_ids", "pending_questions");
                 supplemental["decisions"] = MapObjects(Objects(Restored["decisions"]).Where(row => full || ids.Contains(Str(row["review_id"]), StringComparer.Ordinal))
                     .Take(32).Select(row => row.DeepClone().AsObject()));
-                int budget = Math.Min(64 * 1024, limit - System.Text.Encoding.UTF8.GetByteCount(WireJson(context)) - 128);
-                context["restored_review_history"] = System.Text.Encoding.UTF8.GetByteCount(WireJson(supplemental)) <= budget
-                    ? supplemental : Pick(Restored, "archive_id");
+                context["restored_review_history"] = supplemental;
             }
             if (checks.Length > 0)
-            {
-                var projected = new JsonArray();
-                int remaining = limit - System.Text.Encoding.UTF8.GetByteCount(WireJson(context)) - 128;
-                foreach (var check in checks.OrderBy(row => SettledModelStatus(Str(row["status"])!)))
-                {
-                    int bytes = System.Text.Encoding.UTF8.GetByteCount(WireJson(check)) + 1;
-                    if (bytes > remaining) continue;
-                    projected.Add(Copy(check));
-                    remaining -= bytes;
-                }
-                if (projected.Count > 0) context["threat_model_checks"] = projected;
-                if (projected.Count < checks.Length) context["omitted_model_checks"] = checks.Length - projected.Count;
-            }
-            Require(System.Text.Encoding.UTF8.GetByteCount(WireJson(context)) <= limit, "Applicable knowledge exceeds 256 KiB");
+                context["threat_model_checks"] = MapObjects(checks.OrderBy(row => SettledModelStatus(Str(row["status"])!))
+                    .Select(row => row.DeepClone().AsObject()));
             return context;
         }
     }

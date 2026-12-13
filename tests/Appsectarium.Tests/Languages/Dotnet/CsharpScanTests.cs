@@ -4,6 +4,29 @@ namespace Appsectarium.Dotnet.Tests;
 
 public sealed class CsharpScanTests
 {
+    [Fact]
+    public void VerbatimQueryLiteralsPreserveBackslashesAndDoubledQuotes()
+    {
+        using var repo = new TestRepository();
+        repo.Write("Lookup.cs", """
+            using System.Xml;
+            class Lookup {
+                void Read(XmlDocument document, string name) {
+                    document.SelectNodes("//Book");
+                    document.SelectNodes(@"//Book[@path=""a\new""]");
+                    document.SelectNodes($@"//Book/{name}");
+                    document.SelectNodes(@"//Book/" + name);
+                }
+            }
+            """);
+        var expressions = repo.Scan()["evidence"]!.AsArray()
+            .Where(e => (string?)e!["rule_id"] == "csharp-xpath-expression")
+            .Select(e => e!["context"]!["literals"]!["expression"]!).ToArray();
+        Assert.Equal(4, expressions.Length);
+        Assert.Equal("//Book[@path=\"a\\new\"]", (string?)expressions[1]["value"]!["value"]);
+        Assert.Equal(2, repo.Reviews()["observation_reviews"]!.AsArray().Count);
+    }
+
     [Theory]
     [InlineData("if (destination.StartsWith(root, StringComparison.Ordinal)) entry.ExtractToFile(destination);", true)]
     [InlineData("if (destination.StartsWith(root, StringComparison.Ordinal) && includeEntries) entry.ExtractToFile(destination);", true)]

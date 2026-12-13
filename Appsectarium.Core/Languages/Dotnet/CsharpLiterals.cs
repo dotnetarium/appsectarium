@@ -83,6 +83,9 @@ internal sealed partial class CsharpDocument
         if (text is "true" or "True" or "false" or "False") return new("known", new BooleanLiteral(text is "true" or "True"));
         if (text is "null" or "nil" or "None") return new("known", new NullLiteral());
         if (kind.Contains("interpolated")) return Interpolation(text, node, depth, visiting);
+        if (kind == "verbatim_string_literal" && !tree[node].HasError && text.Length >= 3 &&
+            text.StartsWith("@\"", StringComparison.Ordinal) && text.EndsWith('"'))
+            return new("known", new StringLiteral(text[2..^1].Replace("\"\"", "\"")));
         if (kind.Contains("string") && text.Length >= 2 && text[0] is '"' or '\'' && text[0] == text[^1])
             return new("known", new StringLiteral(text[1..^1].Replace("\\n", "\n").Replace("\\r", "\r")
                 .Replace("\\t", "\t").Replace("\\\"", "\"").Replace("\\'", "'").Replace("\\\\", "\\")));

@@ -55,7 +55,7 @@ internal sealed partial class CsharpDocument
                 }
                 initial.Add(new("assignment", input.Location, null, "unique callee parameter " + name));
             }
-            if (!conditional && protections != null)
+            if (!conditional && protections != null && (input.RuleId != Forwarded || Effects(scope).Refs.Count == 0))
             {
                 AddInputPath(input, sink, [.. initial], false, protections);
                 continue;
@@ -65,11 +65,21 @@ internal sealed partial class CsharpDocument
 
             (PathStep[] Steps, string? Reason)? Read(int node)
             {
-                string symbol = Text(node);
-                if (!tracked.TryGetValue(symbol, out var value)) return null;
-                if (input.RuleId != Forwarded) return (value.Steps, null);
-                if (!CarriesParameter(scope, node, symbol, value.Since, out var reason, out _)) return null;
-                return (value.Steps, value.Reason ?? reason);
+                if (input.RuleId == Forwarded && ReferenceTargets(Effects(scope), scope, node) is {} references)
+                {
+                    var result = references.Where(Identifier).Select(ReadStorage)
+                        .Where(p => p.HasValue).MinBy(p => p!.Value.Steps.Length);
+                    return result is {} read ? (read.Steps, references.Count == 1 ? read.Reason : UncertainWrite) : null;
+                }
+                return ReadStorage(Text(node));
+
+                (PathStep[] Steps, string? Reason)? ReadStorage(string symbol)
+                {
+                    if (!tracked.TryGetValue(symbol, out var value)) return null;
+                    if (input.RuleId != Forwarded) return (value.Steps, null);
+                    if (!CarriesParameter(scope, node, symbol, value.Since, out var reason, out _)) return null;
+                    return (value.Steps, value.Reason ?? reason);
+                }
             }
 
             for (int n = scope + 1; n < target; n++)
@@ -78,11 +88,21 @@ internal sealed partial class CsharpDocument
                     Kind(n) is not ("variable_declarator" or "assignment_expression") || FlowScope(n) != scope ||
                     !conditional && InControlFlow(n, scope)) continue;
                 bool declaration = Kind(n) == "variable_declarator";
+                if (declaration && input.RuleId == Forwarded && TupleDeclaration(n) is {} tuple)
+                {
+                    foreach (var (part, value) in tuple) Track(n, part, value);
+                    continue;
+                }
                 int left = tree.Field(n, declaration ? "name" : "left");
                 int right = declaration ? Initializer(n) : tree.Field(n, "right");
-                if (right < 0 || right == left || left < 0) continue;
+                Track(n, left, right);
+            }
+
+            void Track(int n, int left, int right)
+            {
+                if (right < 0 || right == left || left < 0 || Kind(right) == "ref_expression") return;
                 string local = Text(left).Trim();
-                if (!Identifier(local)) continue;
+                if (!Identifier(local)) return;
                 right = UnwrapCopy(right);
                 (PathStep[] Steps, string? Reason)? previous = null;
                 if (Kind(right) is "identifier" or "member_access_expression" or "element_access_expression" or "conditional_access_expression")
@@ -95,6 +115,7 @@ internal sealed partial class CsharpDocument
                         foreach (int id in IdentifierNodes(right).OrderBy(Text, StringComparer.Ordinal))
                             if (Read(id) is {} read && (previous == null || read.Steps.Length < previous.Value.Steps.Length)) previous = read;
                 }
+                if (input.RuleId == Forwarded && ReferenceTargets(Effects(scope), scope, left) != null) return;
                 tracked.Remove(local);
                 if (previous is {} prior && prior.Steps.Length - initial.Count < 4)
                     tracked[local] = ([.. prior.Steps, Alias(n, local)], tree[n].End, prior.Reason);

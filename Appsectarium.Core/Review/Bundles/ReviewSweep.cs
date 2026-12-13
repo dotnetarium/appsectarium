@@ -84,6 +84,8 @@ internal static partial class ReviewBundles
         if (value == null) return null;
         switch (kind)
         {
+            case "local_operand_origin" when Str(fact["role"]) == InjectedCallRole:
+                return (InjectedCallRole, value);
             case "semantic_definition":
                 var loc = fact["location"];
                 if (Str(fact["role"]) is not {} role || role == "receiver" || Str(loc?["path"]) is not {} path ||
@@ -101,6 +103,7 @@ internal static partial class ReviewBundles
 
     private static string[] ContractChecks(string kind) => kind switch
     {
+        InjectedCallRole => ["service_registration_and_overrides", "per_call_input_type_and_overload", "literal_options_and_effective_encoding", "per_site_complete_html_text_operand"],
         "bound_producer" => ["producer_return_and_stored_property_writers", "per_call_arguments_receiver_and_runtime_dispatch", "per_site_control_guards_and_effects"],
         "shared_outbound_destination" => ["destination_producer_and_same_owner_hooks", "caller_control_and_runtime_client_base", "per_operation_uri_authority_and_request_effects"],
         "immutable_filesystem_operand" => ["root_origin_and_authority", "per_operation_guards_and_effects"],

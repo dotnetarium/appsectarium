@@ -43,6 +43,10 @@ appsectarium project bind --source-root . --inventory ../review/existing --strea
 
 Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. For large ASP.NET inventories, `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` opens another page of mutation-handler questions. The overview tracks recognized, admitted, and deferred markers.
 
+To apply inventory priorities, use `state plan-template --project-run FILE --policy value --selection policy`. Inspect `deferred_review_ids` for the reason behind each deferral. Comprehensive includes deferred questions. The default `--selection all` keeps them in the initial plan.
+
+In Razor views, Value can defer a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Comprehensive still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence intact.
+
 ## Export a report
 
 After the reviewer records the results and closes the attempt, use the close receipt.

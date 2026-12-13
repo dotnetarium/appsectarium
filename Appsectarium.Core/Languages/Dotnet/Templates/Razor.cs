@@ -30,6 +30,8 @@ internal static class Razor
         .. Controls.Values, JsonControl, Markup, LiteralMarkup];
 
     internal const string FixedTextProof = "fixed_razor_string_expression";
+    internal const string ScriptStringProof = "default_javascript_encoder_quoted_string";
+    internal const string ScriptListProof = "default_javascript_encoder_quoted_list";
     internal static RazorPosition? PositionFor(string? rule)
     {
         if (rule?.StartsWith(Prefix, StringComparison.Ordinal) == true)
@@ -42,12 +44,15 @@ internal static class Razor
         rule == JsonControl ? position == ScriptCode : Controls.Any(c => c.Key.Item1 == position && c.Value == rule);
 
     private static OperandFact[] OutputFacts(TemplateDocument doc, Slice argument, RazorContext output,
-        string expression, bool fixedText, string? encoder, string? serializer, string? model)
+        string expression, bool fixedText, string? encoder, string? serializer, string? model, string? scriptEncoder)
     {
         var site = doc.Locate(argument);
         List<OperandFact> facts = [new("html", "output_context", site, output.Detail, ["verify_render_context"])];
         if (fixedText)
             facts.Add(new("html", "operand_boundary", site, expression, [FixedTextProof]));
+        else if (scriptEncoder != null)
+            facts.Add(new("html", "operand_boundary", site, expression,
+                [output.Position == ScriptCode ? ScriptListProof : ScriptStringProof, scriptEncoder]));
         else if ((serializer ?? encoder) is {} helper)
             facts.Add(new("html", "encoding_call", site, $"{helper}:{expression[..expression.IndexOf('(')].Trim()}:{output.Detail}",
                 ["callable_identity", "options", "final_transformation"]));
@@ -57,9 +62,10 @@ internal static class Razor
         return [.. facts];
     }
 
-    public static void Collect(TemplateDocument doc)
+    public static void Collect(TemplateDocument doc, RazorScriptEncoders encoders)
     {
         RazorBindings? bindings = null;
+        Dictionary<int, string>? scriptLists = null;
         foreach (bool markup in new[] { false, true })
         {
             string marker = markup ? "@(" : "@Html.Raw";
@@ -90,6 +96,11 @@ internal static class Razor
                 bool fixedText = fixedStrings && !single && output.Position == Text;
                 var binding = !literal && !fixedText && expression.Contains('(')
                     ? (bindings ??= new(doc.Text)).Identify(expression, !markup && output.Position == ScriptCode) : default;
+                string? scriptEncoder = !markup && context.CompleteScriptString(start, consumed)
+                    ? encoders.Resolve(doc, expression) : null;
+                if (scriptEncoder != null) binding = ("javascript", null);
+                else if (!markup && output.Position == ScriptCode && expression.StartsWith("string.Join(", StringComparison.Ordinal))
+                    scriptEncoder = (scriptLists ??= RazorScriptLists.Find(doc, encoders)).GetValueOrDefault(start);
                 if (!markup && expression.StartsWith("Model.", StringComparison.Ordinal)) bindings ??= new(doc.Text);
                 var tags = Tags(output, literal || fixedText, binding.Encoder);
                 if (markup) tags.Add("blazor-markupstring");
@@ -98,7 +109,8 @@ internal static class Razor
                     (false, true) => rules.Literal, _ => rules.Sink };
                 var range = new Slice(start, consumed);
                 string engine = !markup && output.Position == Text ? "mehscan razor-escape-hatch 1" : "mehscan razor-escape-hatch 2";
-                var facts = markup || literal ? null : OutputFacts(doc, argument, output, expression, fixedText, binding.Encoder, binding.Serializer, bindings?.DeclaredModel);
+                var facts = markup || literal ? null : OutputFacts(doc, argument, output, expression, fixedText,
+                    binding.Encoder, binding.Serializer, bindings?.DeclaredModel, scriptEncoder);
                 var sink = doc.Add(range, argument, rule, literal ? "validation" : "sink", "html_output", "html", tags, engine, facts: facts);
                 if (markup || literal) continue;
                 if (binding.Encoder is {} encoder && Controls.TryGetValue((output.Position, encoder), out var control))

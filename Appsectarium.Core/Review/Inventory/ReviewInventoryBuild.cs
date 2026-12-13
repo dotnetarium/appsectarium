@@ -102,6 +102,9 @@ internal static partial class ReviewBundles
         SourceText Source(string path) => sources.TryGetValue(path, out var text) ? text : sources[path] = new(files[path]);
 
         var jsReview = new Lazy<JavaScriptReviewOperands>(() => new(files, Source));
+        var viewScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
+        var routeValues = new Lazy<RazorRouteValues>(() => new(files.Values, observations, Source, viewScope.Value));
+        var collections = new Dictionary<string, RazorCollectionReads>(StringComparer.Ordinal);
         var yamlManifests = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool DefaultDataYaml(JsonObject anchor)
         {
@@ -233,6 +236,35 @@ internal static partial class ReviewBundles
             subjects[id] = QuestionSubject(Index(path), catalog, anchor);
             string strength = priority switch { 0 => "source_sink_cooccurrence", 1 => "operation", _ => "sink" };
             var entry = InventoryEntry(anchor, id, "observation", strength, symbol);
+            if (Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.Text && RazorFact(anchor, "output_context") == "html-text" &&
+                path.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) &&
+                CaptureText(anchor, "html") is {} expression && expression.Contains('.') && !expression.StartsWith("Model.", StringComparison.Ordinal))
+            {
+                if (!collections.TryGetValue(path, out var reads)) collections[path] = reads = new(Source(path));
+                if (reads.Find(expression, checked((int)(ulong)entry["line"]!)) is {} read)
+                {
+                    var header = Source(path).Slice(read.Header, read.Header, out _);
+                    entry["operand_facts"]!.AsArray().Add((JsonNode)new JsonObject { ["kind"] = "local_operand_origin",
+                        ["role"] = "collection_read", ["value"] = read.Member,
+                        ["location"] = JsonSerializer.SerializeToNode(header.Location, OutputContext.Default.Location) });
+                    job?.CollectionReads.Add(Str(anchor["id"])!, read);
+                }
+                else if (InjectedTextCall(expression, path, Source(path), viewScope) is {} call)
+                {
+                    entry["operand_facts"]!.AsArray().Add((JsonNode)call);
+                    job?.InjectedCalls.Add(Str(anchor["id"])!, call);
+                }
+            }
+            if (strength == "sink" && Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.ScriptString &&
+                RazorRouteHint(anchor, path, Source, viewScope, routeValues, out bool scalar))
+                entry["value_hint"] = new JsonObject
+                {
+                    ["reason"] = scalar ? "razor_scalar_route_research" : "razor_fixed_route_research",
+                    ["target"] = path,
+                    ["assumption"] = scalar
+                        ? "Route names are fixed and explicit values appear to be literals or integer or Boolean model properties. Verify model binding, the URL helper, ambient route values, formatting, path base and JavaScript string encoding."
+                        : "Only literal route names or action and controller names are supplied. Verify the URL helper, ambient route values, path base and JavaScript string encoding."
+                };
             if (Str(anchor["rule_id"]) == "vue-sfc-v-html-output" && !sourceFiles.Value.Contains(path) &&
                 !Objects(anchor["context"]?["operand_facts"]).Any(fact => Str(fact["kind"]) is "local_call_argument" or "local_operand_origin"))
                 entry["value_hint"] = new JsonObject { ["reason"] = "frontend_html_producer_research", ["target"] = path,
@@ -242,6 +274,7 @@ internal static partial class ReviewBundles
         Disambiguate(catalog);
         foreach (var entry in entries) entry["identity"] = Pick(subjects[Str(entry["review_id"])!], "anchor_id","occurrence_key","subject_key","continuity");
         inventory["marker_admission"] = accounting;
+        SaveMarkerSignals(inventory, markers);
         inventory["admission_audit"] = AdmissionAudit(observations.Where(ReviewBoundary), dispositions);
         inventory["entries"] = MapObjects(entries);
     }

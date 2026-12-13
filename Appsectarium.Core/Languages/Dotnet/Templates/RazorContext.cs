@@ -27,7 +27,7 @@ internal readonly record struct RazorContext(RazorPosition Position, string? Att
 // Calls arrive in source order. Remember the script lexer state between expressions.
 internal sealed class RazorMarkupContext(string text)
 {
-    private int cursor, tagStart = -1, tagEnd = -1;
+    private int cursor, tagStart = -1, tagEnd = -1, quoteStart = -1;
     private bool scriptTag, scriptBody, escaped, lineComment, blockComment;
     private char quote;
 
@@ -75,7 +75,7 @@ internal sealed class RazorMarkupContext(string text)
             }
             else if (c == '/' && next == '/') { cursor++; lineComment = true; }
             else if (c == '/' && next == '*') { cursor++; blockComment = true; }
-            else if (c is '\'' or '"' or '`') quote = c;
+            else if (c is '\'' or '"' or '`') { quote = c; quoteStart = i; }
         }
         if (scriptBody) return new(quote != default ? RazorPosition.ScriptString : RazorPosition.ScriptCode, Delimiter: quote);
         if (tagStart <= tagEnd) return new(RazorPosition.Text);
@@ -100,4 +100,7 @@ internal sealed class RazorMarkupContext(string text)
             _ => new(RazorPosition.HtmlAttribute, name, delimiter)
         };
     }
+
+    internal bool CompleteScriptString(int start, int end) =>
+        scriptBody && quote is '\'' or '"' && quoteStart == start - 1 && end < text.Length && text[end] == quote;
 }
