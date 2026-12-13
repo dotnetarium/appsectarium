@@ -12,7 +12,6 @@ internal static partial class ReviewBundles
     internal static JsonObject NativeDeltaBaseline(string closeReceipt)
     {
         var (root, snapshot, stream, store, batch, inventory, admission) = ReadClosedMemory(closeReceipt, includeReviewDependencies: true);
-        Require(Str(admission["status"]) == "finished", "Native delta requires a finished retained close receipt");
         var reviews = inventory["identity_catalog"]!["subjects"]!.AsObject();
         var signals = NativeDeltaSignals(inventory, reviews);
         var records = Objects(admission["records"]).ToDictionary(r => Str(r["response"]!["review_id"])!, StringComparer.Ordinal);
@@ -72,7 +71,8 @@ internal static partial class ReviewBundles
             Require(decisions.Length == observations.Count && decisions.All(r =>
                 Str(observations.GetValueOrDefault(Str(r["review_id"])!)?["decision_id"]) == Str(r["decision_id"])),
                 "Native delta baseline decisions differ from the retained batch");
-            return CompareNativeDelta(baseline, head, previous, subjects, NativeDeltaSignals(cache, subjects), observations, knowledge);
+            return CompareNativeDelta(baseline, head, previous, subjects, NativeDeltaSignals(cache, subjects),
+                cache["marker_signals"] as JsonObject, observations, knowledge);
         });
     }
 
@@ -125,10 +125,10 @@ internal static partial class ReviewBundles
             SELECT 1 FROM assessment_batches b JOIN snapshots s ON s.id=b.snapshot_id
             JOIN dependency_batches deps ON deps.batch_id=b.id {join}
             WHERE b.id=$p0 AND b.snapshot_id=$p1 AND b.inventory_fingerprint=$p2 AND b.stream=$p3
-                AND s.repository_id=$p4 AND s.source_fingerprint=$p5 AND b.attempt_status='finished' AND {deployment}=$p6
+                AND s.repository_id=$p4 AND s.source_fingerprint=$p5 AND b.attempt_status IN ('finished','incomplete') AND {deployment}=$p6
             """, Str(baseline["batch"]), Str(baseline["retained_snapshot"]), Str(baseline["inventory_fingerprint"]), Str(baseline["stream"]),
             snapshot.RepositoryId, Str(baseline["source_fingerprint"]), Str(baseline["deployment"]) ?? "");
-        Require(cmd.ExecuteScalar() != null, "Native delta baseline differs from the finished retained batch or its scope");
+        Require(cmd.ExecuteScalar() != null, "Native delta baseline differs from the retained batch or its scope");
     }
 
     private static JsonObject ReadNativeDeltaBaseline(string root, string path)
@@ -162,7 +162,7 @@ internal static partial class ReviewBundles
     }
 
     private static JsonObject CompareNativeDelta(JsonObject baseline, JsonObject head, JsonObject[] previous, JsonObject subjects,
-        Dictionary<string, string?> signals, Dictionary<string, JsonObject> observations, WorkKnowledge knowledge)
+        Dictionary<string, string?> signals, JsonObject? markerSignals, Dictionary<string, JsonObject> observations, WorkKnowledge knowledge)
     {
         var oldSubjects = previous.ToLookup(r => Str(r["subject_key"])!, StringComparer.Ordinal);
         var oldIds = previous.ToDictionary(r => Str(r["review_id"])!, StringComparer.Ordinal);
@@ -180,8 +180,16 @@ internal static partial class ReviewBundles
             var candidates = oldSubjects[key].ToArray();
             var reasons = new List<string>();
             JsonObject? prior = null, observed = null;
-            var exact = sameInventory ? oldIds.GetValueOrDefault(id) : null;
-            if (Str(exact?["subject_key"]) == key) candidates = [exact!];
+            var exact = oldIds.GetValueOrDefault(id);
+            // A C# operation marker can depend on the snapshot for its subject key
+            // even though its exact scanner signal is unchanged. This only locates
+            // the retained assessment. All dependency and premise checks still apply.
+            bool sameMarker = Str(subject["continuity"]) == "snapshot_bound" && Str(exact?["continuity"]) == "snapshot_bound" &&
+                Str(subject["relationship_scope"]?["kind"]) == "operation_question" &&
+                Str(subject["primary_location_fingerprint"]?["location"]?["path"])?.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) == true &&
+                Str(subject["anchor_id"]) is {} anchor && markerSignals?.ContainsKey(anchor) == true &&
+                signals[id] is {} signalDigest && Str(exact?["native_signal_sha256"]) == signalDigest;
+            if (sameMarker || sameInventory && Str(exact?["subject_key"]) == key) candidates = [exact!];
             else if (Str(subject["continuity"]) == "ambiguous" || currentSubjects[key] > 1 || candidates.Length > 1 ||
                 candidates.Any(r => Str(r["continuity"]) == "ambiguous"))
                 reasons.Add("subject_binding_ambiguous");
@@ -189,7 +197,7 @@ internal static partial class ReviewBundles
             if (reasons.Count == 0)
             {
                 var candidate = candidates[0];
-                if (Str(baseline["source_fingerprint"]) != Str(head["source_fingerprint"]) &&
+                if (!sameMarker && Str(baseline["source_fingerprint"]) != Str(head["source_fingerprint"]) &&
                     (Str(subject["continuity"]) != "structural" || Str(candidate["continuity"]) != "structural"))
                     reasons.Add("subject_binding_unavailable");
                 else

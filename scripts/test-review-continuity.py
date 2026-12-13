@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -189,6 +190,123 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     assert screened["blocked"][0]["reason"] == "decision_is_not_the_sole_current_head"
 
 
+def check_delta(scanner, root):
+    """Resume retained C# triage after an inline handoff and a partial close."""
+    root.mkdir()
+    source = root / "base"
+    source.mkdir()
+    env = dict(os.environ, APPSECTARIUM_STATE_HOME=str(root / "state"))
+
+    def write(directory, name, suffix=""):
+        (directory / f"{name}Controller.cs").write_text(
+            f"class {name}Controller {{\n    [HttpPost]\n    public void Update{name}(int id) {{\n"
+            f"        Save(id);\n    }}\n    private static void Save(int id) {{ }}\n}}\n{suffix}", encoding="utf-8")
+
+    def capture(*args):
+        return subprocess.check_output([scanner, *args], env=env)
+
+    def run(*args):
+        return json.loads(capture(*args))
+
+    def save(name, value):
+        path = root / (name + ".json")
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def prepare(directory, label):
+        inventory = root / label
+        run("project", "prepare", directory, "--config", config, "--output", inventory)
+        entries = json.loads((inventory / "inventory.json").read_bytes())["entries"]
+        return inventory, {row["path"].removesuffix("Controller.cs"): row["review_id"] for row in entries}
+
+    def record(stage, examples, *flags):
+        bundles = root / stage
+        selection = {ids[name]: name for name in examples}
+        selected = ",".join(selection)
+        work = run("state", "work", "--project-run", project, "--claim", owner, "--review-ids", selected)
+        run("investigate", "review-bundles", source, "--inventory", inventory, "--review-ids", selected, "--output", bundles)
+        for request in (bundles / "requests").glob("*.json"):
+            results = []
+            for review in json.loads(request.read_bytes())["review_ids"]:
+                name = selection[review]
+                pending = name == "Pending"
+                results.append({"review_id": review, "decision": "needs_review" if pending else "not_issue",
+                                "confidence": "medium", "summary": "Fixture review of a local no-op.",
+                                "reason": "The fixture method has no external effect.",
+                                "checks": ["Confirm whether the fixture is used by an application."] if pending else [],
+                                "evidence": [{"path": f"{name}Controller.cs", "start_line": 3, "end_line": 6}]})
+            capture("investigate", "review-bundle-finalize", "--bundle", request,
+                    "--draft", save(stage + "-" + request.stem, {"results": results}), "--source-root", source,
+                    "--journal-dir", root / (stage + "-evidence"), "--output", bundles / "responses" / request.name)
+        return run("state", "record", "--project-run", project, "--claim", owner, "--run", bundles,
+                   "--work-package", save(stage + "-work", work), "--operation-key", stage, *flags)
+
+    for name in ("Stable", "Changed", "Pending", "Unreviewed"):
+        write(source, name)
+    config = save("config", {"repository_key": "fixture:continuous-delta", "stream": "review"})
+    inventory, ids = prepare(source, "base-inventory")
+    assert set(ids) == {"Stable", "Changed", "Pending", "Unreviewed"}, ids
+    project = inventory / "project-run.json"
+    draft = run("state", "plan-template", "--project-run", project, "--policy", "value", "--selection", "all")
+    draft["selected_review_ids"] = [ids["Stable"]]
+    draft["deferred_review_ids"] = {review: "Scheduled for Comprehensive." for name, review in ids.items() if name != "Stable"}
+    owner = save("owner", run("state", "claim", "--project-run", project, "--attempt-id", "delta-base",
+                              "--operation-key", "claim", "--expected-generation", "0"))
+    run("state", "plan", "--project-run", project, "--claim", owner, "--input", save("plan", draft), "--operation-key", "plan")
+    value = record("value", ["Stable"], "--continue-with", "comprehensive")
+    assert value["result"]["handoff"]["next_action"] == "continue_comprehensive"
+    broader = record("comprehensive", ["Changed", "Pending"])
+    close = save("base-close", run("state", "end", "--project-run", broader["project_run"], "--claim", owner,
+                                  "--status", "auto", "--operation-key", "close", "--prepare-fast", "true"))
+    frozen_close = close.read_bytes()
+    assert json.loads(frozen_close)["result"]["status"] == "incomplete"
+    original_export = capture("memory", "export", "--close-receipt", close)
+    assert {row["review_id"] for row in json.loads(original_export)["assessments"]} == {ids[n] for n in ("Stable", "Changed", "Pending")}
+    baseline_bytes = capture("memory", "review-delta", "--close-receipt", close)
+    baseline = save("baseline", json.loads(baseline_bytes))
+    unchanged = run("memory", "review-delta", "--project-run", project, "--baseline", baseline)
+    assert set(unchanged["review_ids_to_recheck"]) == {ids["Pending"], ids["Unreviewed"]}, unchanged["review_ids_to_recheck"]
+
+    head = root / "head"
+    shutil.copytree(source, head)
+    write(head, "Changed", "// A change to the reviewed file.\n")
+    write(head, "New")
+    head_inventory, current_ids = prepare(head, "head-inventory")
+    assert current_ids["Changed"] == ids["Changed"], current_ids
+    delta = run("memory", "review-delta", "--project-run", head_inventory / "project-run.json", "--baseline", baseline)
+    reviews = {row["review_id"]: row for row in delta["reviews"]}
+    assert set(delta["review_ids_to_recheck"]) == {current_ids[n] for n in ("Changed", "Pending", "Unreviewed", "New")}, reviews
+    assert reviews[current_ids["Stable"]]["disposition"] == "dependencies_unchanged"
+    assert "file_dependency_changed" in reviews[current_ids["Changed"]]["reasons"]
+    assert "baseline_pending" in reviews[current_ids["Pending"]]["reasons"]
+    assert "baseline_unassessed" in reviews[current_ids["Unreviewed"]]["reasons"]
+    assert "new_or_unmatched_review" in reviews[current_ids["New"]]["reasons"]
+
+    (head / "StableCaller.cs").write_text("class StableCaller { void Run(StableController c) { c.UpdateStable(0); } }\n", encoding="utf-8")
+    linked_inventory, _ = prepare(head, "linked-inventory")
+    linked = run("memory", "review-delta", "--project-run", linked_inventory / "project-run.json", "--baseline", baseline)
+    stable = next(row for row in linked["reviews"] if row["review_id"] == current_ids["Stable"])
+    assert "reference_dependency_changed" in stable["reasons"], stable
+    assert close.read_bytes() == frozen_close
+    assert capture("memory", "export", "--close-receipt", close) == original_export
+    assert capture("memory", "review-delta", "--close-receipt", close) == baseline_bytes
+
+    archive = root / "case.json"
+    run("memory", "case-export", "--project-run", project, "--output", archive)
+    restored_source = root / "restored"
+    shutil.copytree(source, restored_source)
+    env["APPSECTARIUM_STATE_HOME"] = str(root / "restored-state")
+    restored_inventory, _ = prepare(restored_source, "restored-inventory")
+    restored = restored_inventory / "project-run.json"
+    run("memory", "case-restore", "--project-run", restored, "--input", archive)
+    assert run("memory", "review-delta", "--project-run", restored, "--baseline", baseline) == unchanged
+    round_trip = root / "restored-case.json"
+    run("memory", "case-export", "--project-run", restored, "--output", round_trip)
+    assert round_trip.read_bytes() == archive.read_bytes()
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        check(Path(sys.argv[1]).resolve(), Path(directory))
+        scanner = Path(sys.argv[1]).resolve()
+        check(scanner, Path(directory))
+        check_delta(scanner, Path(directory) / "delta")

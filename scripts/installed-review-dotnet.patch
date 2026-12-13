@@ -734,10 +734,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2..1926649 100644
+index b0b70f2..c825a71 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,258 @@
+@@ -1,307 +1,262 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -993,6 +993,10 @@ index b0b70f2..1926649 100644
 +folder key. For a trusted extracted-source
 +configuration, use [staged source preparation](../../docs/standalone-source.md)
 +and keep its returned run. Use a stable `--repository-key` for linked repositories.
++
++For a subsequent revision of a retained review, use the
++[memory delta workflow](references/host-review.md#continue-triage-from-retained-memory).
++Schedule new and reopened work and keep applicable prior decisions with the run.
 +
 +When shared context is requested, pull the configured upstream first. Read
 +`review_state.findings` and any publications before selecting work. Treat synced
@@ -1477,7 +1481,7 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..bc33866 100644
+index b7ecadb..783dd70 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
 @@ -5,6 +5,22 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
@@ -1598,7 +1602,7 @@ index b7ecadb..bc33866 100644
 
  Save actionable Fast nominations beside the first-pass receipt. For each
  nomination, record its exact native `review_id` and `decision_id`, one deciding
-@@ -140,9 +187,30 @@ evidence fields, while `followup` is worker metadata.
+@@ -140,9 +187,34 @@ evidence fields, while `followup` is worker metadata.
 
  ## Continue Value into Comprehensive
 
@@ -1621,8 +1625,12 @@ index b7ecadb..bc33866 100644
 +
 +`continue_value` means the Value plan still has scheduled work. `continue_comprehensive`
 +means Comprehensive is active. Use the refreshed work package to checkpoint the
-+threat model, investigate and admit the next source checks, then close and enter
-+the requested Fast audit. Use a stable key for each admission. Use `state plan`
++threat model and investigate the next source checks. Use
++`completion.missing_or_conflicting_review_ids` from `state status` for the next
++batch. Carry current settled decisions forward. Reopen a pending decision when
++a source check can answer it. Record a batch, refresh status, and continue with
++the next funded batch before closing for Fast. Report any remaining IDs with
++the actual coverage limit. Use a stable key for each admission. Use `state plan`
 +with the current `--expected-plan-id` when explicitly widening an open plan
 +outside this automatic handoff.
 +
@@ -1632,7 +1640,7 @@ index b7ecadb..bc33866 100644
 
  ```sh
  (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
-@@ -156,7 +224,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+@@ -156,7 +228,6 @@ new, missing or changed deciding facts under the remaining allowance. The
  Comprehensive native plan selects all eligible IDs in that scope. For Changed
  or Impact, revise the open plan or claim a fresh attempt and build a
  Comprehensive plan on the same scoped inventory, keeping the change pass.
@@ -1640,11 +1648,33 @@ index b7ecadb..bc33866 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,22 +236,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +240,95 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
-+### Checkpoint the threat model
++## Continue triage from retained memory
++
++For a new revision of an ongoing review, keep the repository key, stream,
++deployment, and memory store. Save the baseline while the prior checkout is
++still available. Use the broadest applicable retained close, including a partial
++Comprehensive close. Keep the separate Fast receipt for later verdict changes on
++its audited IDs.
++
++```sh
++mehscan memory review-delta --close-receipt "$BASE_CLOSE" > "$RUN/review-baseline.json"
++mehscan memory review-delta --project-run "$PROJECT" \
++  --baseline "$RUN/review-baseline.json" > "$RUN/review-delta.json"
++```
++
++Use `review_ids_to_recheck` to schedule new, changed, previously unassessed and
++still-pending work. Intersect it with the current plan's selected IDs before
++building bundles. Carry `dependencies_unchanged` as prior evidence and report
++those decisions separately from new assessments. Check any later Fast verdict
++for the same ID against its evidence and keep unmatched history visible. A
++memory delta previews work using recorded dependencies. Admit current decisions
++through `state record`. Complete the change pass for Changed or Impact scope.
++
++## Checkpoint the threat model
 +
 +Use persistent memory and the active Comprehensive claim. Write a planned
 +revision before broader investigation, checkpoint decisions as the work
@@ -1721,7 +1751,7 @@ index b7ecadb..bc33866 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +316,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +342,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a

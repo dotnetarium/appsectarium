@@ -15,7 +15,7 @@ internal static partial class ReviewBundles
         Bind(cmd, $"""
             SELECT b.id,b.inventory_fingerprint,b.generation,b.native_attempt FROM assessment_batches b
             JOIN dependency_batches deps ON deps.batch_id=b.id {join}
-            WHERE b.snapshot_id=$p0 AND b.stream=$p1 AND {scope}=$p2 AND b.attempt_status='finished'
+            WHERE b.snapshot_id=$p0 AND b.stream=$p1 AND {scope}=$p2 AND b.attempt_status IN ('finished','incomplete')
             ORDER BY b.id
             """, snapshot.Id, stream, deployment ?? "");
         var batches = new JsonArray();
@@ -74,13 +74,13 @@ internal static partial class ReviewBundles
             Require(ids.Add(id) && ValidPublishedHash(id) && ValidPublishedHash(inventory) && generation is > 0 and <= long.MaxValue,
                 "Invalid or duplicate portable native batch");
             string[] decisionIds = Strings(entry, "decisions");
-            var match = histories[attempt].FirstOrDefault(p => Num(p.Attempt["generation"]) == generation && Str(p.Attempt["status"]) == "finished" &&
+            var match = histories[attempt].FirstOrDefault(p => Num(p.Attempt["generation"]) == generation && Str(p.Attempt["status"]) is ("finished" or "incomplete") &&
                 Str(p.Attempt["binding"]?["source_fingerprint"]) == source && Str(p.Attempt["binding"]?["inventory_input_fingerprint"]) == inventory &&
                 Str(p.Attempt["binding"]?["deployment"]) == deployment && decisionIds.All(Words(p.Attempt, "admissions").ToHashSet(StringComparer.Ordinal).Contains));
             Require(match.Attempt != null, "Portable native batch refers to a different review attempt");
             var records = decisionIds.Select(decision => match.Decisions[decision]!.AsObject()).OrderBy(record =>
                 LocalReviewState.Subject(record["identity"]!, record["assessment_context"], archive["deployment"]), StringComparer.Ordinal);
-            var admission = new JsonObject { ["generation"] = generation, ["attempt"] = attempt, ["status"] = "finished",
+            var admission = new JsonObject { ["generation"] = generation, ["attempt"] = attempt, ["status"] = Copy(match.Attempt!["status"]),
                 ["sharing"] = Copy(archive["sharing"]), ["deployment"] = Copy(archive["deployment"]), ["records"] = MapObjects(records.Select(r => r.DeepClone().AsObject())) };
             var bound = snapshot with { Inventory = inventory };
             Require(RetainedBatchId(bound, stream, admission) == id, "Portable native batch identity differs from its retained decisions");

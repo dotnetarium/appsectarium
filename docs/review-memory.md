@@ -14,16 +14,16 @@ For repeated scans of C# source, pass `--syntax-cache DIR` to `project prepare` 
 
 ## See what needs another look
 
-Save a baseline before changing the baseline checkout. Prepare the new inventory against the same repository, stream, deployment, and memory store.
+Save a baseline before changing the baseline checkout. Use the broadest applicable retained close, including a partial Comprehensive close. Keep a later Fast receipt for the verdicts it audited. Prepare the new inventory against the same repository, stream, deployment, and memory store.
 
 ```sh
 appsectarium memory review-delta --close-receipt ../base/close.json > ../review-baseline.json
 appsectarium memory review-delta --project-run ../head/project-run.json --baseline ../review-baseline.json
 ```
 
-Read `review_ids_to_recheck` to see which questions have different evidence, cited lines, dependent files, identifier references, or premises. Ambiguous bindings and pending judgments also require review. Unmatched prior reviews stay visible in `unmatched_baseline_reviews`. A `dependencies_unchanged` result describes the dependencies the review recorded. Confirm or update an answer through the regular review workflow. [Review and record results](review.md)
+Read `review_ids_to_recheck` to schedule new, unassessed, and pending questions, plus those with changes to evidence, cited lines, dependent files, identifier references, or premises. Ambiguous bindings also require review. Unmatched prior reviews stay visible in `unmatched_baseline_reviews`. A `dependencies_unchanged` result describes the dependencies the review recorded. It is prior evidence and adds no decision to the new generation. [Review and record results](review.md)
 
-New inventories store an evidence digest for each admitted mutation marker, including markers added after the language scan. Older inventories with no recorded signal still produce `native_signal_unavailable` on comparison. Keep those baselines intact. A new finished review establishes the new baseline. Pending decisions and limited marker pages still require a recheck.
+New inventories store an evidence digest for each admitted mutation marker, including markers added after the language scan. An exact snapshot-bound C# operation marker can locate a prior answer by its review ID and identical signal. The delta still checks the marker's recorded dependencies and premises. Older inventories with no recorded signal still require a recheck, as do pending decisions and limited marker pages. Keep historical baselines intact.
 
 JavaScript, TypeScript, and TSX direct arguments of a uniquely identified call can retain identity through their argument position. Duplicate calls and older baselines with different subject keys can require a recheck.
 
@@ -137,7 +137,7 @@ Restore into a fresh persistent project with the same repository identity, repos
 
 On the matching snapshot, `case-open` builds an inventory from archived source questions. Use its returned project run for subsequent work. Changed checkouts retain history and flag stale references for reassessment.
 
-New case exports include retained dependency observations for finished batches on the exported source snapshot. After restore, the original `review-delta` baseline file works with the restored store. The baseline file supplies the original review inventory and review premises, and the case supplies the retained comparison evidence. An older archive without those observations can still restore review history and threat models.
+New case exports include retained dependency observations for finished and partial batches on the exported source snapshot. After restore, the original `review-delta` baseline file works with the restored store. The baseline file supplies the original review inventory and review premises, and the case supplies the retained comparison evidence. An older archive without those observations can still restore review history and threat models.
 
 For reproducible quality comparisons, retain the pinned source, scanner version, inventory including `scan-cache.json`, case export, baseline, and review bundles together. Verify a restore into a fresh store by comparing the re-exported case and the same baseline comparison. To replay local receipt operations, also keep the original project run, close receipts, journal including manual admissions, and a consistent SQLite backup. Close active attempts before backing up. Protect these files as private review data. [Turso sharing](review-sharing-dotnet.md) publishes source assessments and their dependencies. It does not back up local attempts, working files, or complete case history.
 
