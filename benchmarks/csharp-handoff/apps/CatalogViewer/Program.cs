@@ -14,6 +14,6 @@ recorder.Lines.Clear(); new ProjectedController(sink).Run(new Card(text, "byline
 recorder.Lines.Clear(); new NestedController(sink).Run(new PageRequest(new Card(text, "byline"))); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "Nested", value = text, messages = recorder.Lines }));
 recorder.Lines.Clear(); new ExhaustiveController(sink).Run(text); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "Exhaustive", value = text, messages = recorder.Lines }));
 recorder.Lines.Clear(); new OutHelperController(sink).Run(text); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "OutHelper", value = text, messages = recorder.Lines }));
-recorder.Lines.Clear(); new TwoRoutesController(second, third).Run(text); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "TwoRoutes", value = text, messages = recorder.Lines }));
+recorder.Lines.Clear(); new TwoRoutesController(second, new ParallelSecond(sink)).Run(text); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "TwoRoutes", value = text, messages = recorder.Lines }));
 recorder.Lines.Clear(); new FourController(fourth).Run(text); Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { name = "Four", value = text, messages = recorder.Lines }));
 }

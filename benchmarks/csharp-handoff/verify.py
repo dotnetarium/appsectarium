@@ -77,6 +77,11 @@ def verify_inventory(scanner, app, root, scratch, cases, hops):
     ids = [entry["review_id"] for entry in inventory["entries"]]
     if sorted(ids) != sorted(members) or len(set(members)) != len(members):
         raise ValueError(f"{app} at {hops} hops changed review membership")
+    if app == "CatalogViewer":
+        two_routes = [group for group in listing["groups"]
+                      if group.get("input_location", {}).get("path") == "Routes/TwoRoutesController.cs"]
+        if len(two_routes) != 1 or len(two_routes[0]["review_ids"]) != 2:
+            raise ValueError(f"{app} at {hops} hops must group both TwoRoutes reviews together")
     print(f"{app} at {hops} hops matched {len(cases)} expected states and {len(ids)} grouped review IDs")
 
 
