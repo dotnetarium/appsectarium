@@ -734,10 +734,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2..a96ec76 100644
+index b0b70f2..3b6a19d 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,255 @@
+@@ -1,307 +1,254 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -959,22 +959,21 @@ index b0b70f2..a96ec76 100644
 +   Follow the [bundle workflow](references/review-workflow.md) for exact IDs and
 +   [source review](references/source-review.md) for original-source assignments
 +   and new questions.
-+4. **Close and report.** For upfront Comprehensive, do step 5 before sealing.
-+   Check outstanding native and named work for a deciding fact worth reading
-+   within the remaining allowance. Record the exact dispositions, including
-+   any missing facts. Validate and admit the results, then close the returned
-+   project run with its matching private claim. Render and preserve the receipt.
-+   Report findings, coverage limits, open work, and the derived verification
-+   status for that scope. Respect the host's available usage data and mark
-+   unavailable token or cost totals as unknown.
-+5. **Comprehensive, when requested.** Finish the scheduled Value-priority work
-+   first. When requested up front, widen the active plan and continue under the
-+   same claim. When widening a closed Value review, use the latest eligible
-+   receipt, including a Fast close on that Value plan. Keep the pinned source,
-+   applicable prior evidence, and remaining allowance. Use the
-+   [threat-model check](references/review-planning.md#threat-model-check) to expand
-+   coverage and [checkpoint the model](references/host-review.md#checkpoint-the-threat-model),
++4. **Comprehensive, when requested.** Check native status after recording the
++   scheduled Value work. When it reports `review_work_complete`, continue with
++   the next requested phase. Pending judgments and deferred IDs can remain
++   open. For upfront Comprehensive, widen the active plan under the same
++   claim. When widening a closed Value review, use the latest eligible receipt.
++   Keep the pinned source, prior evidence, and remaining allowance. Use the
++   [threat-model check](references/review-planning.md#threat-model-check) and
++   [checkpoint the model](references/host-review.md#checkpoint-the-threat-model),
 +   including runs with zero native IDs.
++5. **Close and report.** Check outstanding work for the next deciding fact
++   within the remaining allowance. Validate and admit the results, then close
++   the returned project run with its matching private claim. A finished attempt
++   can still have open verification. Save the receipt, scope limits, pending
++   checks, and coverage. Report available usage and leave unknown totals
++   unestimated.
 +6. **Audit, when requested.** Use the latest eligible receipt. Fast checks
 +   bounded proof gaps. Full independently audits every admitted decision in
 +   scope. Keep exact decision lineage and close the audit. Report an empty Fast
@@ -1474,18 +1473,23 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..01e7b09 100644
+index b7ecadb..a87bdc9 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
-@@ -5,6 +5,19 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
+@@ -5,6 +5,24 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
  Mehscan commands to pin the source, validate the evidence and save the work.
  For unattended automation, see the [review worker](../../../docs/review-worker.md).
 
 +## Follow the requested phases
 +
-+Choose the Value work that fits the available effort. When the user also requests
-+Comprehensive, finish that scheduled Value work and widen the open plan or
-+continue from its close receipt. Account for the wider coverage separately.
++Choose the Value work that fits the available effort. After admission, use
++`state status` to see whether the scheduled work is accounted for. If
++`completion.review_work_complete` is true, a pending verdict or a
++`complete_with_limits` status can carry forward into the next requested phase.
++Keep open verification and deferred IDs in the report.
++
++For upfront Comprehensive, widen the active plan when the scheduled Value work
++is accounted for. For a closed Value plan, continue from its eligible receipt.
 +When the user requests Fast after Comprehensive, screen the decisions from that
 +close receipt. Eligible admitted decisions can still be audited while other
 +Comprehensive work remains open. Keep first-pass gaps visible for continuation.
@@ -1497,7 +1501,7 @@ index b7ecadb..01e7b09 100644
  ## Prepare and authorize
 
  Keep the trusted CLI, private claims and run directory outside the target source.
-@@ -25,16 +38,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
+@@ -25,16 +43,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
  ```
 
  Use generation 0 for a new stream. Read the current generation for an existing
@@ -1526,7 +1530,7 @@ index b7ecadb..01e7b09 100644
  or unassessed work visible. [Review planning](review-planning.md) ·
  [Change-pass schema](../../../docs/review-worker.md#prepare-review-work)
 
-@@ -115,6 +134,11 @@ ones. This also works with an empty native bundle manifest.
+@@ -115,21 +139,29 @@ ones. This also works with an empty native bundle manifest.
 
  ## Close and report
 
@@ -1538,7 +1542,29 @@ index b7ecadb..01e7b09 100644
  ```sh
  mehscan state record --project-run "$PROJECT" --claim "$CLAIM" \
    --work-package "$RUN/work.json" --run "$RUN/bundles" \
-@@ -140,9 +164,26 @@ evidence fields, while `followup` is worker metadata.
+   --reviewer "$REVIEWER" --operation-key record-value-1 > "$RUN/record.json"
+ ADMITTED=$(jq -r '.project_run' "$RUN/record.json")
++mehscan state status --project-run "$ADMITTED"
+ mehscan state end --project-run "$ADMITTED" --claim "$CLAIM" \
+   --status finished --operation-key close-value-1 > "$RUN/close.json"
+ mehscan report --close-receipt "$RUN/close.json" --format markdown
+ ```
+
+ Set `REVIEWER` to the host model label when available. Use `--allow-partial true`
+-on `state record` for missing response files and `--status incomplete` for an
+-interrupted execution. A present response must account for all IDs in its bundle.
+-Use native status and the named-check list to report reviewed, pending, skipped
+-and deferred work. Check the close receipt's memory status before publishing.
++on `state record` for missing response files. A present response must account
++for all IDs in its bundle. Use `--status finished` when the scheduled work is
++accounted for, even if `verification_complete` is false. Use
++`--status incomplete` for an interrupted execution. When Comprehensive is
++next in the same generation, widen the plan before closing. Use native status
++and the named-check list to report reviewed, pending, skipped and deferred work. Check the close receipt's memory status before publishing.
+ Keep earlier close receipts and their frozen findings.
+
+ Save actionable Fast nominations beside the first-pass receipt. For each
+@@ -140,9 +172,26 @@ evidence fields, while `followup` is worker metadata.
 
  ## Continue Value into Comprehensive
 
@@ -1568,7 +1594,7 @@ index b7ecadb..01e7b09 100644
 
  ```sh
  (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
-@@ -156,7 +197,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+@@ -156,7 +205,6 @@ new, missing or changed deciding facts under the remaining allowance. The
  Comprehensive native plan selects all eligible IDs in that scope. For Changed
  or Impact, revise the open plan or claim a fresh attempt and build a
  Comprehensive plan on the same scoped inventory, keeping the change pass.
@@ -1576,7 +1602,7 @@ index b7ecadb..01e7b09 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,22 +209,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +217,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
@@ -1657,7 +1683,7 @@ index b7ecadb..01e7b09 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +289,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +297,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a

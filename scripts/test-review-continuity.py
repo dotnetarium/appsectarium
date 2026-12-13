@@ -99,6 +99,7 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     value_project = json.loads(original)["project_run"]
     value_status = run("state", "status", "--project-run", value_project)["completion"]
     assert value_status["review_work_complete"] and ids[1] in value_status["deferred_review_ids"]
+    assert value_status["status"] == "complete_with_limits" and not value_status["verification_complete"]
     export = capture("memory", "export", "--close-receipt", value)
     baseline = capture("memory", "review-delta", "--close-receipt", value)
     saved = {path: path.read_bytes() for path in (inventory / "inventory.json", inventory / "scan-cache.json",
