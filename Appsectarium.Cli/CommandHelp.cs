@@ -37,8 +37,8 @@ internal static partial class Program
         appsectarium state status|history --store DIR --stream NAME (--repository-key KEY | --inventory DIR)
         appsectarium state claim --project-run FILE --attempt-id ID --expected-generation N --operation-key KEY
         appsectarium state claim --close-receipt FILE [--policy comprehensive | --fast-review-ids ID,ID] --attempt-id ID --operation-key KEY
-        appsectarium state record --project-run FILE --run DIR --claim CLAIM_FILE --operation-key KEY
-        appsectarium state end --project-run ADMITTED_FILE --claim CLAIM_FILE --status finished|incomplete|cancelled --operation-key KEY
+        appsectarium state record --project-run FILE --run DIR --claim CLAIM_FILE --operation-key KEY [--continue-with comprehensive]
+        appsectarium state end --project-run ADMITTED_FILE --claim CLAIM_FILE --status auto|finished|incomplete|cancelled --operation-key KEY [--prepare-fast true]
         appsectarium state plan (--project-run FILE --claim FILE | --store DIR --stream NAME --inventory DIR --source-root ROOT --generation N --owner TOKEN)
                            --input DRAFT --operation-key KEY [--expected-plan-id ID] [--skill-root DIR] [--provider-contract FILE]
         appsectarium state work --project-run FILE --claim CLAIM [--review-ids ID,ID] [--resume-only true] [--assignment ID]

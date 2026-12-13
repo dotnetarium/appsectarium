@@ -203,6 +203,12 @@ internal static partial class ReviewBundles
                 provenance["evidence_update_ids"] = JsonStrings(Objects(payload["evidence_updates"]).Select(f => Str(f["fact_id"])!));
             }
             Require(!options.ContainsKey("--review-execution") || provenance["review_execution"] != null, "Execution receipt requires a tiered runtime");
+            if (options.TryGetValue("--continue-with", out var nextPolicy))
+            {
+                Require(project != null && claim != null && nextPolicy == "comprehensive",
+                    "Comprehensive handoff requires a project run and a private claim");
+                action["continue_with"] = nextPolicy;
+            }
             stage?.Seal(project!, Count("--generation"), report);
         }
         else
@@ -221,16 +227,22 @@ internal static partial class ReviewBundles
                 action["findings_sha256"] = Copy(admitted["findings_sha256"]);
             }
         }
+        if (command == "state-end" && Switch("--prepare-fast"))
+        {
+            Require(admitted != null && claim != null && Str(action["status"]) != "cancelled",
+                "Fast screening requires a review close with an admitted report and private claim");
+            action["prepare_fast"] = true;
+        }
         JsonObject result;
         string operation = Need("--operation-key");
         string? auditBuild = close == null ? null : EngineDigest();
-        bool finish = retention && Str(action["status"]) == "finished";
+        bool mayFinish = command == "state-end" && Str(action["status"]) is "finished" or "auto";
         Microsoft.Win32.SafeHandles.SafeFileHandle? knowledgeLock = null;
         try
         {
             if ((command == "state-record" || package != null) && !temporary)
                 knowledgeLock = LockKnowledgeStore(root!, cache!["identity_catalog"]!["repository"]!, ref memory);
-            else if (finish)
+            else if (retention && mayFinish)
             {
                 try
                 {
@@ -242,7 +254,7 @@ internal static partial class ReviewBundles
             void Validate(LocalReviewState state)
             {
                 if (close != null) state.CheckAuditBuild(key, close.Generation, close.Parent, auditBuild!);
-                else if (command == "state-end" && Str(action["status"]) == "finished")
+                else if (mayFinish && state.EndStatus(key, Str(action["status"])!) == "finished")
                 {
                     state.CheckCloseModel(key, knowledgeLock == null ? null : memory, cache);
                     WorkKnowledge? selection = null;
@@ -289,6 +301,12 @@ internal static partial class ReviewBundles
         {
             result["project_run"] = ChangedPaths.Resolve(Path.GetFullPath(projectPath!));
             result["admitted_report"] = Copy(admitted);
+            if (Flag(action["prepare_fast"]))
+            {
+                var report = ClosedReport.ReadReceipt((Str(result["project_run"])!, Str(admitted["findings_sha256"])!, Count("--generation")), true);
+                result["fast_screen"] = Journal(store, key, false, through: Num(result["sequence"]),
+                    project: state => state.FastScreen(key, report));
+            }
         }
         return result;
     }

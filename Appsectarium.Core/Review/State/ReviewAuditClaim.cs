@@ -64,11 +64,8 @@ internal static partial class ReviewBundles
                 Require(fastReviewIds.Length > 0 && fastReviewIds.Distinct(StringComparer.Ordinal).Count() == fastReviewIds.Length &&
                     fastReviewIds.All(selected.Contains), "Fast audit IDs must be distinct and selected in the parent plan");
                 foreach (string review in fastReviewIds)
-                {
-                    var subject = Subject(prior.Binding["subjects"]![review]!, prior.Binding["assessment_context"], prior.Binding["deployment"]);
-                    Require(stream.Heads.TryGetValue(subject, out var heads) && heads.Count == 1 && prior.Admissions.Contains(heads.Single()),
+                    Require(FastHead(stream, prior, review) != null,
                         "Fast nominations require current decisions admitted by the parent generation");
-                }
             }
             if (cmd["continuation_policy"] == null) return plan;
 
@@ -90,11 +87,50 @@ internal static partial class ReviewBundles
                 plan["runtime"] = runtime = original.DeepClone().AsObject();
             }
             if (runtime != null) runtime["policy"] = "comprehensive";
-            plan["policy"] = "comprehensive";
+            return ComprehensiveExtension(prior, plan);
+        }
+
+        private static string? FastHead(StreamState stream, Attempt attempt, string review)
+        {
+            var subject = Subject(attempt.Binding["subjects"]![review]!, attempt.Binding["assessment_context"], attempt.Binding["deployment"]);
+            if (!stream.Heads.TryGetValue(subject, out var heads) || heads.Count != 1) return null;
+            string head = heads.Single();
+            return attempt.Admissions.Contains(head) ? head : null;
+        }
+
+        internal JsonObject FastScreen(string key, JsonObject report)
+        {
+            var stream = streams[key];
+            var attempt = stream.Current;
+            var plan = attempt.Plans.LastOrDefault()?["plan"];
+            var selected = plan == null ? [] : Words(plan, "selected_review_ids").ToHashSet(StringComparer.Ordinal);
+            var eligible = new JsonArray();
+            var blocked = new JsonArray();
+            foreach (var row in Objects(report["decision_records"]))
+            {
+                var response = row["response"]!;
+                string review = String(response, "review_id"), decision = String(row, "decision_id");
+                string? reason = !selected.Contains(review) ? "outside_parent_plan" : plan?["runtime"] != null ? "runtime_bound" :
+                    FastHead(stream, attempt, review) != decision ? "decision_is_not_the_sole_current_head" : null;
+                var entry = new JsonObject { ["review_id"] = review, ["decision_id"] = decision, ["verdict"] = Copy(response["decision"]) };
+                if (Str(response["decision"]) == "needs_review")
+                {
+                    entry["checks"] = Copy(response["checks"]) ?? new JsonArray();
+                    entry["blockers"] = Copy(response["investigation"]?["blockers"]) ?? new JsonArray();
+                }
+                if (reason != null) entry["reason"] = reason;
+                (reason == null ? eligible : blocked).Add((JsonNode)entry);
+            }
+            return new() { ["eligible"] = eligible, ["blocked"] = blocked };
+        }
+
+        private static JsonObject ComprehensiveExtension(Attempt prior, JsonNode plan)
+        {
             var excluded = prior.Binding["comprehensive_exclusions"] as JsonObject;
             // The plan hash uses the declared field order, including optional exclusions.
             var extended = Pick(plan, "schema_version", "inventory_input_fingerprint", "policy");
-            if (runtime != null) extended["runtime"] = Copy(runtime);
+            extended["policy"] = "comprehensive";
+            if (plan["runtime"] is {} runtime) extended["runtime"] = Copy(runtime);
             extended["selected_review_ids"] = JsonStrings(Object(prior.Binding, "subjects").Select(p => p.Key).Where(id => excluded?.ContainsKey(id) != true).Order(ChangedSnapshot.PathOrder));
             extended["deferred_review_ids"] = new JsonObject();
             if (excluded != null) extended["excluded_review_ids"] = Copy(excluded);
