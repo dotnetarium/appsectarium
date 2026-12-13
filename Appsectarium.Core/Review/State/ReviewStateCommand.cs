@@ -301,6 +301,12 @@ internal static partial class ReviewBundles
         {
             result["project_run"] = ChangedPaths.Resolve(Path.GetFullPath(projectPath!));
             result["admitted_report"] = Copy(admitted);
+            if (Flag(action["prepare_fast"]))
+            {
+                var report = ClosedReport.ReadReceipt((Str(result["project_run"])!, Str(admitted["findings_sha256"])!, Count("--generation")), true);
+                result["fast_screen"] = Journal(store, key, false, through: Num(result["sequence"]),
+                    project: state => state.FastScreen(key, report));
+            }
         }
         return result;
     }

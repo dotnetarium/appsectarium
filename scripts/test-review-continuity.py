@@ -42,7 +42,7 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     config = save("config", {"repository_key": "fixture:handoffs", "stream": "main"})
     run("project", "prepare", source, "--config", config, "--output", inventory)
 
-    def record(name, policy, project_run, claim, planned, selected, *options, retry=False):
+    def record(name, policy, project_run, claim, planned, selected, *options, retry=False, keep_conflict=False):
         reviewer = "continuity-fixture"
         work = run("state", "work", "--project-run", project_run, "--claim", claim,
                    "--review-ids", ",".join(selected))
@@ -55,9 +55,12 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
         assert manifest["review_count"] == len(selected)
         for request in (output / "requests").glob("*.json"):
             ids = json.loads(request.read_text(encoding="utf-8"))["review_ids"]
+            summary = "The fixture leaves the logging provider unspecified."
+            if keep_conflict:
+                summary = "The logging provider binding is still unknown after the second inspection."
             draft = save(name + "-" + request.stem, {"results": [
                 {"review_id": review_id, "decision": "needs_review", "confidence": "medium",
-                 "summary": "The fixture leaves the logging provider unspecified.",
+                 "summary": summary,
                  "reason": "The call uses an injected logging interface.",
                  "checks": ["Confirm the registered provider's handling of the message."],
                  "evidence": [{"path": "Report.cs", "start_line": 3, "end_line": 3}]}
@@ -67,10 +70,12 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
                     "--source-root", source, "--journal-dir", root / (name + "-citations"),
                     "--output", output / "responses" / request.name)
 
-        admission = ["--reviewer", reviewer, "--work-package", save(name + "-work", work)]
+        admission = ["--reviewer", reviewer]
+        if not keep_conflict:
+            admission += ["--work-package", save(name + "-work", work)]
         if selected != planned:
             admission += ["--allow-partial", "true"]
-        if any(payload["expected_parents"].values()):
+        if not keep_conflict and any(payload["expected_parents"].values()):
             report = run("report", "--run", output, "--source-root", source, "--reviewer", reviewer)
             supersessions = []
             for row in report["decision_records"]:
@@ -130,6 +135,8 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     comprehensive = json.loads(more.read_bytes())
     assert comprehensive["result"]["status"] == "incomplete"
     assert comprehensive["result"]["next_action"] == "screen_fast"
+    assert [row["review_id"] for row in comprehensive["fast_screen"]["eligible"]] == ids[1:]
+    assert comprehensive["fast_screen"]["blocked"] == []
     broader_status = run("state", "status", "--project-run", comprehensive["project_run"])["completion"]
     assert broader_status["missing_or_conflicting_review_ids"] == ids[:1]
     audit = run("state", "claim", "--close-receipt", more, "--fast-review-ids", ids[1],
@@ -174,6 +181,12 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     assert work["planned_review_ids"] == all_ids
     status = run("state", "status", "--project-run", inline["project_run"])["completion"]
     assert status["pending_review_ids"] == all_ids[:1] and status["missing_or_conflicting_review_ids"] == all_ids[1:]
+    conflict = record("inline-conflict", "comprehensive", inline["project_run"], inline_owner,
+                      all_ids, all_ids, keep_conflict=True)
+    screened = json.loads(close("inline", conflict, inline_owner, "--prepare-fast", "true").read_bytes())["fast_screen"]
+    assert [row["review_id"] for row in screened["eligible"]] == all_ids[1:]
+    assert [row["review_id"] for row in screened["blocked"]] == all_ids[:1]
+    assert screened["blocked"][0]["reason"] == "decision_is_not_the_sole_current_head"
 
 
 if __name__ == "__main__":
