@@ -113,6 +113,11 @@ internal static partial class ReviewBundles
                 string? reason = !selected.Contains(review) ? "outside_parent_plan" : plan?["runtime"] != null ? "runtime_bound" :
                     FastHead(stream, attempt, review) != decision ? "decision_is_not_the_sole_current_head" : null;
                 var entry = new JsonObject { ["review_id"] = review, ["decision_id"] = decision, ["verdict"] = Copy(response["decision"]) };
+                if (Str(response["decision"]) == "needs_review")
+                {
+                    entry["checks"] = Copy(response["checks"]) ?? new JsonArray();
+                    entry["blockers"] = Copy(response["investigation"]?["blockers"]) ?? new JsonArray();
+                }
                 if (reason != null) entry["reason"] = reason;
                 (reason == null ? eligible : blocked).Add((JsonNode)entry);
             }

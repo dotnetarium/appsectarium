@@ -43,7 +43,11 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     config = save("config", {"repository_key": "fixture:handoffs", "stream": "main"})
     run("project", "prepare", source, "--config", config, "--output", inventory)
 
-    def record(name, policy, project_run, claim, planned, selected, *options, retry=False, keep_conflict=False):
+    pending_check = "Confirm the registered provider's handling of the message."
+    deployment_blocker = "The deployment's registered logging provider is unavailable."
+
+    def record(name, policy, project_run, claim, planned, selected, *options, retry=False,
+               keep_conflict=False, blocker=None, resolved=False):
         reviewer = "continuity-fixture"
         work = run("state", "work", "--project-run", project_run, "--claim", claim,
                    "--review-ids", ",".join(selected))
@@ -59,14 +63,18 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
             summary = "The fixture leaves the logging provider unspecified."
             if keep_conflict:
                 summary = "The logging provider binding is still unknown after the second inspection."
-            draft = save(name + "-" + request.stem, {"results": [
-                {"review_id": review_id, "decision": "needs_review", "confidence": "medium",
-                 "summary": summary,
-                 "reason": "The call uses an injected logging interface.",
-                 "checks": ["Confirm the registered provider's handling of the message."],
-                 "evidence": [{"path": "Report.cs", "start_line": 3, "end_line": 3}]}
-                for review_id in ids
-            ]})
+            rows = []
+            for review_id in ids:
+                row = {"review_id": review_id, "decision": "not_issue" if resolved else "needs_review",
+                       "confidence": "medium", "summary": "The test resolved this review." if resolved else summary,
+                       "reason": "The call uses an injected logging interface.",
+                       "evidence": [{"path": "Report.cs", "start_line": 3, "end_line": 3}]}
+                if not resolved:
+                    row["checks"] = [pending_check]
+                if blocker:
+                    row["blockers"] = [blocker]
+                rows.append(row)
+            draft = save(name + "-" + request.stem, {"results": rows})
             capture("investigate", "review-bundle-finalize", "--bundle", request, "--draft", draft,
                     "--source-root", source, "--journal-dir", root / (name + "-citations"),
                     "--output", output / "responses" / request.name)
@@ -137,21 +145,26 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     assert comprehensive["result"]["status"] == "incomplete"
     assert comprehensive["result"]["next_action"] == "screen_fast"
     assert [row["review_id"] for row in comprehensive["fast_screen"]["eligible"]] == ids[1:]
+    assert comprehensive["fast_screen"]["eligible"][0]["checks"] == [pending_check]
+    assert comprehensive["fast_screen"]["eligible"][0]["blockers"] == []
     assert comprehensive["fast_screen"]["blocked"] == []
     broader_status = run("state", "status", "--project-run", comprehensive["project_run"])["completion"]
     assert broader_status["missing_or_conflicting_review_ids"] == ids[:1]
     audit = run("state", "claim", "--close-receipt", more, "--fast-review-ids", ids[1],
                 "--attempt-id", "audit", "--operation-key", "claim-fast")
     audit_owner = save("audit", audit)
-    fast = close("fast", record("fast", "comprehensive", comprehensive["project_run"], audit_owner, ids[1:], ids[1:]),
+    fast = close("fast", record("fast", "comprehensive", comprehensive["project_run"], audit_owner, ids[1:], ids[1:],
+                                resolved=True),
                  audit_owner)
     audited = json.loads(fast.read_bytes())
     assert audited["result"]["fast_review_ids"] == ids[1:]
     report = run("report", "--close-receipt", more)
     assert [row["response"]["review_id"] for row in report["decision_records"]] == ids[1:]
+    assert report["decision_records"][0]["response"]["decision"] == "needs_review"
+    assert run("report", "--close-receipt", fast)["decision_records"][0]["response"]["decision"] == "not_issue"
     status = run("state", "status", "--project-run", audited["project_run"])["completion"]
     assert status["audit_mode"] == "fast" and status["review_work_complete"]
-    assert not status["verification_complete"]
+    assert not status["pending_review_ids"] and status["verification_complete"]
     assert value.read_bytes() == original
     assert export == capture("memory", "export", "--close-receipt", value)
     assert baseline == capture("memory", "review-delta", "--close-receipt", value)
@@ -183,11 +196,13 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     status = run("state", "status", "--project-run", inline["project_run"])["completion"]
     assert status["pending_review_ids"] == all_ids[:1] and status["missing_or_conflicting_review_ids"] == all_ids[1:]
     conflict = record("inline-conflict", "comprehensive", inline["project_run"], inline_owner,
-                      all_ids, all_ids, keep_conflict=True)
+                      all_ids, all_ids, keep_conflict=True, blocker=deployment_blocker)
     screened = json.loads(close("inline", conflict, inline_owner, "--prepare-fast", "true").read_bytes())["fast_screen"]
     assert [row["review_id"] for row in screened["eligible"]] == all_ids[1:]
     assert [row["review_id"] for row in screened["blocked"]] == all_ids[:1]
     assert screened["blocked"][0]["reason"] == "decision_is_not_the_sole_current_head"
+    for row in screened["eligible"] + screened["blocked"]:
+        assert row["checks"] == [pending_check] and row["blockers"] == [deployment_blocker]
 
 
 def check_delta(scanner, root):
