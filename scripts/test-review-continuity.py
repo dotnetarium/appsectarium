@@ -282,8 +282,11 @@ def check_delta(scanner, root):
     assert "baseline_unassessed" in reviews[current_ids["Unreviewed"]]["reasons"]
     assert "new_or_unmatched_review" in reviews[current_ids["New"]]["reasons"]
 
-    (head / "StableCaller.cs").write_text("class StableCaller { void Run(StableController c) { c.UpdateStable(0); } }\n", encoding="utf-8")
-    linked_inventory, _ = prepare(head, "linked-inventory")
+    linked_source = root / "linked"
+    shutil.copytree(head, linked_source)
+    (linked_source / "StableCaller.cs").write_text(
+        "class StableCaller { void Run(StableController c) { c.UpdateStable(0); } }\n", encoding="utf-8")
+    linked_inventory, _ = prepare(linked_source, "linked-inventory")
     linked = run("memory", "review-delta", "--project-run", linked_inventory / "project-run.json", "--baseline", baseline)
     stable = next(row for row in linked["reviews"] if row["review_id"] == current_ids["Stable"])
     assert "reference_dependency_changed" in stable["reasons"], stable
@@ -303,6 +306,18 @@ def check_delta(scanner, root):
     round_trip = root / "restored-case.json"
     run("memory", "case-export", "--project-run", restored, "--output", round_trip)
     assert round_trip.read_bytes() == archive.read_bytes()
+
+    head_project = head_inventory / "project-run.json"
+    queue = delta["review_ids_to_recheck"]
+    next_owner = save("next-owner", run("state", "claim", "--project-run", head_project, "--attempt-id", "delta-head",
+                                        "--expected-generation", "1", "--operation-key", "claim-head"))
+    next_plan = run("state", "plan-template", "--project-run", head_project, "--policy", "value", "--selection", "all")
+    next_plan["selected_review_ids"] = queue
+    next_plan["deferred_review_ids"] = {current_ids["Stable"]: "Retained evidence and premises unchanged."}
+    run("state", "plan", "--project-run", head_project, "--claim", next_owner,
+        "--input", save("next-plan", next_plan), "--operation-key", "plan-head")
+    work = run("state", "work", "--project-run", head_project, "--claim", next_owner)
+    assert work["payload"]["review_ids"] == queue
 
 
 if __name__ == "__main__":
