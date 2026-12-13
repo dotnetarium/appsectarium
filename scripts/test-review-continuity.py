@@ -42,7 +42,7 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     config = save("config", {"repository_key": "fixture:handoffs", "stream": "main"})
     run("project", "prepare", source, "--config", config, "--output", inventory)
 
-    def close(name, policy, project_run, claim, planned, selected, status="finished"):
+    def record(name, policy, project_run, claim, planned, selected, *options, retry=False):
         reviewer = "continuity-fixture"
         work = run("state", "work", "--project-run", project_run, "--claim", claim,
                    "--review-ids", ",".join(selected))
@@ -80,10 +80,17 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
                                           "reason": "Rechecked the nominated fixture decision."})
             if supersessions:
                 admission += ["--supersessions", save(name + "-supersessions", supersessions)]
-        record = run("state", "record", "--project-run", project_run, "--claim", claim, "--run", output,
-                     "--operation-key", "record-" + name, *admission)
-        return save(name + "-close", run("state", "end", "--project-run", record["project_run"],
-                                        "--claim", claim, "--status", status, "--operation-key", "end-" + name))
+        command = ("state", "record", "--project-run", project_run, "--claim", claim, "--run", output,
+                   "--operation-key", "record-" + name, *admission, *options)
+        result = run(*command)
+        if retry:
+            replay = run(*command)
+            assert replay["replayed"] and replay["result"] == result["result"], replay
+        return result
+
+    def close(name, admission, claim, *options):
+        return save(name + "-close", run("state", "end", "--project-run", admission["project_run"],
+                                        "--claim", claim, "--status", "auto", "--operation-key", "end-" + name, *options))
 
     plan = run("state", "plan-template", "--project-run", project, "--policy", "value", "--selection", "all")
     assert "runtime" not in plan, plan
@@ -95,9 +102,11 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
                               "--expected-generation", "0", "--operation-key", "claim-value"))
     run("state", "plan", "--project-run", project, "--claim", owner, "--input", save("plan", plan),
         "--operation-key", "value-plan")
-    value = close("value", "value", project, owner, ids[:1], ids[:1])
+    value = close("value", record("value", "value", project, owner, ids[:1], ids[:1]), owner)
     original = value.read_bytes()
-    value_project = json.loads(original)["project_run"]
+    value_receipt = json.loads(original)
+    assert value_receipt["result"]["status"] == "finished"
+    value_project = value_receipt["project_run"]
     value_status = run("state", "status", "--project-run", value_project)["completion"]
     assert value_status["review_work_complete"] and ids[1] in value_status["deferred_review_ids"]
     assert value_status["status"] == "complete_with_limits" and not value_status["verification_complete"]
@@ -115,15 +124,19 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     assert all(row["disposition"] == "recheck" for row in delta["reviews"])
     follow = run("state", "claim", "--close-receipt", value, "--policy", "comprehensive",
                  "--attempt-id", "continuation", "--operation-key", "continue")
-    more = close("comprehensive", "comprehensive", value_project, save("extend", follow), ids, ids[1:],
-                 status="incomplete")
+    extension = save("extend", follow)
+    more = close("comprehensive", record("comprehensive", "comprehensive", value_project, extension, ids, ids[1:]),
+                 extension, "--prepare-fast", "true")
     comprehensive = json.loads(more.read_bytes())
     assert comprehensive["result"]["status"] == "incomplete"
+    assert comprehensive["result"]["next_action"] == "screen_fast"
     broader_status = run("state", "status", "--project-run", comprehensive["project_run"])["completion"]
     assert broader_status["missing_or_conflicting_review_ids"] == ids[:1]
     audit = run("state", "claim", "--close-receipt", more, "--fast-review-ids", ids[1],
                 "--attempt-id", "audit", "--operation-key", "claim-fast")
-    fast = close("fast", "comprehensive", comprehensive["project_run"], save("audit", audit), ids[1:], ids[1:])
+    audit_owner = save("audit", audit)
+    fast = close("fast", record("fast", "comprehensive", comprehensive["project_run"], audit_owner, ids[1:], ids[1:]),
+                 audit_owner)
     audited = json.loads(fast.read_bytes())
     assert audited["result"]["fast_review_ids"] == ids[1:]
     report = run("report", "--close-receipt", more)
@@ -134,6 +147,33 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     assert value.read_bytes() == original
     assert export == capture("memory", "export", "--close-receipt", value)
     assert baseline == capture("memory", "review-delta", "--close-receipt", value)
+
+    inline_config = save("inline-config", {"repository_key": "fixture:handoffs-inline", "stream": "inline"})
+    inline_inventory = root / "inline-inventory"
+    run("project", "prepare", source, "--config", inline_config, "--output", inline_inventory)
+    inventory = inline_inventory
+    inline_project = inventory / "project-run.json"
+    inline_plan = run("state", "plan-template", "--project-run", inline_project, "--policy", "value", "--selection", "all")
+    all_ids = inline_plan["selected_review_ids"][:]
+    inline_plan["deferred_review_ids"][inline_plan["selected_review_ids"].pop()] = "Scheduled for Comprehensive."
+    inline_owner = save("inline-owner", run("state", "claim", "--project-run", inline_project,
+                         "--attempt-id", "inline", "--expected-generation", "0", "--operation-key", "claim-inline"))
+    initial = run("state", "plan", "--project-run", inline_project, "--claim", inline_owner,
+                  "--input", save("inline-plan", inline_plan), "--operation-key", "plan-inline")
+    partial = record("inline-partial", "value", inline_project, inline_owner, all_ids[:1], [],
+                     "--continue-with", "comprehensive")
+    assert partial["result"]["handoff"]["next_action"] == "continue_value"
+    inline = record("inline-value", "value", inline_project, inline_owner, all_ids[:1], all_ids[:1],
+                    "--continue-with", "comprehensive", retry=True)
+    handoff = inline["result"]["handoff"]
+    assert handoff["value_plan_id"] == initial["result"]["plan_id"]
+    assert handoff["value_status"] == "complete_with_limits" and handoff["next_action"] == "continue_comprehensive"
+    work = run("state", "work", "--project-run", inline["project_run"], "--claim", inline_owner)["payload"]
+    assert work["generation"] == inline["result"]["generation"] == 1
+    assert work["plan_id"] == handoff["comprehensive_plan_id"] and work["policy"] == "comprehensive"
+    assert work["planned_review_ids"] == all_ids
+    status = run("state", "status", "--project-run", inline["project_run"])["completion"]
+    assert status["pending_review_ids"] == all_ids[:1] and status["missing_or_conflicting_review_ids"] == all_ids[1:]
 
 
 if __name__ == "__main__":

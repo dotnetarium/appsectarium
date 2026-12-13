@@ -734,10 +734,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2..966d41b 100644
+index b0b70f2..95ea5b9 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,254 @@
+@@ -1,307 +1,257 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -959,20 +959,23 @@ index b0b70f2..966d41b 100644
 +   Follow the [bundle workflow](references/review-workflow.md) for exact IDs and
 +   [source review](references/source-review.md) for original-source assignments
 +   and new questions.
-+4. **Comprehensive, when requested.** Check native status after recording the
-+   scheduled Value work. When it reports `review_work_complete`, continue with
-+   the next requested phase. Pending judgments and deferred IDs can remain
-+   open. For upfront Comprehensive, widen the active plan under the same
-+   claim. When widening a closed Value review, use the latest eligible receipt.
++4. **Comprehensive, when requested.** For upfront Comprehensive, record the
++   Value batches with `state record --continue-with comprehensive`. The last
++   scheduled Value admission opens Comprehensive under the same claim. Follow
++   its `result.handoff.next_action` and refresh `state work`. Pending judgments
++   and deferred IDs can remain open. When widening a closed Value review, use
++   the latest eligible receipt.
 +   Keep the pinned source, prior evidence, and remaining allowance. Use the
 +   [threat-model check](references/review-planning.md#threat-model-check) and
 +   [checkpoint the model](references/host-review.md#checkpoint-the-threat-model),
 +   including runs with zero native IDs.
 +5. **Close and report.** Check outstanding work for the next deciding fact
 +   within the remaining allowance. Validate and admit the results, then close
-+   the returned project run with its matching private claim. A finished attempt
-+   can still have open verification. Save the receipt, scope limits, pending
-+   checks, and coverage. Report available usage and leave unknown totals
++   the returned project run with its matching private claim and `--status auto`.
++   A finished attempt can still have open verification. When Fast was requested
++   after this phase, include `--prepare-fast true` and act on `screen_fast` from
++   the close receipt. Save the receipt, scope limits, pending checks, and
++   coverage. Report available usage and leave unknown totals
 +   unestimated.
 +6. **Audit, when requested.** Use the latest eligible receipt. Fast checks
 +   bounded proof gaps. Full independently audits every admitted decision in
@@ -1196,9 +1199,9 @@ index b0b70f2..966d41b 100644
 +verification status for the overall result.
 +
 +Report first-pass findings, pending facts, coverage limits and usage before
-+proposing follow-up. A shared repair point can help summarize several findings.
-+If you report proposed groups, retain each member's review ID and conditions and
-+count proposed groups separately from adjudicated issues. Use the
++proposing follow-up. Record evidenced repair groups alongside the close receipt,
++including each member's review ID and conditions. Give the group count separately
++from adjudicated issues. Use the
  [repair/applicability contract](references/runtime-review.md#repair-point-applicability-and-impact)
 -defines the first-pass annotations and preserves conditional library findings.
 -Use the exact claim nominations and limits in [Fast selection](references/second-pass-review.md#automatic-fast-selection).
@@ -1473,26 +1476,24 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..01c0ab6 100644
+index b7ecadb..6c8ce2a 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
-@@ -5,6 +5,24 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
+@@ -5,6 +5,22 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
  Mehscan commands to pin the source, validate the evidence and save the work.
  For unattended automation, see the [review worker](../../../docs/review-worker.md).
 
 +## Follow the requested phases
 +
-+Choose the Value work that fits the available effort. After admission, use
-+`state status` to see whether the scheduled work is accounted for. If
-+`completion.review_work_complete` is true, a pending verdict or a
-+`complete_with_limits` status can carry forward into the next requested phase.
++For upfront Comprehensive, use [the Value admission with the handoff flag](#continue-value-into-comprehensive)
++from the first batch. The last scheduled Value admission opens Comprehensive
++under the same claim. For a closed Value plan, continue from its eligible receipt.
 +Keep open verification and deferred IDs in the report.
 +
-+For upfront Comprehensive, widen the active plan when the scheduled Value work
-+is accounted for. For a closed Value plan, continue from its eligible receipt.
-+When the user requests Fast after Comprehensive, screen the decisions from that
-+close receipt. Eligible admitted decisions can still be audited while other
-+Comprehensive work remains open. Keep first-pass gaps visible for continuation.
++When Fast is requested, use [the close with the screening flag](#close-and-report)
++after the phase it audits. Screen the decisions from that receipt, including
++eligible admitted decisions from a partial Comprehensive. Keep first-pass gaps
++visible for continuation.
 +
 +Keep the receipts and report the phase reached. If execution stops early, name
 +the blocker or limit and the remaining work. Distinguish a Fast queue you
@@ -1501,7 +1502,7 @@ index b7ecadb..01c0ab6 100644
  ## Prepare and authorize
 
  Keep the trusted CLI, private claims and run directory outside the target source.
-@@ -13,6 +31,10 @@ review inventory. Build Changed or Impact inventories with their original
+@@ -13,6 +29,10 @@ review inventory. Build Changed or Impact inventories with their original
  comparison and scope. [Staged source](../../../docs/standalone-source.md) ·
  [Changed review](changed-review.md)
 
@@ -1512,7 +1513,7 @@ index b7ecadb..01c0ab6 100644
  ```sh
  mehscan project bind --source-root "$ROOT" --inventory "$INVENTORY" --stream "$STREAM"
  PROJECT="$INVENTORY/project-run.json"
-@@ -21,21 +43,27 @@ mehscan state status --project-run "$PROJECT"
+@@ -21,21 +41,27 @@ mehscan state status --project-run "$PROJECT"
    --expected-generation "$GENERATION" --attempt-id value-1 \
    --operation-key claim-value-1 > "$PRIVATE/claim.json")
  mehscan state plan-template --project-run "$PROJECT" --policy value \
@@ -1548,7 +1549,7 @@ index b7ecadb..01c0ab6 100644
  [Change-pass schema](../../../docs/review-worker.md#prepare-review-work)
 
  Save a short list of selected source checks with stable IDs, owner ranges,
-@@ -115,21 +143,29 @@ ones. This also works with an empty native bundle manifest.
+@@ -115,22 +141,38 @@ ones. This also works with an empty native bundle manifest.
 
  ## Close and report
 
@@ -1562,51 +1563,62 @@ index b7ecadb..01c0ab6 100644
    --work-package "$RUN/work.json" --run "$RUN/bundles" \
    --reviewer "$REVIEWER" --operation-key record-value-1 > "$RUN/record.json"
  ADMITTED=$(jq -r '.project_run' "$RUN/record.json")
-+mehscan state status --project-run "$ADMITTED"
  mehscan state end --project-run "$ADMITTED" --claim "$CLAIM" \
-   --status finished --operation-key close-value-1 > "$RUN/close.json"
+-  --status finished --operation-key close-value-1 > "$RUN/close.json"
++  --status auto --operation-key close-value-1 > "$RUN/close.json"
  mehscan report --close-receipt "$RUN/close.json" --format markdown
  ```
 
  Set `REVIEWER` to the host model label when available. Use `--allow-partial true`
 -on `state record` for missing response files and `--status incomplete` for an
 -interrupted execution. A present response must account for all IDs in its bundle.
--Use native status and the named-check list to report reviewed, pending, skipped
--and deferred work. Check the close receipt's memory status before publishing.
 +on `state record` for missing response files. A present response must account
-+for all IDs in its bundle. Use `--status finished` when the scheduled work is
-+accounted for, even if `verification_complete` is false. Use
-+`--status incomplete` for an interrupted execution. When Comprehensive is
-+next in the same generation, widen the plan before closing. Use native status
-+and the named-check list to report reviewed, pending, skipped and deferred work. Check the close receipt's memory status before publishing.
- Keep earlier close receipts and their frozen findings.
++for all IDs in its bundle. `--status auto` uses native work completion and the
++saved model checkpoint. Verification may still be open after a finished close.
+ Use native status and the named-check list to report reviewed, pending, skipped
+ and deferred work. Check the close receipt's memory status before publishing.
+-Keep earlier close receipts and their frozen findings.
++Keep earlier close receipts and their frozen findings. Save evidenced repair
++families in `finding-groups.json` beside the receipt. Include the shared failed
++control, cited repair point, and each member's review ID, decision ID and
++applicability conditions. Keep unresolved decisions open and leave unsupported
++repair links ungrouped. Record an empty `groups` array when no group is supported.
++
++When Fast is already requested after this phase, add `--prepare-fast true` to
++`state end`. `result.next_action` is `screen_fast` on either a finished or partial
++close. Screen that receipt before writing the final report for the sequence.
++When Comprehensive reused Value evidence, include the still-current decisions
++you are carrying forward in the final admission used for the Fast baseline.
 
  Save actionable Fast nominations beside the first-pass receipt. For each
-@@ -140,9 +176,28 @@ evidence fields, while `followup` is worker metadata.
+ nomination, record its exact native `review_id` and `decision_id`, one deciding
+@@ -140,9 +182,30 @@ evidence fields, while `followup` is worker metadata.
 
  ## Continue Value into Comprehensive
 
 -For an open attempt, bind a revised native plan with the current
 -`--expected-plan-id`. For a closed Full-repository Value attempt with a manual
 -plan, claim its exact close receipt with `--policy comprehensive`.
-+For upfront Comprehensive, start with the Value-priority work and widen the
-+open plan in the same generation. Get `payload.plan_id` from `state work`.
-+Review the Comprehensive template against the original scope and keep its
-+change pass when applicable. Submit it with the same private claim.
++For upfront Comprehensive, use this admission command for the Value batches.
++It switches the plan under the same claim when the scheduled Value work is
++recorded, even if verification is still open.
 +
 +```sh
-+mehscan state plan-template --project-run "$PROJECT" --policy comprehensive \
-+  --selection policy > "$RUN/comprehensive-plan.json"
-+mehscan state plan --project-run "$PROJECT" --claim "$CLAIM" \
-+  --input "$RUN/comprehensive-plan.json" --expected-plan-id "$ACTIVE_PLAN_ID" \
-+  --operation-key plan-comprehensive-1
-+mehscan state work --project-run "$PROJECT" --claim "$CLAIM" \
-+  > "$RUN/comprehensive-work.json"
++mehscan state record --project-run "$PROJECT" --claim "$CLAIM" \
++  --work-package "$RUN/work.json" --run "$RUN/bundles" \
++  --reviewer "$REVIEWER" --operation-key "$RECORD_KEY" \
++  --continue-with comprehensive > "$RUN/record.json"
++jq -r '.result.handoff.next_action' "$RUN/record.json"
++ADMITTED=$(jq -r '.project_run' "$RUN/record.json")
++mehscan state work --project-run "$ADMITTED" --claim "$CLAIM" > "$RUN/next-work.json"
 +```
 +
-+Use the refreshed work package for the next source investigation and admission.
-+The plan change opens Comprehensive work. Use its recorded results and close
-+receipt to report coverage and enter the requested Fast audit.
++`continue_value` means the Value plan still has scheduled work. `continue_comprehensive`
++means Comprehensive is active. Use the refreshed work package to checkpoint the
++threat model, investigate and admit the next source checks, then close and enter
++the requested Fast audit. Use a stable key for each admission. Use `state plan`
++with the current `--expected-plan-id` when explicitly widening an open plan
++outside this automatic handoff.
 +
 +To widen a closed full-repository manual Value plan, claim its latest eligible
 +close receipt with `--policy comprehensive`. Use the Fast close as the parent
@@ -1614,7 +1626,7 @@ index b7ecadb..01c0ab6 100644
 
  ```sh
  (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
-@@ -156,7 +211,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+@@ -156,7 +219,6 @@ new, missing or changed deciding facts under the remaining allowance. The
  Comprehensive native plan selects all eligible IDs in that scope. For Changed
  or Impact, revise the open plan or claim a fresh attempt and build a
  Comprehensive plan on the same scoped inventory, keeping the change pass.
@@ -1622,7 +1634,7 @@ index b7ecadb..01c0ab6 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,22 +223,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +231,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
@@ -1703,7 +1715,7 @@ index b7ecadb..01c0ab6 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +303,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +311,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a

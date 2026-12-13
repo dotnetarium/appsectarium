@@ -87,7 +87,7 @@ internal static partial class ReviewBundles
             {
                 "plan" => ["kind","key","generation","owner","expected_plan_id","plan","work_package","deployment"],
                 "claim" => ["kind","repository_key","stream","binding","attempt_id","expected_generation","retry","audit_parent","continuation_policy","routed_source_generation","parent_model_owner","fast_review_ids"],
-                "record" => ["kind","key","generation","owner","records","supersessions","provenance","work_package","assignment","deployment"],
+                "record" => ["kind","key","generation","owner","records","supersessions","provenance","work_package","assignment","deployment","continue_with"],
                 "reuse" => ["kind","key","generation","owner","batch","previous_generation","previous_attempt","decision_ids","work_package"],
                 "allocate" => ["kind","key","generation","owner","assignment","worker","reserve_calls","work_package","deployment"],
                 "release" => ["kind","key","generation","owner","assignment"],
@@ -95,7 +95,7 @@ internal static partial class ReviewBundles
                 "pending_batch" => ["kind","key","generation","owner","inventory_input_fingerprint","drafts"],
                 "fact" => ["kind","key","generation","owner","inventory_input_fingerprint","question_id","answer","evidence"],
                 "model_checkpoint" => ["kind","key","generation","owner","inventory_input_fingerprint","model","deployment"],
-                "end" => ["kind","key","generation","owner","status","inventory_input_fingerprint","findings_sha256","deployment"],
+                "end" => ["kind","key","generation","owner","status","inventory_input_fingerprint","findings_sha256","deployment","prepare_fast"],
                 _ => throw new InvalidDataException($"Unsupported journal operation {kind}")
             };
             Require(cmd.All(p => allowed.Contains(p.Key, StringComparer.Ordinal)), "Unknown field in journal command");
@@ -118,7 +118,7 @@ internal static partial class ReviewBundles
                 current.ModelCheckpoints.Add(Copy(checkpoint));
                 return new() { ["status"] = "checkpointed", ["generation"] = current.Generation, ["threat_model"] = Copy(checkpoint) };
             }
-            string status = String(cmd, "status");
+            string status = EndStatus(key, String(cmd, "status"));
             Require(status is "finished" or "cancelled" or "incomplete", "Invalid terminal review state");
             Require(cmd["inventory_input_fingerprint"] == null || JsonNode.DeepEquals(cmd["inventory_input_fingerprint"], current.Binding["inventory_input_fingerprint"]),
                 "Inventory differs from the claimed generation");
@@ -126,10 +126,21 @@ internal static partial class ReviewBundles
             current.ReportDigest = Str(cmd["findings_sha256"]);
             current.ClosedAt = Sequence + 1;
             var result = new JsonObject { ["status"] = status, ["generation"] = current.Generation };
+            if (Flag(cmd["prepare_fast"])) result["next_action"] = "screen_fast";
             if (current.FastReviewIds != null) result["fast_review_ids"] = JsonStrings(current.FastReviewIds);
             if (current.ModelCheckpoints.Count > 0) result["threat_model"] = Copy(current.ModelCheckpoints[^1]);
             if (current.Binding["deployment"] != null) result["deployment"] = Copy(current.Binding["deployment"]);
             return result;
+        }
+
+        internal string EndStatus(string key, string requested)
+        {
+            if (requested != "auto") return requested;
+            if (!streams.TryGetValue(key, out var stream)) throw new InvalidDataException("Unknown state stream");
+            var current = stream.Current;
+            bool modelHasFinalCheckpoint = current.ModelCheckpoints.Count == 0 || Str(current.ModelCheckpoints[^1]!["state"]) == "finished";
+            return current.Plans.Count > 0 && modelHasFinalCheckpoint &&
+                Flag(CompletionView(current, ReviewSubjects(stream))["review_work_complete"]) ? "finished" : "incomplete";
         }
 
         private JsonObject Claim(JsonObject cmd)
@@ -260,7 +271,9 @@ internal static partial class ReviewBundles
             }
             if (assignment != null) provenance["assignment"] = assignment;
             stream.Provenance[generation]!.AsArray().Add((JsonNode)provenance);
-            return new() { ["status"] = "recorded", ["generation"] = attempt.Generation, ["decision_ids"] = ScanReport.Strings(incoming.Keys) };
+            var result = new JsonObject { ["status"] = "recorded", ["generation"] = attempt.Generation, ["decision_ids"] = ScanReport.Strings(incoming.Keys) };
+            if (cmd["continue_with"] != null) result["handoff"] = ContinueValue(cmd, stream);
+            return result;
         }
 
         internal JsonArray CurrentRecords(string key, bool singleton)
@@ -311,9 +324,8 @@ internal static partial class ReviewBundles
             ["pending_questions"] = new JsonArray()
         };
 
-        internal JsonObject View(string key, bool history)
+        private static SortedDictionary<string, JsonObject> ReviewSubjects(StreamState stream)
         {
-            if (!streams.TryGetValue(key, out var stream)) throw new InvalidDataException("Unknown state stream");
             var current = stream.Current;
             var subjects = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
             foreach (var (_, identity) in Object(current.Binding, "subjects"))
@@ -327,6 +339,14 @@ internal static partial class ReviewBundles
                     ["decision"] = status == "recorded" ? Copy(stream.Decisions[admitted[0]]!["response"]!["decision"]) : null,
                     ["current_decision_ids"] = ScanReport.Strings(admitted), ["historical_decision_ids"] = ScanReport.Strings(historical) };
             }
+            return subjects;
+        }
+
+        internal JsonObject View(string key, bool history)
+        {
+            if (!streams.TryGetValue(key, out var stream)) throw new InvalidDataException("Unknown state stream");
+            var current = stream.Current;
+            var subjects = ReviewSubjects(stream);
             var result = new JsonObject { ["schema_version"] = "1", ["sequence"] = Sequence, ["repository_key"] = stream.Repository, ["stream"] = stream.Name,
                 ["generation"] = current.Generation, ["snapshot_id"] = current.Snapshot, ["attempt_id"] = current.Id, ["attempt_status"] = current.Status,
                 ["subjects"] = MapObjects(subjects.Values), ["historical_only_subjects"] = MapObjects(stream.Heads.Where(p => !subjects.ContainsKey(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal)

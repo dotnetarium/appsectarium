@@ -6,6 +6,28 @@ internal static partial class ReviewBundles
 {
     private sealed partial class LocalReviewState
     {
+        private static JsonObject ContinueValue(JsonObject command, StreamState stream)
+        {
+            var attempt = stream.Current;
+            var active = attempt.Plans.LastOrDefault();
+            var plan = active?["plan"];
+            Require(Str(command["continue_with"]) == "comprehensive" && Str(plan?["policy"]) == "value" &&
+                plan?["runtime"] == null && attempt.FastReviewIds == null,
+                "An inline Comprehensive handoff requires an active manual Value plan");
+            var completion = CompletionView(attempt, ReviewSubjects(stream));
+            var handoff = new JsonObject { ["value_status"] = Copy(completion["status"]), ["value_plan_id"] = Copy(active!["plan_id"]) };
+            if (!Flag(completion["review_work_complete"]))
+            {
+                handoff["next_action"] = "continue_value";
+                return handoff;
+            }
+            var next = Plan(new JsonObject { ["key"] = Copy(command["key"]), ["generation"] = attempt.Generation,
+                ["expected_plan_id"] = Copy(active["plan_id"]), ["plan"] = ComprehensiveExtension(attempt, plan!) }, stream);
+            handoff["next_action"] = "continue_comprehensive";
+            handoff["comprehensive_plan_id"] = Copy(next["plan_id"]);
+            return handoff;
+        }
+
         private static JsonObject Plan(JsonObject cmd, StreamState stream)
         {
             Require(Reserved(stream).Count == 0, "Release active assignments before replacing the plan");

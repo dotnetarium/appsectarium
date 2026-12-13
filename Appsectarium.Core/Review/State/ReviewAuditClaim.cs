@@ -90,11 +90,16 @@ internal static partial class ReviewBundles
                 plan["runtime"] = runtime = original.DeepClone().AsObject();
             }
             if (runtime != null) runtime["policy"] = "comprehensive";
-            plan["policy"] = "comprehensive";
+            return ComprehensiveExtension(prior, plan);
+        }
+
+        private static JsonObject ComprehensiveExtension(Attempt prior, JsonNode plan)
+        {
             var excluded = prior.Binding["comprehensive_exclusions"] as JsonObject;
             // The plan hash uses the declared field order, including optional exclusions.
             var extended = Pick(plan, "schema_version", "inventory_input_fingerprint", "policy");
-            if (runtime != null) extended["runtime"] = Copy(runtime);
+            extended["policy"] = "comprehensive";
+            if (plan["runtime"] is {} runtime) extended["runtime"] = Copy(runtime);
             extended["selected_review_ids"] = JsonStrings(Object(prior.Binding, "subjects").Select(p => p.Key).Where(id => excluded?.ContainsKey(id) != true).Order(ChangedSnapshot.PathOrder));
             extended["deferred_review_ids"] = new JsonObject();
             if (excluded != null) extended["excluded_review_ids"] = Copy(excluded);
