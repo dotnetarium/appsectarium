@@ -578,7 +578,7 @@ diff --git a/scripts/review_worker.py b/scripts/review_worker.py
          coverage = result["comprehensive_coverage"]
          summary["comprehensive_coverage"] = {
 diff --git a/skills/mehscan-security/references/review-planning.md b/skills/mehscan-security/references/review-planning.md
-index c753f464d07eb5f042ff2528824aa366788f14ee..c631bf0dc7e86bbe3260d846b1c63cbf5ff179df 100644
+index c753f46..3e723f7 100644
 --- a/skills/mehscan-security/references/review-planning.md
 +++ b/skills/mehscan-security/references/review-planning.md
 @@ -734,7 +734,9 @@ cover the next consequential question, not before an already requested follow-up
@@ -592,6 +592,38 @@ index c753f464d07eb5f042ff2528824aa366788f14ee..c631bf0dc7e86bbe3260d846b1c63cbf
  exact-ID decisions and source-assignment anchor limits. Route a distinct new
  mechanism through ordinary source proposals or lead follow-up; use explicitly
  requested [Fast](second-pass-review.md) for automatically selected existing claim
+@@ -747,21 +749,20 @@ or a substitute for a separately requested full threat model.
+
+ ## Follow up on reviewer-origin leads
+
+-The report's `reviewer_origin_leads` are source-backed questions found beside
+-admitted IDs, not scanner findings. Put a consequential lead in the ranked plan
+-with its originating review ID, exact path/line, question, and `unreviewed`
+-status; group obvious repeats. Choose it like any other Value work when its
+-potential effect and available evidence justify the time. Its source location
+-is the starting point, not a substitute for tracing the actor, input, control,
+-and effect with journaled Mehscan queries.
++The report's `reviewer_origin_leads` are source-backed questions from the
++original investigation trace. Put consequential leads in the plan's follow-up
++queue with their originating review ID, exact path/line and question. Group
++obvious repeats. Choose leads whose potential effect and evidence justify the
++time. Start at the saved citation and trace the actor, input, control and effect
++with journaled Mehscan queries.
+
+ Record the independent follow-up in `RUN/lead-reviews.md`: originating ID and
+ question, `issue` / `not_issue` / `needs_review`, exact cited source locations,
+ the decision-changing blocker if any, and the query journal path. Mark the
+-plan row done or waiting. Do not change the originating scanner verdict, count
+-this as an admitted ID, or claim it as a validated Mehscan finding. A confirmed
+-lead is a separately reported source finding; an unresolved lead stays in the
+-queue. Recheck for a matching admitted ID before calling the lead new coverage
++plan row done or waiting. Keep the originating decision and evaluate the new
++question on its own evidence. Report a confirmed lead as a separate source
++finding and keep unresolved leads in the follow-up queue. Recheck for a matching
++admitted ID before calling the lead new coverage
+ or spending a second review on the same operation: search the full
+ same-fingerprint inventory, not only the current selected chunk. If an ID
+ exists, queue that exact ID and keep the original verdict separate.
 diff --git a/scripts/review_threat_model.py b/scripts/review_threat_model.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2c1074991
@@ -1481,7 +1513,7 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..783dd70 100644
+index b7ecadb..d698a83 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
 @@ -5,6 +5,22 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
@@ -1648,7 +1680,7 @@ index b7ecadb..783dd70 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,22 +240,95 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +240,98 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
@@ -1666,13 +1698,16 @@ index b7ecadb..783dd70 100644
 +  --baseline "$RUN/review-baseline.json" > "$RUN/review-delta.json"
 +```
 +
-+Use `review_ids_to_recheck` to schedule new, changed, previously unassessed and
-+still-pending work. Intersect it with the current plan's selected IDs before
-+building bundles. Carry `dependencies_unchanged` as prior evidence and report
-+those decisions separately from new assessments. Check any later Fast verdict
-+for the same ID against its evidence and keep unmatched history visible. A
-+memory delta previews work using recorded dependencies. Admit current decisions
-+through `state record`. Complete the change pass for Changed or Impact scope.
++Use `review_queue.initial_review` for first-time work. For `review_queue.follow_up`,
++read the prior decision and its retained `dependencies.questions`, then pursue
++the deciding fact when evidence is available. Use `review_queue.revalidate` for
++specific changes to existing evidence, premises, or bindings. Intersect each
++queue with current plan IDs before building bundles. Carry `dependencies_unchanged`
++as prior evidence and report those decisions separately from new assessments.
++Use the original investigation trace to follow adjacent `reviewer_origin_leads`
++as independent questions. Check any later Fast verdict for the same ID against
++its evidence and keep unmatched history visible. Admit current decisions through
++`state record`. Complete the change pass for Changed or Impact scope.
 +
 +## Checkpoint the threat model
 +
@@ -1751,7 +1786,7 @@ index b7ecadb..783dd70 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +342,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +345,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a

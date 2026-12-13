@@ -64,13 +64,7 @@ internal static partial class ReviewBundles
                 result.Add((JsonNode)assessment);
             }
         if (result.Count == 0) return result;
-        Bind(cmd, """
-            SELECT q.assessment_id,q.kind,q.question FROM batch_assessments b JOIN assessment_questions q ON q.assessment_id=b.assessment_id
-            WHERE b.batch_id=$p0 ORDER BY b.assessment_id,q.kind,q.ordinal
-            """, batch);
-        using (var rows = cmd.ExecuteReader())
-            while (rows.Read())
-                assessments[rows.GetString(0)]["questions"]!.AsArray().Add((JsonNode)new JsonObject { ["kind"] = rows.GetString(1), ["text"] = rows.GetString(2) });
+        ReadBatchQuestions(cmd, batch, assessments);
         Bind(cmd, """
             SELECT e.assessment_id,e.kind,e.reference,e.path,e.start_line,e.end_line,e.start_byte,e.end_byte,e.excerpt_sha256
             FROM batch_assessments b JOIN assessment_evidence e ON e.assessment_id=b.assessment_id
@@ -82,5 +76,20 @@ internal static partial class ReviewBundles
                     ["path"] = rows.GetString(3), ["start_line"] = rows.GetInt64(4), ["end_line"] = rows.GetInt64(5),
                     ["start_byte"] = rows.GetInt64(6), ["end_byte"] = rows.GetInt64(7), ["excerpt_sha256"] = rows.IsDBNull(8) ? null : rows.GetString(8) });
         return result;
+    }
+
+    private static void ReadBatchQuestions(SqliteCommand cmd, string batch, Dictionary<string, JsonObject> assessments)
+    {
+        Bind(cmd, """
+            SELECT q.assessment_id,q.kind,q.question FROM batch_assessments b JOIN assessment_questions q ON q.assessment_id=b.assessment_id
+            WHERE b.batch_id=$p0 ORDER BY b.assessment_id,q.kind,q.ordinal
+            """, batch);
+        using var rows = cmd.ExecuteReader();
+        while (rows.Read())
+        {
+            var assessment = assessments[rows.GetString(0)];
+            var questions = (JsonArray)(assessment["questions"] ??= new JsonArray());
+            questions.Add((JsonNode)new JsonObject { ["kind"] = rows.GetString(1), ["text"] = rows.GetString(2) });
+        }
     }
 }

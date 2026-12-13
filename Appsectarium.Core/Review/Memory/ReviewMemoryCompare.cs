@@ -9,7 +9,7 @@ internal static partial class ReviewBundles
 {
     private sealed record ReferenceSnapshot(string Membership, string Inputs, int Count);
 
-    private static JsonObject CompareMemory(SqliteCommand cmd, LocalSnapshot snapshot, string stream, string batch, long version)
+    private static JsonObject CompareMemory(SqliteCommand cmd, LocalSnapshot snapshot, string stream, string batch, long version, bool includeQuestions = false)
     {
         Require(version >= 4, "The retained memory store does not contain dependency observations");
         Bind(cmd, """
@@ -102,6 +102,7 @@ internal static partial class ReviewBundles
             foreach (var entry in components)
                 entry["razor_render_uses"] = new JsonObject { ["scope"] = "sdk_source_render_uses/v1", ["prior_available"] = available, ["current_available"] = false };
         }
+        if (includeQuestions) ReadBatchQuestions(cmd, batch, byId);
         return new() { ["authority"] = "dependency_observations", ["reference_scope"] = "captured_identifier_references/v1",
             ["base_snapshot"] = baseline, ["snapshot"] = snapshot.Id, ["batch"] = batch, ["assessments"] = cases };
     }

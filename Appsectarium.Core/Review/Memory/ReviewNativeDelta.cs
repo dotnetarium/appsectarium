@@ -64,7 +64,7 @@ internal static partial class ReviewBundles
             var subjects = cache["identity_catalog"]!["subjects"]!.AsObject();
             var knowledge = WorkKnowledge.Select(cmd, root, snapshot, stream, deployment, subjects);
             Require(JsonNode.DeepEquals(knowledge.Sharing, baseline["sharing"]), "Native delta baseline belongs to a different sharing audience");
-            var comparison = CompareMemory(cmd, snapshot, stream, Str(baseline["batch"])!, SchemaVersion(cmd));
+            var comparison = CompareMemory(cmd, snapshot, stream, Str(baseline["batch"])!, SchemaVersion(cmd), includeQuestions: true);
             var observations = Objects(comparison["assessments"]).ToDictionary(r => Str(r["review_id"])!, StringComparer.Ordinal);
             var previous = Objects(baseline["reviews"]).ToArray();
             var decisions = previous.Where(r => r["decision_id"] != null).ToArray();
@@ -173,6 +173,7 @@ internal static partial class ReviewBundles
             Str(baseline["inventory_fingerprint"]) == Str(head["inventory_fingerprint"]);
         var matched = new HashSet<string>(StringComparer.Ordinal);
         var work = new List<string>();
+        var queue = new JsonObject { ["initial_review"] = new JsonArray(), ["follow_up"] = new JsonArray(), ["revalidate"] = new JsonArray() };
         var results = new JsonArray();
         foreach (var (id, subject) in subjects.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
@@ -226,9 +227,17 @@ internal static partial class ReviewBundles
                 }
             }
 
-            if (reasons.Count != 0) work.Add(id);
+            string nextAction = "retain";
+            if (reasons.Count != 0)
+            {
+                bool priorDecision = observed != null || exact?["decision_id"] != null || candidates.Any(r => r["decision_id"] != null);
+                nextAction = reasons.Contains("baseline_pending") ? "follow_up" : priorDecision ? "revalidate" : "initial_review";
+                work.Add(id);
+                queue[nextAction]!.AsArray().Add((JsonNode)id);
+            }
             results.Add((JsonNode)new JsonObject { ["review_id"] = id, ["subject_key"] = key,
-                ["disposition"] = reasons.Count == 0 ? "dependencies_unchanged" : "recheck", ["reasons"] = JsonStrings(reasons),
+                ["disposition"] = reasons.Count == 0 ? "dependencies_unchanged" : "recheck", ["next_action"] = nextAction,
+                ["reasons"] = JsonStrings(reasons),
                 ["prior_review_id"] = Copy(prior?["review_id"]), ["prior_decision_id"] = Copy(prior?["decision_id"]),
                 ["dependencies"] = Copy(observed) });
         }
@@ -237,7 +246,7 @@ internal static partial class ReviewBundles
             ["schema_version"] = 1, ["authority"] = "dependency_observations",
             ["baseline"] = Pick(baseline, "snapshot_id", "retained_snapshot", "batch", "repository", "stream", "deployment", "source_fingerprint",
                 "inventory_fingerprint", "catalog_revision", "inventory_scope"),
-            ["head"] = head, ["reviews"] = results, ["review_ids_to_recheck"] = JsonStrings(work),
+            ["head"] = head, ["reviews"] = results, ["review_queue"] = queue, ["review_ids_to_recheck"] = JsonStrings(work),
             ["unmatched_baseline_reviews"] = MapObjects(previous.Where(p => !matched.Contains(Str(p["review_id"])!))
                 .Select(p => Pick(p, "review_id", "subject_key", "decision_id")))
         };

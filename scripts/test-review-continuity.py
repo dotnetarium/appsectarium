@@ -230,17 +230,24 @@ def check_delta(scanner, root):
             for review in json.loads(request.read_bytes())["review_ids"]:
                 name = selection[review]
                 pending = name == "Pending"
-                results.append({"review_id": review, "decision": "needs_review" if pending else "not_issue",
-                                "confidence": "medium", "summary": "Fixture review of a local no-op.",
-                                "reason": "The fixture method has no external effect.",
-                                "checks": ["Confirm whether the fixture is used by an application."] if pending else [],
-                                "evidence": [{"path": f"{name}Controller.cs", "start_line": 3, "end_line": 6}]})
+                row = {"review_id": review, "decision": "needs_review" if pending else "not_issue",
+                       "confidence": "medium" if pending else "high", "summary": "Fixture review of a local no-op.",
+                       "reason": "The fixture method has no external effect.",
+                       "checks": [pending_question] if pending else [],
+                       "evidence": [{"path": f"{name}Controller.cs", "start_line": 3, "end_line": 6}]}
+                if name == "Stable":
+                    row["source_leads"] = [{"question": "Which caller contract governs the helper's identifier?",
+                                            "security_relevance": "An identifier contract may govern caller validation.",
+                                            "distinct_from_review": "The helper's caller contract is a separate check.",
+                                            "evidence": {"path": "StableController.cs", "start_line": 6, "end_line": 6}}]
+                results.append(row)
             capture("investigate", "review-bundle-finalize", "--bundle", request,
                     "--draft", save(stage + "-" + request.stem, {"results": results}), "--source-root", source,
                     "--journal-dir", root / (stage + "-evidence"), "--output", bundles / "responses" / request.name)
         return run("state", "record", "--project-run", project, "--claim", owner, "--run", bundles,
                    "--work-package", save(stage + "-work", work), "--operation-key", stage, *flags)
 
+    pending_question = "Confirm whether the fixture is used by an application."
     for name in ("Stable", "Changed", "Pending", "Unreviewed"):
         write(source, name)
     config = save("config", {"repository_key": "fixture:continuous-delta", "stream": "review"})
@@ -255,6 +262,8 @@ def check_delta(scanner, root):
     run("state", "plan", "--project-run", project, "--claim", owner, "--input", save("plan", draft), "--operation-key", "plan")
     value = record("value", ["Stable"], "--continue-with", "comprehensive")
     assert value["result"]["handoff"]["next_action"] == "continue_comprehensive"
+    value_report = json.loads(Path(value["project_run"]).with_name("findings.json").read_bytes())
+    assert [lead["origin_review_id"] for lead in value_report["reviewer_origin_leads"]] == [ids["Stable"]]
     broader = record("comprehensive", ["Changed", "Pending"])
     close = save("base-close", run("state", "end", "--project-run", broader["project_run"], "--claim", owner,
                                   "--status", "auto", "--operation-key", "close", "--prepare-fast", "true"))
@@ -266,6 +275,10 @@ def check_delta(scanner, root):
     baseline = save("baseline", json.loads(baseline_bytes))
     unchanged = run("memory", "review-delta", "--project-run", project, "--baseline", baseline)
     assert set(unchanged["review_ids_to_recheck"]) == {ids["Pending"], ids["Unreviewed"]}, unchanged["review_ids_to_recheck"]
+    assert unchanged["review_queue"] == {"initial_review": [ids["Unreviewed"]], "follow_up": [ids["Pending"]], "revalidate": []}
+    prior = {row["review_id"]: row for row in unchanged["reviews"]}
+    assert prior[ids["Stable"]]["next_action"] == "retain"
+    assert prior[ids["Pending"]]["dependencies"]["questions"] == [{"kind": "check", "text": pending_question}]
 
     head = root / "head"
     shutil.copytree(source, head)
@@ -276,6 +289,9 @@ def check_delta(scanner, root):
     delta = run("memory", "review-delta", "--project-run", head_inventory / "project-run.json", "--baseline", baseline)
     reviews = {row["review_id"]: row for row in delta["reviews"]}
     assert set(delta["review_ids_to_recheck"]) == {current_ids[n] for n in ("Changed", "Pending", "Unreviewed", "New")}, reviews
+    assert set(delta["review_queue"]["initial_review"]) == {current_ids["Unreviewed"], current_ids["New"]}
+    assert delta["review_queue"]["follow_up"] == [current_ids["Pending"]]
+    assert delta["review_queue"]["revalidate"] == [current_ids["Changed"]]
     assert reviews[current_ids["Stable"]]["disposition"] == "dependencies_unchanged"
     assert "file_dependency_changed" in reviews[current_ids["Changed"]]["reasons"]
     assert "baseline_pending" in reviews[current_ids["Pending"]]["reasons"]

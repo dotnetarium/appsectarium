@@ -21,7 +21,9 @@ appsectarium memory review-delta --close-receipt ../base/close.json > ../review-
 appsectarium memory review-delta --project-run ../head/project-run.json --baseline ../review-baseline.json
 ```
 
-Read `review_ids_to_recheck` to schedule new, unassessed, and pending questions, plus those with changes to evidence, cited lines, dependent files, identifier references, or premises. Ambiguous bindings also require review. Unmatched prior reviews stay visible in `unmatched_baseline_reviews`. A `dependencies_unchanged` result describes the dependencies the review recorded. It is prior evidence and adds no decision to the new generation. [Review and record results](review.md)
+Use `review_queue.initial_review` for candidates without a retained decision, `review_queue.follow_up` for unsettled decisions, and `review_queue.revalidate` for prior decisions with changed dependencies, premises, or bindings. A follow-up includes its prior decision ID and any retained trace questions in `dependencies.questions`. Keep that investigation focused on the recorded missing fact.
+
+Carry `dependencies_unchanged` decisions as prior evidence. Keep adjacent questions from `reviewer_origin_leads` with the originating trace and review them on their own evidence. Unmatched prior reviews stay visible in `unmatched_baseline_reviews`. The combined `review_ids_to_recheck` array remains available to existing callers. [Review and record results](review.md)
 
 New inventories store an evidence digest for each admitted mutation marker, including markers added after the language scan. An exact snapshot-bound C# operation marker can locate a prior answer by its review ID and identical signal. The delta still checks the marker's recorded dependencies and premises. Older inventories with no recorded signal still require a recheck, as do pending decisions and limited marker pages. Keep historical baselines intact.
 
