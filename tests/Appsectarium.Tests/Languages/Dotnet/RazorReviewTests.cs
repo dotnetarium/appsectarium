@@ -558,6 +558,78 @@ public sealed class RazorReviewTests
     }
 
     [Fact]
+    public void CompleteRoutesWithDeclaredScalarValuesKeepTheirComprehensiveIds()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        repo.Write("Views/_ViewImports.cshtml", "@using Shop.Models");
+        repo.Write("Book.cs", """
+            namespace Shop.Models;
+            public partial record Book {
+                public int Number { get; set; }
+                public bool Available { get; set; }
+                public string Title { get; set; }
+                public int? Optional { get; set; }
+            }
+            """);
+        repo.Write("Admin.cs", "namespace Admin.Models; public class Book { public string Number { get; set; } }");
+        repo.Write("Views/List.cshtml", """
+            @model Book
+            <script>
+            let a = '@Html.Raw(Url.Action("Show", "Books", new {id = Model.Number, tab = "preview"}))';
+            let b = "@Html.Raw(Url.RouteUrl("books.detail", new { available = Model.Available }))";
+            let c = '@Html.Raw(Url.Action("Show", "Books", new { id = Model.Title }))';
+            let d = '@Html.Raw(Url.Action("Show", "Books", new { id = Model.Id }))';
+            let e = '@Html.Raw(Url.Action("Show", "Books", new { id = Model.Optional }))';
+            let f = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number, tab = Model.Title }))';
+            let g = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number }))?more';
+            let h = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number.ToString() }))';
+            let i = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number }, "https", Model.Host))';
+            let j = '@Html.Raw(Url.RouteUrl("books", new { area = Model.Number }))';
+            let k = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number, flag = local }))';
+            </script>
+            """);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, inventory, false, null, null, null, out _);
+        JsonNode?[] Entries(string selection) =>
+            ReviewBundles.InventoryList(inventory, new(Selection: selection))["entries"]!.AsArray().ToArray();
+        var all = Entries("comprehensive");
+        var value = Entries("value");
+        var deferred = Entries("deferred");
+        Assert.Equal(11, all.Length);
+        Assert.Equal([3, 4], deferred.Select(e => (int)e!["line"]!).Order());
+        Assert.All(deferred, e => Assert.Equal("razor_scalar_route_research", (string?)e!["value_hint"]!["reason"]));
+        Assert.Equal(9, value.Length);
+        Assert.Equal(all.Select(e => (string)e!["review_id"]!).Order(),
+            value.Concat(deferred).Select(e => (string)e!["review_id"]!).Order());
+    }
+
+    [Fact]
+    public void UnresolvedOrShadowedRouteModelsStayInValue()
+    {
+        using var repo = new TestRepository();
+        using var artifacts = new TestRepository();
+        repo.Write("Site.csproj", "<Project />");
+        repo.Write("Book.cs", "namespace Shop; public class Book { public int Number { get; set; } }");
+        repo.Write("Other.cs", "namespace Admin; public class Book { public string Number { get; set; } }");
+        const string view = """
+            @model Book
+            <script>let url = '@Html.Raw(Url.RouteUrl("books", new { id = Model.Number }))';</script>
+            """;
+        repo.Write("Missing.cshtml", view);
+        repo.Write("Ambiguous.cshtml", "@using Shop\n@using Admin\n" + view);
+        repo.Write("String.cshtml", "@using Admin\n" + view);
+        repo.Write("Local.cshtml", "@using Shop\n@{ var Model = local; }\n" + view);
+        repo.Write("Alias.cshtml", "@using Shop\n@using Book = Admin.Book\n" + view);
+        repo.Write("Nested/App.csproj", "<Project />");
+        repo.Write("Nested/Index.cshtml", "@using Shop\n" + view);
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, inventory, false, null, null, null, out _);
+        Assert.Empty(ReviewBundles.InventoryList(inventory, new(Selection: "deferred"))["entries"]!.AsArray());
+        Assert.Equal(6, ReviewBundles.InventoryList(inventory, new(Selection: "value"))["entries"]!.AsArray().Count);
+    }
+
+    [Fact]
     public void LocalAndInheritedUrlReplacementsStayInValueWithinTheirOwnProject()
     {
         using var repo = new TestRepository();

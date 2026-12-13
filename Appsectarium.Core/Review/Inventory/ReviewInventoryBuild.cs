@@ -103,6 +103,7 @@ internal static partial class ReviewBundles
 
         var jsReview = new Lazy<JavaScriptReviewOperands>(() => new(files, Source));
         var viewScope = new Lazy<RazorViewScope>(() => new(files.Values, CustomUrlHelper));
+        var routeValues = new Lazy<RazorRouteValues>(() => new(files.Values, observations, Source, viewScope.Value));
         var collections = new Dictionary<string, RazorCollectionReads>(StringComparer.Ordinal);
         var yamlManifests = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool DefaultDataYaml(JsonObject anchor)
@@ -255,9 +256,15 @@ internal static partial class ReviewBundles
                 }
             }
             if (strength == "sink" && Razor.PositionFor(Str(anchor["rule_id"])) == RazorPosition.ScriptString &&
-                FixedRazorRoute(anchor, path, Source, viewScope))
-                entry["value_hint"] = new JsonObject { ["reason"] = "razor_fixed_route_research", ["target"] = path,
-                    ["assumption"] = "Only literal route names or action and controller names are supplied. Verify the URL helper, ambient route values, path base and JavaScript string encoding." };
+                RazorRouteHint(anchor, path, Source, viewScope, routeValues, out bool scalar))
+                entry["value_hint"] = new JsonObject
+                {
+                    ["reason"] = scalar ? "razor_scalar_route_research" : "razor_fixed_route_research",
+                    ["target"] = path,
+                    ["assumption"] = scalar
+                        ? "Route names are fixed and explicit values appear to be literals or integer or Boolean model properties. Verify model binding, the URL helper, ambient route values, formatting, path base and JavaScript string encoding."
+                        : "Only literal route names or action and controller names are supplied. Verify the URL helper, ambient route values, path base and JavaScript string encoding."
+                };
             if (Str(anchor["rule_id"]) == "vue-sfc-v-html-output" && !sourceFiles.Value.Contains(path) &&
                 !Objects(anchor["context"]?["operand_facts"]).Any(fact => Str(fact["kind"]) is "local_call_argument" or "local_operand_origin"))
                 entry["value_hint"] = new JsonObject { ["reason"] = "frontend_html_producer_research", ["target"] = path,

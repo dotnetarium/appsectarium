@@ -27,20 +27,25 @@ internal static partial class ReviewBundles
     [GeneratedRegex(@"\bUrl\b(?!\.)", RegexOptions.CultureInvariant)]
     private static partial Regex LocalUrlName();
 
-    // Only set review priority. Literal arguments do not establish which helper
+    private static bool RouteLiteral(string s) => s.Length > 2 && s[0] == '"' && s[^1] == '"' &&
+        s[1..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+
+    // Only set review priority. The arguments do not establish which helper
     // runs, the final URL or the encoding of the surrounding JavaScript string.
-    private static bool FixedRazorRoute(JsonObject anchor, string path, Func<string, SourceText> source, Lazy<RazorViewScope> scope)
+    private static bool RazorRouteHint(JsonObject anchor, string path, Func<string, SourceText> source,
+        Lazy<RazorViewScope> scope, Lazy<RazorRouteValues> values, out bool scalar)
     {
+        scalar = false;
         if (!path.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) || RazorFact(anchor, "output_context") != "javascript-string" ||
             CaptureText(anchor, "html") is not {} expression || !expression.EndsWith(')')) return false;
         bool action = expression.StartsWith("Url.Action(", StringComparison.Ordinal);
         if (!action && !expression.StartsWith("Url.RouteUrl(", StringComparison.Ordinal)) return false;
-        string[] args = expression[(expression.IndexOf('(') + 1)..^1].Split(',', 4, StringSplitOptions.TrimEntries);
-        static bool Name(string s) => s.Length > 2 && s[0] == '"' && s[^1] == '"' &&
-            s[1..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
         int names = action ? 2 : 1;
-        if (args.Length != names && (args.Length != names + 1 || args[^1] != "null")) return false;
-        if (!Name(args[0]) || action && !Name(args[1])) return false;
+        string[] args = expression[(expression.IndexOf('(') + 1)..^1].Split(',', names + 1, StringSplitOptions.TrimEntries);
+        if (args.Length < names || !RouteLiteral(args[0]) || action && !RouteLiteral(args[1])) return false;
+        scalar = args.Length > names && args[^1] != "null";
+        if (scalar && (!args[^1].StartsWith("new {", StringComparison.Ordinal) || !args[^1].EndsWith('}') ||
+            !args[^1].Contains("Model.", StringComparison.Ordinal))) return false;
 
         var bytes = source(path).Bytes;
         int start = checked((int)(ulong)anchor["location"]!["start"]!["byte_offset"]!);
@@ -52,7 +57,8 @@ internal static partial class ReviewBundles
         context.At(offset);
         if (!context.CompleteScriptString(offset, offset + Encoding.UTF8.GetCharCount(bytes.AsSpan(start, end - start)))) return false;
         if (LocalUrlName().IsMatch(text) || scope.Value.IsShadowed(path)) return false;
-        return scope.Value.Imports(path).All(i => i.Source != null && !LocalUrlName().IsMatch(i.Source));
+        if (scope.Value.Imports(path).Any(i => i.Source == null || LocalUrlName().IsMatch(i.Source))) return false;
+        return !scalar || values.Value.Matches(path, text, args[^1][5..^1]);
     }
 
     // A neighboring validation can describe a different output even on the same line.

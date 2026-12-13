@@ -40,6 +40,8 @@ Each `@Html.Raw` review uses the control linked to that output ID, expression an
 
 In HTML text, a complete expression made of ordinary or verbatim string literals, parentheses and string concatenation can close the fixed-value question in both queues. The inventory records `fixed_razor_string_expression` in `admission_audit.closed_operands` for these compositions. Plain literals remain validation evidence. An expression containing a model value stays open even when it begins and ends with quotes.
 
+For a complete quoted JavaScript string, Value defers `Url.Action` and `Url.RouteUrl` calls with fixed names and no explicit values or `null`. The `razor_scalar_route_research` hint also covers an anonymous object containing at least one direct `Model.Property` read. Each read must resolve to a Boolean or integer property declared on a class or record in the same project, with a file-scoped namespace imported by the view. Other arguments must be simple literals. Ambiguous imports, inherited or nullable properties, locals, extra overload arguments and appended text stay in Value. Comprehensive keeps the original review IDs. Check the URL helper, ambient values, formatting and JavaScript encoding before closing a review.
+
 For JavaScript arrays in `.cshtml`, the scanner can close a narrow list construction in both queues. For example, the following declaration and projection qualify when the default encoder and collection operations are unambiguous.
 
 ```cshtml
