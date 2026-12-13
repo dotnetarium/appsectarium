@@ -734,10 +734,10 @@ index 0000000000000000000000000000000000000000..a36412933160b04d9ee835a1a1f431c2
 +            saved["origin"]["checkpoint_id"] = "checkpoint-" + version
 +            self.publish(saved)
 diff --git a/skills/mehscan-security/SKILL.md b/skills/mehscan-security/SKILL.md
-index b0b70f2..089e60f 100644
+index b0b70f2..a96ec76 100644
 --- a/skills/mehscan-security/SKILL.md
 +++ b/skills/mehscan-security/SKILL.md
-@@ -1,307 +1,252 @@
+@@ -1,307 +1,255 @@
  ---
  name: mehscan-security
 -description: Run Mehscan on an authorized codebase, review local changes, a pull request or release delta, plan a repository review, or triage Mehscan bundles. Use for Mehscan scans, candidate review, and security reports.
@@ -795,8 +795,10 @@ index b0b70f2..089e60f 100644
 +2. For a first review, use Value and follow the
 +   [invoking-session workflow](references/host-review.md). For local changes or a
 +   PR, start with [Changed review](references/changed-review.md).
-+3. Save the review and report. Give the user the report and close receipt paths,
-+   deciding source citations, scope limits, and questions still open.
++3. Save the report and receipts. If the user also requested Comprehensive or
++   Fast, continue through those phases using the
++   [phase handoffs](references/host-review.md#follow-the-requested-phases).
++   Give the user the reports, receipts, scope limits, and questions still open.
 +
 +## New scan or repository-wide review
 +
@@ -936,10 +938,10 @@ index b0b70f2..089e60f 100644
 +   check. Use actual source bodies, protected effects, shared controls and
 +   coverage gaps to choose additional discovery. A feature name, filename,
 +   severity label or generic marker alone supplies no priority. Fund the next
-+   strongest work within the allowance. Keep every admitted native ID accounted
-+   for, including deferrals. The budget limits execution. A deferral stays open,
-+   outside the verdict count for reviewed work. A native Value candidate already
-+   supplies a question.
++   strongest work within the allowance. The native template shows eligible work.
++   Choose the questions to schedule and preserve other IDs as deferrals with
++   reasons. A deferral stays open, outside the verdict count for reviewed work.
++   A native Value candidate already supplies a question.
 +   Use [scope policy](references/review-scope.md) for admission and noisy families,
 +   once per relevant decision. Reuse supplied Roslyn or TypeScript enrichment
 +   across IDs. For converging C# routes, use `--group-by handoff` to share reads only.
@@ -973,9 +975,10 @@ index b0b70f2..089e60f 100644
 +   [threat-model check](references/review-planning.md#threat-model-check) to expand
 +   coverage and [checkpoint the model](references/host-review.md#checkpoint-the-threat-model),
 +   including runs with zero native IDs.
-+6. **Audit, when requested.** Use Fast for a bounded set of proof gaps and Full
-+   for an independent audit of every admitted decision in scope. Keep exact
-+   decision lineage and close the audit. See [follow-up and audit](#follow-up-and-audit).
++6. **Audit, when requested.** Use the latest eligible receipt. Fast checks
++   bounded proof gaps. Full independently audits every admitted decision in
++   scope. Keep exact decision lineage and close the audit. Report an empty Fast
++   queue only after screening. See [follow-up and audit](#follow-up-and-audit).
 +
 +### Use retained evidence
 +
@@ -1471,10 +1474,59 @@ index 4da95363ed4f9bf14823be26a6bb89a883863a8b..07e98dd49619044bdb9ecd38651c5846
          result = adapter.finish(directory / "plan.json", self.delivery.get, self.execute)
          self.assertEqual(result["status"], "incomplete", result)
 diff --git a/skills/mehscan-security/references/host-review.md b/skills/mehscan-security/references/host-review.md
-index b7ecadb..2502e7b 100644
+index b7ecadb..01e7b09 100644
 --- a/skills/mehscan-security/references/host-review.md
 +++ b/skills/mehscan-security/references/host-review.md
-@@ -115,6 +115,11 @@ ones. This also works with an empty native bundle manifest.
+@@ -5,6 +5,19 @@ source investigation, triage, Comprehensive follow-up and audit. Use native
+ Mehscan commands to pin the source, validate the evidence and save the work.
+ For unattended automation, see the [review worker](../../../docs/review-worker.md).
+
++## Follow the requested phases
++
++Choose the Value work that fits the available effort. When the user also requests
++Comprehensive, finish that scheduled Value work and widen the open plan or
++continue from its close receipt. Account for the wider coverage separately.
++When the user requests Fast after Comprehensive, screen the decisions from that
++close receipt. Eligible admitted decisions can still be audited while other
++Comprehensive work remains open. Keep first-pass gaps visible for continuation.
++
++Keep the receipts and report the phase reached. If execution stops early, name
++the blocker or limit and the remaining work. Distinguish a Fast queue you
++screened and found empty from a run that stopped before screening it.
++
+ ## Prepare and authorize
+
+ Keep the trusted CLI, private claims and run directory outside the target source.
+@@ -25,16 +38,22 @@ mehscan state plan-template --project-run "$PROJECT" --policy value \
+ ```
+
+ Use generation 0 for a new stream. Read the current generation for an existing
+-stream. Use `--retry true` for a deliberate fresh attempt on a finished snapshot.
+-To resume an interrupted attempt you own, use its original claim and work.
++stream. For your open attempt, resume with its original claim and current work
++package. For a closed attempt, use the eligible receipt for the requested
++continuation or claim a fresh generation on the pinned inventory. Use
++`--retry true` for a deliberate fresh attempt on a finished snapshot.
+ Leave another reviewer's active generation in place.
+ Keep operation keys stable on transaction retry. Claims authorize local journal
+ writes and stay private. They carry no model credentials.
+
+-Use the template to account for every native ID. Rank by credible effect, actor
+-exposure, deciding evidence and check cost. Record a reason for every deferred
+-ID. For Changed or Impact, complete the native change pass for every required
+-path, including deletions and zero-candidate files. Keep unsupported, unread
++Use the Value template to see the eligible queue. Rank by credible effect,
++actor exposure, deciding evidence and check cost. Before submitting the plan,
++move eligible work you are deferring from `selected_review_ids` to
++`deferred_review_ids` with its reason. Keep every native ID accounted for and
++preserve the template's policy deferrals. Continue with the next ranked work
++within the allowance when appropriate. For Changed or Impact, complete the
++native change pass for every required path, including deletions and
++zero-candidate files. Keep unsupported, unread
+ or unassessed work visible. [Review planning](review-planning.md) ·
+ [Change-pass schema](../../../docs/review-worker.md#prepare-review-work)
+
+@@ -115,6 +134,11 @@ ones. This also works with an empty native bundle manifest.
 
  ## Close and report
 
@@ -1486,7 +1538,7 @@ index b7ecadb..2502e7b 100644
  ```sh
  mehscan state record --project-run "$PROJECT" --claim "$CLAIM" \
    --work-package "$RUN/work.json" --run "$RUN/bundles" \
-@@ -140,9 +145,22 @@ evidence fields, while `followup` is worker metadata.
+@@ -140,9 +164,26 @@ evidence fields, while `followup` is worker metadata.
 
  ## Continue Value into Comprehensive
 
@@ -1504,7 +1556,11 @@ index b7ecadb..2502e7b 100644
 +mehscan state plan --project-run "$PROJECT" --claim "$CLAIM" \
 +  --input "$RUN/comprehensive-plan.json" --expected-plan-id "$ACTIVE_PLAN_ID" \
 +  --operation-key plan-comprehensive-1
++mehscan state work --project-run "$PROJECT" --claim "$CLAIM" \
++  > "$RUN/comprehensive-work.json"
 +```
++
++Use the refreshed work package to prepare and admit Comprehensive results.
 +
 +To widen a closed full-repository manual Value plan, claim its latest eligible
 +close receipt with `--policy comprehensive`. Use the Fast close as the parent
@@ -1512,7 +1568,7 @@ index b7ecadb..2502e7b 100644
 
  ```sh
  (umask 077 && mehscan state claim --close-receipt "$VALUE_CLOSE" \
-@@ -156,7 +174,6 @@ new, missing or changed deciding facts under the remaining allowance. The
+@@ -156,7 +197,6 @@ new, missing or changed deciding facts under the remaining allowance. The
  Comprehensive native plan selects all eligible IDs in that scope. For Changed
  or Impact, revise the open plan or claim a fresh attempt and build a
  Comprehensive plan on the same scoped inventory, keeping the change pass.
@@ -1520,7 +1576,7 @@ index b7ecadb..2502e7b 100644
 
  Use the frozen report and prior bundles as input to continuation. Re-admit
  unchanged responses with matching requests, current parents, valid premises and
-@@ -169,12 +186,47 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
+@@ -169,22 +209,73 @@ Carry forward unresolved facts and source limitations. Reuse evidence where
  it still applies and account for every selected ID and required check before
  reporting the effort complete.
 
@@ -1563,14 +1619,20 @@ index b7ecadb..2502e7b 100644
  nominations under the [Fast rules](second-pass-review.md#automatic-fast-selection).
 -Match saved nominations to the decision IDs in that receipt. Keep the
 -audited IDs and their proof outcomes beside the new receipt.
-+Match saved nominations to the decision IDs in that receipt. For a second
-+Fast, record why each selected question is new, previously unfunded, or has
+-If there are no nominations, report an empty audit queue. For Full, check every
+-admitted decision in the requested scope. Stage a source-first assessment
++For Fast after Comprehensive, start from that close receipt. Match saved
++nominations to the current decisions admitted by the receipt. A deciding
++question may require several related source reads. Consider open decisions with
++reachable proof gaps and keep deployment-only gaps visible. For a second Fast,
++record why each selected question is new, previously unfunded, or has
 +changed deciding evidence. A repacked decision ID alone supplies no new proof.
 +Keep the audited IDs and proof outcomes beside the new receipt.
- If there are no nominations, report an empty audit queue. For Full, check every
- admitted decision in the requested scope. Stage a source-first assessment
++After screening, report an empty audit queue if there are no nominations.
++Record a blocked claim or a stop before screening as unfinished audit work.
++For Full, check every admitted decision in the requested scope. Stage a source-first assessment
  before comparing it with the baseline. Use a fresh, blind host context only
-@@ -182,9 +234,21 @@ when it guarantees the same model and account. If the active context already
+ when it guarantees the same model and account. If the active context already
  knows the baseline, label the result a same-session recheck and state the
  independence limit.
 
@@ -1595,7 +1657,7 @@ index b7ecadb..2502e7b 100644
  manual plan. Read the baseline using its receipt and verify that its decisions
  are still current heads before using it. This approach also supports an
  invoking-session Comprehensive review of a prior automated Value result.
-@@ -198,5 +262,10 @@ Supply `--supersessions FILE` to
+@@ -198,5 +289,10 @@ Supply `--supersessions FILE` to
  `{"decision_id":"NEW_ID","parents":["EXACT_CURRENT_HEAD"],"reason":"Deciding evidence"}`.
  Use all exact heads for the subject from the current work package. Preserve
  unchanged decisions, mark unaudited claims explicitly, and refresh work if a
