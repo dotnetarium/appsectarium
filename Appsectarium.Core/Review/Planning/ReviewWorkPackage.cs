@@ -11,13 +11,14 @@ internal static partial class ReviewBundles
         ContractFields(file, "package_id", "payload");
         var input = Typed(file, "payload", JsonValueKind.Object);
         ContractFields(input, "schema_version", "generation", "snapshot_id", "plan_id", "inventory_input_fingerprint", "repository", "assessment_context", "impact_scope",
-            "review_ids", "policy", "runtime", "planned_review_ids", "deferred_review_ids", "excluded_review_ids", "expected_parents", "parent_decisions", "pending_questions",
+            "review_ids", "policy", "runtime", "scoped_review_ids", "planned_review_ids", "deferred_review_ids", "excluded_review_ids", "expected_parents", "parent_decisions", "pending_questions",
             "evidence_updates", "change_pass", "knowledge", "deployment");
         var payload = JsonObject.Create(input)!;
         foreach (string field in new[] { "schema_version", "snapshot_id", "plan_id", "inventory_input_fingerprint", "policy" }) Text(input, field);
         Number(input, "generation");
         foreach (string field in new[] { "repository", "assessment_context", "expected_parents" }) Typed(input, field, JsonValueKind.Object);
         foreach (string field in new[] { "review_ids", "planned_review_ids" }) Strings(input, field);
+        if (input.TryGetProperty("scoped_review_ids", out _)) Strings(input, "scoped_review_ids");
         foreach (string field in new[] { "parent_decisions", "pending_questions", "evidence_updates", "change_pass" })
             Require(Array(input, field).All(e => e.ValueKind == JsonValueKind.Object), $"Invalid work package {field}");
         foreach (var fact in Array(input, "evidence_updates")) Text(fact, "fact_id");
@@ -107,6 +108,7 @@ internal static partial class ReviewBundles
                 ["review_ids"] = JsonStrings(ids), ["policy"] = Copy(plan["policy"]) };
             if (binding["deployment"] != null) payload["deployment"] = Copy(binding["deployment"]);
             if (plan["runtime"] != null) payload["runtime"] = Copy(plan["runtime"]);
+            if (plan["scoped_review_ids"] != null) payload["scoped_review_ids"] = Copy(plan["scoped_review_ids"]);
             bool fast = attempt.FastReviewIds != null;
             payload["planned_review_ids"] = fast ? JsonStrings(attempt.FastReviewIds!) : Copy(plan["selected_review_ids"]);
             payload["deferred_review_ids"] = fast ? new JsonObject() : Copy(plan["deferred_review_ids"]);

@@ -14,9 +14,9 @@ Install Appsectarium from NuGet or extract the complete ZIP outside the checkout
 
 For builds that list `--check`, repeat your setup command with that option before opening the session. It tests the local MCP handshake and verifies the checkout, version, and skill package. A failing check exits with status 2 and explains how to repair the setup or update the workspace pin. Add `--json` for automation. Omit `--scope project` on builds that predate project setup.
 
-> Use Appsectarium in Value mode to review my local changes against HEAD. Cite the source that decides each finding, account for the changed files, and save the review and a Markdown report. Tell me the report path and what remains open.
+> Use Appsectarium to review my local changes against HEAD at Standard effort. Account for the changed files, verify decisions where the evidence allows, and save the review and a Markdown report.
 
-Expect a Markdown report path and a close receipt, source citations for decided questions, and a list of remaining checks and coverage limits. Even a run with zero scanner leads accounts for changed paths. Keep the receipt and review data for a follow-up. [Review modes and reports](review.md) · [Resume a saved review](review-memory.md)
+Choose Fast or Full to change how much work the agent takes from the same queue. Standard is the default. Expect a Markdown report path and a close receipt, cited decisions, pending verification, and unassessed work with the first check to resume. Changed paths are accounted for even with zero scanner leads. [Effort and stopping rules](review-effort.md) · [Resume a saved review](review-memory.md)
 
 ## Choose where to register MCP
 

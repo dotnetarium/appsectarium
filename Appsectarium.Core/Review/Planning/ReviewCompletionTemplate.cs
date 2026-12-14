@@ -44,11 +44,22 @@ internal static partial class ReviewBundles
 
         var cache = BoundProjectInventory(root, directory, out _);
         var subjects = cache["identity_catalog"]!["subjects"]!.AsObject();
+        string[]? scope = null;
+        if (options.TryGetValue("--scope-review-ids", out var scopePath))
+        {
+            ProjectReceipt.Outside(root, Path.GetFullPath(scopePath));
+            var ids = Read(scopePath);
+            Require(ids.ValueKind == JsonValueKind.Array, "Review scope must be a JSON array of review IDs");
+            scope = ids.EnumerateArray().Select(id => id.ValueKind == JsonValueKind.String ? id.GetString()! :
+                throw new InvalidDataException("Review scope must contain only review IDs")).Order(ChangedSnapshot.PathOrder).ToArray();
+            Require(scope.Distinct(StringComparer.Ordinal).Count() == scope.Length && scope.All(subjects.ContainsKey),
+                "Scope must name distinct review IDs from the bound inventory");
+        }
         var entries = Objects(cache["entries"]).ToDictionary(e => Str(e["review_id"])!);
         var selected = new JsonArray();
         var deferred = new JsonObject();
         var excluded = new JsonObject();
-        foreach (string id in subjects.Select(s => s.Key).Order(ChangedSnapshot.PathOrder))
+        foreach (string id in (IEnumerable<string>?)scope ?? subjects.Select(s => s.Key).Order(ChangedSnapshot.PathOrder))
         {
             var entry = entries.GetValueOrDefault(id);
             if (policy == "comprehensive" && entry?["comprehensive_exclusion"] is JsonObject exclusion)
@@ -65,6 +76,7 @@ internal static partial class ReviewBundles
             ["native_review_ids"] = new JsonArray(), ["evidence"] = new JsonArray() });
         var draft = new JsonObject { ["schema_version"] = "1", ["policy"] = policy };
         if (runtime != null) draft["runtime"] = runtime;
+        if (scope != null) draft["scoped_review_ids"] = JsonStrings(scope);
         draft["selected_review_ids"] = selected;
         draft["deferred_review_ids"] = deferred;
         if (excluded.Count != 0) draft["excluded_review_ids"] = excluded;

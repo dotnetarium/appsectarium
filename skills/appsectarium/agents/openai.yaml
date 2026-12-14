@@ -1,0 +1,4 @@
+interface:
+  display_name: "Appsectarium"
+  short_description: "Review source with Fast, Standard, or Full effort"
+  default_prompt: "Review this repository with Appsectarium at Standard effort, verify the deciding evidence, and save the review."

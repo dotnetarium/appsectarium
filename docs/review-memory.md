@@ -14,7 +14,7 @@ For repeated scans of C# source, pass `--syntax-cache DIR` to `project prepare` 
 
 ## See what needs another look
 
-Save a baseline before changing the baseline checkout. Use the broadest applicable retained close, including a partial Comprehensive close. Keep a later Fast receipt for the verdicts it audited. Prepare the new inventory against the same repository, stream, deployment, and memory store.
+Save a baseline before changing the baseline checkout. Use the retained close for the broadest applicable scope, including a partial close. Keep later verification receipts with the decisions they updated. Prepare the new inventory against the same repository, stream, deployment, and memory store.
 
 ```sh
 appsectarium memory review-delta --close-receipt ../base/close.json > ../review-baseline.json
@@ -24,6 +24,13 @@ appsectarium memory review-delta --project-run ../head/project-run.json --baseli
 Use `review_queue.initial_review` for candidates without a retained decision, `review_queue.follow_up` for unsettled decisions, and `review_queue.revalidate` for prior decisions with changed dependencies, premises, or bindings. A follow-up includes its prior decision ID and any retained trace questions in `dependencies.questions`. Keep that investigation focused on the recorded missing fact.
 
 Carry `dependencies_unchanged` decisions as prior evidence. Keep adjacent questions from `reviewer_origin_leads` with the originating trace and review them on their own evidence. Unmatched prior reviews stay visible in `unmatched_baseline_reviews`. The combined `review_ids_to_recheck` array remains available to existing callers. [Review and record results](review.md)
+
+Use `affected_review_ids` for the scope of a delta review. It includes new
+and changed relationships and decisions with changed evidence or premises.
+Unchanged pending and unassessed work remains visible in `reviews` and
+`review_queue`. Use `changed_paths` to account for captured source paths
+with or without leads. Save the affected IDs as a JSON array and pass it to
+`state plan-template --scope-review-ids FILE`. [Effort and delta scope](review-effort.md)
 
 New inventories store an evidence digest for each admitted mutation marker, including markers added after the language scan. An exact snapshot-bound C# operation marker can locate a prior answer by its review ID and identical signal. The delta still checks the marker's recorded dependencies and premises. Older inventories with no recorded signal still require a recheck, as do pending decisions and limited marker pages. Keep historical baselines intact.
 
@@ -46,7 +53,7 @@ appsectarium state model-checkpoint --project-run "$PROJECT" --claim "$CLAIM" \
 
 Start with `scope.state` set to `planned` and a null `parent_revision`. Add checkpoints as checks are settled. Keep previous flows and check IDs, and link each new revision to its predecessor with a new `origin.checkpoint_id`. Cite applicable evidence for answers and exclusions. Before the `finished` checkpoint, give unfinished checks a disposition with the specific missing fact or reason for deferral. Resume with `state status` and retry the same write with its original key and input.
 
-The close receipt pins the exact model ID and revision under `result.threat_model`. Read that original model through the Comprehensive receipt or with `memory model-list --model ID --revision REV`. A later Fast close describes its own selected decisions. Keep the Comprehensive receipt to report the model and its pending checks after the audit.
+The close receipt pins the exact model ID and revision under `result.threat_model`. Read that original model through its receipt or with `memory model-list --model ID --revision REV`. A later verification close describes its selected decisions. Use the original receipt to report the model and its pending checks.
 
 For an explicitly requested worker continuation, supply the expanded `--work-plan` and `--threat-model MODEL.json`. Keep the work-plan ID and question on each investigated flow and check. The modeled worker continuation uses a separate invocation from an audit.
 

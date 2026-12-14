@@ -1,0 +1,267 @@
+"""Replay scripted source answers against the installed skill and native queue."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+PRESETS = {
+    "Fast": ("shared",),
+    "Standard": ("shared", "Ordinary", "Deployment"),
+    "Full": ("shared", "Ordinary", "Deployment", "Extra", "Stable", "Backlog"),
+}
+SHARED_CHECK = "Read the registered renderer and verify both callers reach it."
+DEPLOYMENT_CHECK = "Which route policy is deployed for this endpoint?"
+DEPLOYMENT_BLOCKER = "The staging route policy is unavailable."
+CHECKS = {
+    "shared": SHARED_CHECK,
+    "Ordinary": "Read the local write helper.",
+    "Deployment": DEPLOYMENT_CHECK,
+    "Extra": "Read the remaining helper.",
+    "Stable": "Read the retained helper.",
+    "Backlog": "Read the untouched helper.",
+    "Labels.cs": "Check whether the changed display label governs a protected effect.",
+}
+
+
+def source(directory):
+    directory.mkdir()
+    files = {
+        "Entry.cs": """using Microsoft.AspNetCore.Mvc;
+public class RouteController(Left l, Right r) : ControllerBase {
+    [HttpGet] public void Run([FromQuery] string label) { l.Pass(label); r.Pass(label); }
+}
+""",
+        "Report.cs": """using Microsoft.Extensions.Logging;
+public class Report(ILogger<Report> logger) { public void Show(string message) => logger.LogWarning(message); }
+""",
+        "Renderer.cs": """class FixtureRenderer {
+    public void Render(System.IO.TextWriter writer, string message) => writer.WriteLine(message);
+}
+""",
+    }
+    for name in ("Left", "Right"):
+        files[name + ".cs"] = f"public class {name}(Report report) {{ public void Pass(string text) => report.Show(text); }}\n"
+    for name in ("Ordinary", "Deployment", "Extra", "Stable", "Backlog"):
+        files[name + "Controller.cs"] = (
+            f"class {name}Controller {{\n    [HttpPost]\n    public void Update{name}(int id) {{ Save(id); }}\n"
+            "    private static void Save(int id) { }\n}\n"
+        )
+    for path, content in files.items():
+        (directory / path).write_text(content, encoding="utf-8")
+
+
+class Replay:
+    def __init__(self, scanner, directory, preset):
+        self.scanner = scanner
+        self.directory = directory
+        directory.mkdir()
+        self.env = dict(os.environ, APPSECTARIUM_STATE_HOME=str(directory / "state"))
+        self.config = self.save("config", {"repository_key": "fixture:preset-replay", "stream": preset,
+                                           "deployment": "staging"})
+        self.batches = []
+
+    def run(self, *args):
+        return json.loads(subprocess.check_output([self.scanner, *args], env=self.env))
+
+    def save(self, name, data):
+        path = self.directory / (name + ".json")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def prepare(self, checkout, name):
+        self.checkout = checkout
+        self.inventory = self.directory / name
+        self.run("project", "prepare", checkout, "--config", self.config, "--output", self.inventory)
+        self.project = self.inventory / "project-run.json"
+        self.groups = {key: [] for key in PRESETS["Full"]}
+        for entry in json.loads((self.inventory / "inventory.json").read_bytes())["entries"]:
+            path = entry["path"]
+            self.groups["shared" if path == "Report.cs" else path.removesuffix("Controller.cs")].append(entry["review_id"])
+        assert len(self.groups["shared"]) == 2 and all(len(self.groups[n]) == 1 for n in self.groups if n != "shared")
+
+    def ids(self, names):
+        return sorted(review for name in names for review in self.groups[name])
+
+    def claim(self, name, generation):
+        self.claim_file = self.save(name + "-claim", self.run("state", "claim", "--project-run", self.project,
+                                    "--expected-generation", str(generation), "--attempt-id", name, "--operation-key", name))
+
+    def owned(self, command, *args):
+        return self.run("state", command, "--project-run", self.project, "--claim", self.claim_file, *args)
+
+    def plan(self, name, names, scope, policy="value", parent=None):
+        flags = [] if scope is None else ["--scope-review-ids", scope]
+        draft = self.run("state", "plan-template", "--project-run", self.project, "--policy", policy, *flags)
+        selected = self.ids(names)
+        if policy == "value":
+            draft["deferred_review_ids"] = {review: "Resume with the next source check."
+                                            for review in draft["selected_review_ids"] if review not in selected}
+            draft["selected_review_ids"] = selected
+        assert draft["selected_review_ids"] == selected
+        parents = [] if parent is None else ["--expected-plan-id", parent]
+        return self.owned("plan", "--input", self.save(name, draft), "--operation-key", name, *parents)["result"]["plan_id"]
+
+    def batch(self, name, names, *, pending=False, named_case=None):
+        by_id = {review: group for group in names for review in self.groups[group]}
+        ids = sorted(by_id)
+        arguments = ("--review-ids", ",".join(ids))
+        work = self.owned("work", *arguments)
+        assert work["payload"]["review_ids"] == ids
+        bundles = self.directory / name
+        self.run("investigate", "review-bundles", self.checkout, "--inventory", self.inventory, "--output", bundles, *arguments)
+        if named_case is not None:
+            manifest = bundles / "manifest.json"
+            contents = json.loads(manifest.read_bytes())
+            contents["source_review_cases"] = [named_case]
+            manifest.write_text(json.dumps(contents), encoding="utf-8")
+        answered = {}
+        for request in (bundles / "requests").glob("*.json"):
+            responses = []
+            for review in json.loads(request.read_bytes())["review_ids"]:
+                group = by_id[review]
+                answered[review] = CHECKS[group]
+                unresolved = pending or group == "Deployment"
+                evidence = [{"path": "Report.cs" if group == "shared" else group + "Controller.cs",
+                             "start_line": 2 if group == "shared" else 3, "end_line": 2 if group == "shared" else 4}]
+                if group == "shared" and not pending:
+                    evidence.extend([{"path": "Entry.cs", "start_line": 3, "end_line": 3},
+                                     {"path": "Renderer.cs", "start_line": 2, "end_line": 2}])
+                responses.append({"review_id": review, "decision": "needs_review" if unresolved else "not_issue",
+                                  "confidence": "medium", "summary": CHECKS[group], "reason": "Scripted source answer.",
+                                  "checks": [CHECKS[group]] if unresolved else [],
+                                  "blockers": [DEPLOYMENT_BLOCKER] if group == "Deployment" else [],
+                                  "evidence": evidence})
+            subprocess.run([self.scanner, "investigate", "review-bundle-finalize", "--bundle", request,
+                            "--draft", self.save(name + "-" + request.stem, {"results": responses}), "--source-root", self.checkout,
+                            "--journal-dir", self.directory / (name + "-citations"), "--output", bundles / "responses" / request.name],
+                           check=True, env=self.env, stdout=subprocess.DEVNULL)
+        report = self.run("report", "--run", bundles, "--source-root", self.checkout)
+        parents = work["payload"]["expected_parents"]
+        links = [{"decision_id": r["decision_id"], "parents": parents[r["response"]["review_id"]], "reason": "Reviewed the deciding evidence."}
+                 for r in report["decision_records"] if parents[r["response"]["review_id"]] not in ([], [r["decision_id"]])]
+        extra = ["--supersessions", self.save(name + "-links", links)] if links else []
+        result = self.owned("record", "--work-package", self.save(name + "-work", work), "--run", bundles,
+                            "--operation-key", name, *extra)
+        self.batches.append(answered)
+        return result, self.status()
+
+    def status(self):
+        return self.run("state", "status", "--project-run", self.project)["completion"]
+
+    def close(self, name, result):
+        return self.save(name, self.run("state", "end", "--project-run", result["project_run"], "--claim", self.claim_file,
+                                       "--status", "auto", "--operation-key", name))
+
+
+def replay(scanner, root, base, head, preset, delta):
+    fixture = Replay(scanner, root, preset)
+    scope = None
+    all_groups = list(PRESETS["Full"])
+    if delta:
+        fixture.prepare(base, "base")
+        fixture.claim("baseline", 0)
+        fixture.plan("baseline-plan", ["Stable"], scope)
+        admission, _ = fixture.batch("baseline-stable", ["Stable"])
+        close = fixture.close("baseline-close", admission)
+        baseline = fixture.save("baseline", fixture.run("memory", "review-delta", "--close-receipt", close))
+        fixture.batches.clear()
+        fixture.prepare(head, "head")
+        comparison = fixture.run("memory", "review-delta", "--project-run", fixture.project, "--baseline", baseline)
+        all_groups = ["shared", "Ordinary", "Deployment", "Extra"]
+        assert comparison["affected_review_ids"] == fixture.ids(all_groups), comparison["affected_review_ids"]
+        assert comparison["changed_paths"]["added"] == ["Labels.cs"]
+        assert next(r for r in comparison["reviews"] if r["review_id"] in fixture.groups["Stable"])["next_action"] == "retain"
+        assert next(r for r in comparison["reviews"] if r["review_id"] in fixture.groups["Backlog"])["reasons"] == ["baseline_unassessed"]
+        scope = fixture.save("scope", comparison["affected_review_ids"])
+    else:
+        fixture.prepare(base, "base")
+
+    expected = [group for group in PRESETS[preset] if group in all_groups]
+    other = [group for group in expected if group != "shared"]
+    named_case = None
+    if delta:
+        excerpt = fixture.run("investigate", "source", head, "--path", "Labels.cs", "--start-line", "1", "--end-line", "1")
+        assert excerpt["results"]["text"].strip() == 'class Labels { public const string Title = "Summary"; }'
+        named_case = {"id": "labels", "owner_path": "Labels.cs", "actor": "Source maintainer",
+                      "conditions": "This change supplies a display label.", "status": "reviewed", "next_deciding_facts": [],
+                      "checks": [{"id": "label-effect", "question": CHECKS["Labels.cs"], "status": "satisfied",
+                                  "summary": "The checked file only declares a display label.",
+                                  "evidence": [{"path": "Labels.cs", "start_line": 1, "end_line": 1}]}]}
+    initial = expected if preset == "Standard" else ["shared"]
+    fixture.claim("review", int(delta))
+    plan = fixture.plan("priority-plan", initial, scope)
+    _, status = fixture.batch("priority", ["shared"], pending=True)
+    shared = fixture.groups["shared"]
+    assert set(status["pending_review_ids"]) == set(shared)
+    grouped = fixture.run("investigate", "review-inventory-list", "--inventory", fixture.inventory,
+                          "--selection", "comprehensive", "--group-by", "handoff")
+    assert any(set(group["review_ids"]) == set(shared) for group in grouped["groups"])
+    # Simulate interruption between batches. A fresh CLI process reads the saved claim and work.
+    checkpoint = fixture.save("resume", {"plan_id": plan, "verify_ids": shared, "deciding_fact": SHARED_CHECK})
+    resumed_queue = json.loads(checkpoint.read_bytes())
+    resumed = fixture.owned("work", "--review-ids", ",".join(resumed_queue["verify_ids"]))["payload"]
+    assert resumed["plan_id"] == resumed_queue["plan_id"]
+    assert all(resumed["expected_parents"][review] for review in shared)
+    result, status = fixture.batch("verify-shared", ["shared"], named_case=named_case if not other else None)
+    assert status["pending_review_ids"] == []
+    if preset == "Full":
+        fixture.plan("broader-plan", all_groups, scope, policy="comprehensive", parent=plan)
+    if other:
+        result, status = fixture.batch("remaining", other, named_case=named_case)
+    assert status["missing_or_conflicting_review_ids"] == []
+    pending = fixture.ids(["Deployment"]) if "Deployment" in expected else []
+    assert status["pending_review_ids"] == pending
+    unassessed = fixture.ids([group for group in all_groups if group not in expected])
+    assert sorted(status["deferred_review_ids"]) == unassessed
+    outside = status.get("outside_scope_review_ids", [])
+    assert outside == (fixture.ids(["Stable", "Backlog"]) if delta else [])
+    first, verification = fixture.batches[:2]
+    assert first == verification == {review: SHARED_CHECK for review in shared}
+    checked = {review: question for batch in fixture.batches for review, question in batch.items()}
+    assert checked == {review: CHECKS[group] for group in expected for review in fixture.groups[group]}
+    close = fixture.close("review-close", result)
+    report = fixture.run("report", "--close-receipt", close)
+    if pending:
+        response, = (row["response"] for row in report["decision_records"] if row["response"]["review_id"] in pending)
+        assert response["checks"] == [DEPLOYMENT_CHECK] and response["investigation"]["blockers"] == [DEPLOYMENT_BLOCKER]
+    if delta:
+        assert report["source_review_cases"] == [named_case]
+    stop = "missing_prerequisite" if pending else "effort_complete"
+    outcome = {"scope": "delta" if delta else "repository", "preset": preset, "checked": checked, "verified": sorted(shared),
+               "pending": pending, "unassessed": unassessed, "outside_scope": outside, "stop": stop,
+               "named_checks": report.get("source_review_cases", [])}
+    fixture.save("outcome", outcome)
+    return outcome
+
+
+def check(scanner, root):
+    skill = scanner.parent / "skills" / "appsectarium"
+    entry = (skill / "SKILL.md").read_text(encoding="utf-8")
+    guide = skill / "references" / "package" / "docs" / "review-effort.md"
+    assert "references/package/docs/review-effort.md" in entry
+    rules = guide.read_text(encoding="utf-8")
+    assert rules == (scanner.parent / "docs" / guide.name).read_text(encoding="utf-8")
+    assert all(f"| **{preset}**" in rules for preset in PRESETS)
+    base, head = root / "base", root / "head"
+    source(base)
+    shutil.copytree(base, head)
+    for path in ("Report.cs", "OrdinaryController.cs", "DeploymentController.cs", "ExtraController.cs"):
+        with (head / path).open("a", encoding="utf-8") as output:
+            output.write("// Source changed in the fixture delta.\n")
+    (head / "Labels.cs").write_text('class Labels { public const string Title = "Summary"; }\n', encoding="utf-8")
+    for delta in (False, True):
+        fast, standard, full = (replay(scanner, root / f"{preset}-{delta}", base, head, preset, delta) for preset in PRESETS)
+        assert fast["checked"].keys() < standard["checked"].keys() < full["checked"].keys()
+        assert fast["verified"] == standard["verified"] == full["verified"]
+        assert fast["stop"] == "effort_complete" and standard["stop"] == full["stop"] == "missing_prerequisite"
+        print(json.dumps([fast, standard, full], sort_keys=True))
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        check(Path(sys.argv[1]).resolve(), Path(directory))

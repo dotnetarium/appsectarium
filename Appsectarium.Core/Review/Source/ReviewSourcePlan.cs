@@ -15,11 +15,22 @@ internal static partial class ReviewBundles
 
     public static JsonObject SourcePlanFromClose(string path, bool supporting)
     {
-        var binding = Reporting.ClosedReport.ReadCloseBinding(path);
-        var project = Reporting.ProjectReceipt.Open(binding.Run);
+        var receipt = Read(path);
+        var binding = Reporting.ClosedReport.ReadCloseBinding(receipt);
+        var descriptor = Reporting.ProjectReceipt.Resolve(binding.Run);
+        var project = Reporting.ProjectReceipt.Open(binding.Run, descriptor);
         Reporting.ClosedReport.CheckAdmittedProject(project, binding, "Admitted project run differs from the close receipt");
         var cache = ReadInventoryCache(project.Inventory, project.SourceRoot, out var fingerprint);
-        Require(cache["scan"]!["impact_scope"] == null, "Comprehensive continuation requires a full-repository plan");
+        string store = Str(descriptor["state_store"])!;
+        string streamKey = StateStreamKey(Str(descriptor["repository_key"])!, Str(descriptor["stream"])!);
+        bool scoped = Typed(receipt, "result", System.Text.Json.JsonValueKind.Object).TryGetProperty("scoped_review_ids", out _);
+        var closed = scoped || File.Exists(Path.Combine(store, "transactions.jsonl"))
+            ? Journal(store, streamKey, false, project: state => state.ClosedScope(streamKey, binding.Generation, binding.Digest),
+                through: Number(receipt, "sequence"))
+            : null;
+        var scope = closed?["review_ids"];
+        Require(!scoped || scope != null, "Close receipt differs from the pinned source review scope");
+        Require(scope != null || cache["scan"]!["impact_scope"] == null, "Comprehensive continuation requires a full-repository plan");
         var summary = Read(Path.Combine(project.Inventory, "inventory.json"));
         Require(Text(summary, "input_fingerprint") == fingerprint, "Inventory summary does not match cache");
         var catalog = cache["identity_catalog"];
@@ -28,11 +39,13 @@ internal static partial class ReviewBundles
         if (key.StartsWith(prefix, StringComparison.Ordinal) && key.Length == prefix.Length + 64 && key[prefix.Length..].All(char.IsAsciiHexDigit))
             Require(key == prefix + Digest(BoundRoot(project.SourceRoot)), "Local inventory belongs to a different source folder");
         var excluded = Objects(cache["entries"]).Where(e => e["comprehensive_exclusion"] != null).Select(e => Str(e["review_id"])!).ToHashSet(StringComparer.Ordinal);
-        string[] ids = [.. catalog!["subjects"]!.AsObject().Select(p => p.Key).Where(id => !excluded.Contains(id)).Order(ChangedSnapshot.PathOrder)];
-        return BuildSourcePlan(project.SourceRoot, cache, fingerprint, ids, supporting);
+        var candidates = scope is JsonArray scopedIds ? scopedIds.Select(id => Str(id)!) : catalog!["subjects"]!.AsObject().Select(p => p.Key);
+        bool nominated = Flag(closed?["nominated"]);
+        string[] ids = [.. candidates.Where(id => nominated || !excluded.Contains(id)).Order(ChangedSnapshot.PathOrder)];
+        return BuildSourcePlan(project.SourceRoot, cache, fingerprint, ids, supporting, pinToClaims: scope != null);
     }
 
-    private static JsonObject BuildSourcePlan(string root, JsonObject cache, string fingerprint, string[] ids, bool supporting)
+    private static JsonObject BuildSourcePlan(string root, JsonObject cache, string fingerprint, string[] ids, bool supporting, bool pinToClaims = false)
     {
         const int budget = 48 * 1024;
         var order = ChangedSnapshot.PathOrder;
@@ -43,6 +56,8 @@ internal static partial class ReviewBundles
         var scope = cache["scan"]!["impact_scope"];
         var included = scope == null ? null : Objects(scope["changed_files"]).Concat(Objects(scope["included_files"]))
             .Select(f => Str(f["path"])!).ToHashSet(StringComparer.Ordinal);
+        if (pinToClaims)
+            included = claims.Select(e => Str(e["path"])!).ToHashSet(StringComparer.Ordinal);
         var failed = Objects(cache["scan"]!["coverage"]!["files"]).Where(f => Str(f["status"]) == "parse_failed").Select(f => Str(f["path"])!).ToHashSet(StringComparer.Ordinal);
         var assignments = new JsonArray();
         var excluded = new JsonArray();
@@ -132,6 +147,7 @@ internal static partial class ReviewBundles
         var plan = new JsonObject { ["schema_version"] = "1", ["source_fingerprint"] = Copy(cache["source_fingerprint"]), ["inventory_fingerprint"] = fingerprint,
             ["selected_review_ids"] = JsonStrings(requested.Order(order)), ["include_supporting_source"] = supporting, ["excluded_sources"] = excluded,
             ["assignments"] = assignments, ["limitations"] = JsonStrings(limitations), ["plan_id"] = "" };
+        if (pinToClaims) plan["pin_to_claims"] = true;
         plan["plan_id"] = Digest(WireJson(plan));
         return plan;
     }

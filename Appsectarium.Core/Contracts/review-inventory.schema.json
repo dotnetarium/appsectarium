@@ -117,6 +117,7 @@
         "source_fingerprint": {"type": "string"},
         "inventory_fingerprint": {"type": "string"},
         "selected_review_ids": {"type": "array", "items": {"type": "string"}},
+        "pin_to_claims": {"type": "boolean", "default": false, "x-omit-default": true},
         "include_supporting_source": {"type": "boolean", "default": false},
         "excluded_sources": {"type": "array", "items": {"$ref": "#/$defs/ExcludedSource"}, "default": []},
         "assignments": {"type": "array", "items": {"$ref": "#/$defs/Assignment"}},

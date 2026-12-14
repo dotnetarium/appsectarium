@@ -19,6 +19,7 @@ from dotnet_tool_package import TARGETS, VERSION, archive_name, checked_files, e
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = "skills/appsectarium"
+LOCAL_SKILL = [f"{SKILL}/{name}" for name in ("SKILL.md", "agents/openai.yaml", "references/host-review.md")]
 UPSTREAM_SKILLS = {
     "mehscan-security": "appsectarium",
     "mehscan-report-quality": "appsectarium-report-quality",
@@ -151,6 +152,8 @@ def smoke_agents(executable, reviewer, env):
     for script in ("test-review-continuity.py", "test-local-mcp.py"):
         subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / script), str(executable)],
                        check=True, timeout=120, env=env)
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-review-presets.py"), str(executable)],
+                   check=True, timeout=300, env=env)
     subprocess.run([sys.executable, "-B", str(ROOT / "scripts/test-agent-setup.py"), str(executable),
                     str(reviewer / "scripts/test-installed-review.py")],
                    check=True, timeout=120, env=env)
@@ -231,6 +234,7 @@ def create_package(publish, reviewer, output, rid, catalog=None, cross_version=N
         "docs/dotnet-preview.md",
         "docs/local-mcp.md",
         "docs/review-cli.md",
+        "docs/review-effort.md",
         "docs/review-memory.md",
         "docs/review-sharing-dotnet.md",
         "docs/review.md",
@@ -245,9 +249,11 @@ def create_package(publish, reviewer, output, rid, catalog=None, cross_version=N
         stage = root / "stage"
         copy_payload(publish, stage, runtime)
         reviewer_files = stage_reviewer(reviewer, stage, checked_files(reviewer_files))
+        copy_payload(ROOT, stage, LOCAL_SKILL)
         copy_payload(ROOT, stage, local_docs)
         copy_payload(ROOT / "Appsectarium.Core" / "Contracts", stage / "schemas", contracts)
-        files = checked_files([*runtime, *reviewer_files, *local_docs, *(f"schemas/{name}" for name in contracts)])
+        files = checked_files([*runtime, *sorted(set(reviewer_files) | set(LOCAL_SKILL)), *local_docs,
+                               *(f"schemas/{name}" for name in contracts)])
         files = checked_files([manifest, *make_skill_portable(stage, files)])
         (stage / manifest).write_text(json.dumps({"schema_version": "1.0", "product": "appsectarium",
             "version": version, "platform": system, "architecture": architecture, "files": files}, indent=2) + "\n", encoding="utf-8")

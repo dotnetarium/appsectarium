@@ -5,7 +5,7 @@ namespace Appsectarium;
 
 internal static partial class ReviewBundles
 {
-    private sealed record AuditClose(string Project, ulong Generation, JsonObject Parent, string[]? FastReviewIds)
+    private sealed record AuditClose(string Project, ulong Generation, JsonObject Parent, string[]? FastReviewIds, bool TargetedVerification)
     {
         internal static AuditClose ReadReceipt(string path, Dictionary<string,string> options)
         {
@@ -19,22 +19,40 @@ internal static partial class ReviewBundles
             ClosedReport.CheckAdmittedProject(project, binding, "Admitted project differs from the close receipt");
             var report = ClosedReport.ReadReceipt(binding, true);
             var records = Objects(report["decision_records"]).ToArray();
-            Require(policy != null || records.Length > 0, "Closed report has no admitted decisions to audit");
+            bool targeted = options.TryGetValue("--verify-review-ids", out var selection);
+            bool fast = options.TryGetValue("--fast-review-ids", out var legacySelection);
+            Require(!targeted || !fast, "Specify one verification selection");
+            bool scoped = receipt.GetProperty("result").TryGetProperty("scoped_review_ids", out var scope) && scope.ValueKind == System.Text.Json.JsonValueKind.Array;
+            Require(policy != null || targeted || records.Length > 0 || scoped && !fast, "Closed report has no admitted decisions to audit");
             string[]? fastReviewIds = null;
-            if (options.TryGetValue("--fast-review-ids", out var selection))
+            if (targeted || fast)
             {
-                Require(policy == null, "A Fast audit cannot extend the review policy");
-                fastReviewIds = selection.Split(',').Order(ChangedSnapshot.PathOrder).ToArray();
+                Require(policy == null, "Targeted verification cannot extend the review policy");
+                fastReviewIds = (selection ?? legacySelection)!.Split(',').Order(ChangedSnapshot.PathOrder).ToArray();
                 var admitted = records.Select(r => Str(r["response"]?["review_id"])).ToHashSet(StringComparer.Ordinal);
-                Require(fastReviewIds.Distinct(StringComparer.Ordinal).Count() == fastReviewIds.Length &&
-                    fastReviewIds.All(admitted.Contains), "Fast audit IDs must be distinct, nonempty and admitted by the close receipt");
+                Require(fastReviewIds.Distinct(StringComparer.Ordinal).Count() == fastReviewIds.Length && fastReviewIds.All(id => id.Length != 0),
+                    "Verification IDs must be distinct and nonempty");
+                Require(targeted || fastReviewIds.All(admitted.Contains), "Fast audit IDs must be admitted by the close receipt");
             }
-            return new(projectPath, generation, new() { ["sequence"] = Number(receipt, "sequence"), ["findings_sha256"] = digest }, fastReviewIds);
+            return new(projectPath, generation, new() { ["sequence"] = Number(receipt, "sequence"), ["findings_sha256"] = digest }, fastReviewIds, targeted);
         }
     }
 
     private sealed partial class LocalReviewState
     {
+        internal JsonObject ClosedScope(string key, ulong generation, string digest)
+        {
+            Require(streams.TryGetValue(key, out var stream) && stream.Current.Generation == generation &&
+                stream.Current.ClosedAt == Sequence && stream.Current.ReportDigest == digest,
+                "Source review receipt differs from the journal close");
+            var attempt = stream!.Current;
+            return attempt.ScopedReviews == null ? [] : new()
+            {
+                ["review_ids"] = JsonStrings(attempt.FastReviewIds?.AsEnumerable() ?? attempt.ScopedReviews.Order(ChangedSnapshot.PathOrder)),
+                ["nominated"] = attempt.FastReviewIds != null
+            };
+        }
+
         internal void CheckAuditBuild(string key, ulong generation, JsonObject parent, string digest)
         {
             if (!streams.TryGetValue(key, out var stream)) return;
@@ -48,7 +66,7 @@ internal static partial class ReviewBundles
         {
             if (cmd["audit_parent"] is not {} parent)
             {
-                Require(cmd["continuation_policy"] == null && cmd["routed_source_generation"] == null && fastReviewIds == null,
+                Require(cmd["continuation_policy"] == null && cmd["routed_source_generation"] == null && fastReviewIds == null && !Flag(cmd["targeted_verification"]),
                     "Audit continuation requires a close receipt");
                 return null;
             }
@@ -59,17 +77,18 @@ internal static partial class ReviewBundles
             if (fastReviewIds != null)
             {
                 Require(cmd["continuation_policy"] == null && plan["runtime"] == null,
-                    "Fast nominations require a manual receipt audit without scope extension");
-                var selected = Words(plan, "selected_review_ids").ToHashSet(StringComparer.Ordinal);
+                    "Verification nominations require a manual receipt claim without scope extension");
+                var selected = prior.SelectedReviews.ToHashSet(StringComparer.Ordinal);
                 Require(fastReviewIds.Length > 0 && fastReviewIds.Distinct(StringComparer.Ordinal).Count() == fastReviewIds.Length &&
-                    fastReviewIds.All(selected.Contains), "Fast audit IDs must be distinct and selected in the parent plan");
+                    fastReviewIds.All(selected.Contains), "Verification IDs must be distinct and selected in the parent plan");
                 foreach (string review in fastReviewIds)
-                    Require(FastHead(stream, prior, review) != null,
-                        "Fast nominations require current decisions admitted by the parent generation");
+                    Require(Flag(cmd["targeted_verification"]) ? ReviewHeads(stream, prior, review)?.Any(prior.Admissions.Contains) == true :
+                        FastHead(stream, prior, review) != null, "Verification requires current decisions admitted by the parent generation");
             }
             if (cmd["continuation_policy"] == null) return plan;
 
-            Require(Str(cmd["continuation_policy"]) == "comprehensive" && Str(plan["policy"]) == "value" && prior.Binding["impact_scope"] == null,
+            Require(Str(cmd["continuation_policy"]) == "comprehensive" && Str(plan["policy"]) == "value" &&
+                (prior.Binding["impact_scope"] == null || plan["scoped_review_ids"] != null),
                 "Comprehensive continuation requires a closed full-repository Value plan");
             var runtime = plan["runtime"]?.AsObject();
             if (Num(cmd["routed_source_generation"]) is {} routed)
@@ -90,10 +109,16 @@ internal static partial class ReviewBundles
             return ComprehensiveExtension(prior, plan);
         }
 
-        private static string? FastHead(StreamState stream, Attempt attempt, string review)
+        private static SortedSet<string>? ReviewHeads(StreamState stream, Attempt attempt, string review)
         {
             var subject = Subject(attempt.Binding["subjects"]![review]!, attempt.Binding["assessment_context"], attempt.Binding["deployment"]);
-            if (!stream.Heads.TryGetValue(subject, out var heads) || heads.Count != 1) return null;
+            return stream.Heads.GetValueOrDefault(subject);
+        }
+
+        private static string? FastHead(StreamState stream, Attempt attempt, string review)
+        {
+            var heads = ReviewHeads(stream, attempt, review);
+            if (heads?.Count != 1) return null;
             string head = heads.Single();
             return attempt.Admissions.Contains(head) ? head : null;
         }
@@ -126,14 +151,16 @@ internal static partial class ReviewBundles
 
         private static JsonObject ComprehensiveExtension(Attempt prior, JsonNode plan)
         {
-            var excluded = prior.Binding["comprehensive_exclusions"] as JsonObject;
+            var scope = prior.ScopedReviews ?? Object(prior.Binding, "subjects").Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
+            var excluded = PlanExclusions(prior.Binding, "comprehensive", scope);
             // The plan hash uses the declared field order, including optional exclusions.
             var extended = Pick(plan, "schema_version", "inventory_input_fingerprint", "policy");
             extended["policy"] = "comprehensive";
             if (plan["runtime"] is {} runtime) extended["runtime"] = Copy(runtime);
-            extended["selected_review_ids"] = JsonStrings(Object(prior.Binding, "subjects").Select(p => p.Key).Where(id => excluded?.ContainsKey(id) != true).Order(ChangedSnapshot.PathOrder));
+            if (plan["scoped_review_ids"] != null) extended["scoped_review_ids"] = Copy(plan["scoped_review_ids"]);
+            extended["selected_review_ids"] = JsonStrings(scope.Where(id => !excluded.ContainsKey(id)).Order(ChangedSnapshot.PathOrder));
             extended["deferred_review_ids"] = new JsonObject();
-            if (excluded != null) extended["excluded_review_ids"] = Copy(excluded);
+            if (excluded.Count > 0) extended["excluded_review_ids"] = excluded;
             extended["change_pass"] = Copy(plan["change_pass"]);
             extended["native_coverage_limits"] = Copy(plan["native_coverage_limits"]);
             return extended;

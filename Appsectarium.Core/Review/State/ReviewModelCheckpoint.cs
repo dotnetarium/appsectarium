@@ -72,7 +72,7 @@ internal static partial class ReviewBundles
         CheckStore(root, memory!);
         return Journal(journal, key, false, operation, action, state =>
         {
-            state.CheckModelCheckpoint(key, action);
+            state.CheckModelCheckpoint(key, action, checks.Values.SelectMany(check => ModelStrings(check, "review_ids")));
             // Commit the model before the journal can reference it. If the journal write is interrupted,
             // the same checkpoint can reuse the archived revision and complete the link.
             try
@@ -105,10 +105,11 @@ internal static partial class ReviewBundles
 
     private sealed partial class LocalReviewState
     {
-        internal void CheckModelCheckpoint(string key, JsonObject action)
+        internal void CheckModelCheckpoint(string key, JsonObject action, IEnumerable<string> reviewIds)
         {
             if (!streams.TryGetValue(key, out var stream)) throw new InvalidDataException("Unknown state stream");
             ValidateModelCheckpoint(action, stream);
+            Require(reviewIds.All(stream.Current.InPinnedScope), "Model checkpoint includes reviews outside the pinned review scope");
         }
 
         private static JsonObject ValidateModelCheckpoint(JsonObject action, StreamState stream)
