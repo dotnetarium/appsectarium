@@ -33,17 +33,23 @@ Reopen a saved question when the fact that decided it changes.
 
 ## Prepare a new review
 
-Use `project prepare` for a repository. For a PR, use
-`investigate review-inventory` with a stable `--repository-key`, pinned `--changed-from` and `--target`,
-the applicable `--merge-base`, and a [diff mode](../../../docs/scanning.md#pick-the-scan-scope).
-Bind the resulting inventory with `project bind`. Inspect `impact_scope` and
+For a repository, prepare one inventory and project before the first claim.
+Use `project prepare` with `--all-marker-pages true --memory-mode persistent`.
+For a PR, use `investigate review-inventory` with `--all-marker-pages true`,
+a stable `--repository-key`, pinned `--changed-from` and `--target`, the
+applicable `--merge-base`, and a [diff mode](../../../docs/scanning.md#pick-the-scan-scope).
+Bind the resulting inventory with `project bind --memory-mode persistent`.
+Use temporary memory only when the user requests it. Check the preparation
+result and report any persistent memory error. Inspect `impact_scope` and
 pin the IDs whose relationships are affected by the change. A broader scan
 can provide context for this decision. Keep all changed paths in the plan's
 `change_pass`, including deletions and zero-candidate paths. Compare base and
 current evidence as available.
 
 For a retained delta, compare equivalent inventories using the same
-repository key, stream, deployment, and memory store. Save the comparison and
+repository key, stream, deployment, memory store, and marker admission mode.
+Use the baseline inventory's `marker_admission.all_pages` to choose the mode.
+Save the comparison and
 its affected IDs. Keep the changed paths as required queue checks. Supplement
 the captured source paths with the pinned Git comparison or supplied change
 manifest when available.

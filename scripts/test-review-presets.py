@@ -78,7 +78,9 @@ class Replay:
     def prepare(self, checkout, name):
         self.checkout = checkout
         self.inventory = self.directory / name
-        self.run("project", "prepare", checkout, "--config", self.config, "--output", self.inventory)
+        prepared = self.run("project", "prepare", checkout, "--config", self.config, "--output", self.inventory,
+                            "--all-marker-pages", "true")
+        assert prepared["memory"]["status"] == "captured", prepared["memory"]
         self.project = self.inventory / "project-run.json"
 
     def prepare_fixture(self, checkout, name):
@@ -398,6 +400,81 @@ def walkthrough(scanner, root):
     assert not applicable_fact()
 
 
+def marker_continuity(scanner, root):
+    checkout = root / "marker-source"
+    checkout.mkdir()
+    for name, count in (("Updates", 10), ("Unchanged", 1)):
+        methods = "\n".join(f"    [HttpPost] public void Update{index}(int id) {{ Save(id); }}"
+                            for index in range(count))
+        (checkout / f"{name}Controller.cs").write_text(
+            f"class {name}Controller {{\n{methods}\n    private static void Save(int id) {{ }}\n}}\n", encoding="utf-8")
+
+    fixture = Replay(scanner, root / "markers", "markers")
+    fixture.prepare(checkout, "inventory")
+
+    def entries(directory):
+        return {entry["review_id"]: entry for entry in json.loads((directory / "inventory.json").read_bytes())["entries"]}
+
+    legacy, page = fixture.directory / "legacy", fixture.directory / "page"
+    arguments = ("investigate", "review-inventory", checkout, "--repository-key", "fixture:preset-replay")
+    fixture.run(*arguments, "--output", legacy)
+    fixture.run(*arguments, "--continue-from", legacy, "--marker-page", "1", "--output", page)
+    early, supplemental, combined = entries(legacy), entries(page), entries(fixture.inventory)
+    assert len(early) == 9 and len(supplemental) == 2 and early.keys().isdisjoint(supplemental)
+    assert combined.keys() == early.keys() | supplemental.keys()
+    overview = json.loads((fixture.inventory / "overview.json").read_bytes())
+    assert overview["marker_admission"] == {"page": 0, "recognized": 11, "previously_admitted": 0,
+                                              "admitted": 11, "budget_deferred": 0, "all_pages": True}
+
+    changed = fixture.directory / "changed.txt"
+    changed.write_text("UpdatesController.cs\n", encoding="utf-8")
+    impact = fixture.directory / "impact"
+    fixture.run(*arguments, "--files-from", changed, "--all-marker-pages", "true", "--output", impact)
+    assert entries(impact).keys() == {rid for rid, entry in combined.items() if entry["path"] == "UpdatesController.cs"}
+
+    def record(name, ids):
+        selection = ("--review-ids", ",".join(sorted(ids)))
+        work = fixture.owned("work", *selection)
+        bundles = fixture.directory / name
+        manifest = fixture.run("investigate", "review-bundles", checkout, "--inventory", fixture.inventory,
+                               "--output", bundles, *selection)
+        assert manifest["review_count"] == len(ids)
+        for request in (bundles / "requests").glob("*.json"):
+            results = []
+            for rid in json.loads(request.read_bytes())["review_ids"]:
+                entry = combined[rid]
+                results.append({"review_id": rid, "decision": "not_issue", "confidence": "medium",
+                                "summary": "The fixture operation delegates to its empty helper.",
+                                "reason": "The helper has no protected effect.",
+                                "evidence": [{"path": entry["path"], "start_line": entry["line"],
+                                              "end_line": entry["line"]}]})
+            subprocess.run([scanner, "investigate", "review-bundle-finalize", "--bundle", request,
+                            "--draft", fixture.save(request.stem, {"results": results}), "--source-root", checkout,
+                            "--journal-dir", fixture.directory / "citations", "--output", bundles / "responses" / request.name],
+                           check=True, env=fixture.env, stdout=subprocess.DEVNULL)
+        return fixture.owned("record", "--work-package", fixture.save(name + "-work", work), "--run", bundles,
+                             "--operation-key", name)
+
+    priority_id = min(early)
+    fixture.groups = {"priority": [priority_id], "broader": sorted(combined.keys() - {priority_id})}
+    fixture.claim("marker-review", 0)
+    priority = fixture.plan("marker-priority", ["priority"], None)
+    record("marker-priority-batch", {priority_id})
+    fixture.plan("marker-full", ["priority", "broader"], None, policy="full", parent=priority)
+    admission = record("marker-broader-batch", combined.keys() - {priority_id})
+    assert fixture.status()["review_work_complete"]
+    close = fixture.close("marker-close", admission)
+    assert json.loads(close.read_bytes())["memory"]["status"] == "retained"
+    assert fixture.run("memory", "export", "--close-receipt", close)
+    ledger = fixture.directory / "ledger.json"
+    fixture.run("investigate", "review-ledger", "--inventory", fixture.inventory, "--history", fixture.directory,
+                "--output", ledger)
+    assert json.loads(ledger.read_bytes())["reviewed"].keys() == combined.keys()
+    history = fixture.run("state", "history", "--project-run", fixture.project)
+    assert len(history["attempts"]) == 1
+    assert {record["response"]["review_id"] for record in history["decisions"].values()} == combined.keys()
+
+
 def check(scanner, root):
     skill = scanner.parent / "skills" / "appsectarium"
     entry = (skill / "SKILL.md").read_text(encoding="utf-8")
@@ -419,6 +496,7 @@ def check(scanner, root):
     host = (skill / "references" / "host-review.md").read_text(encoding="utf-8")
     assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
     assert "For a Full review, finish the priority work" in host and "state plan-template --policy full" in host
+    assert "--all-marker-pages true --memory-mode persistent" in host
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)
@@ -433,6 +511,7 @@ def check(scanner, root):
         assert fast["stop"] == "effort_complete" and standard["stop"] == full["stop"] == "missing_prerequisite"
         print(json.dumps([fast, standard, full], sort_keys=True))
     walkthrough(scanner, root / "walkthrough")
+    marker_continuity(scanner, root)
 
 
 if __name__ == "__main__":

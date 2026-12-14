@@ -16,7 +16,7 @@ For builds that list `--check`, repeat your setup command with that option befor
 
 > Use Appsectarium for a static Standard review of my local changes against HEAD. Verify the controls from source and supplied evidence, and save the review and a Markdown report.
 
-Choose Fast or Full to change how much work the agent takes from the same queue. Standard is the default. Expect a Markdown report path and a close receipt, cited decisions, pending verification, and unassessed work with the first check to resume. Changed paths are accounted for even with zero scanner leads. [Static review scope](review-effort.md#static-review-scope) · [Effort and stopping rules](review-effort.md) · [Resume a saved review](review-memory.md)
+Choose Fast or Full to change how much work the agent takes from the same queue. Standard is the default. Each preset saves its decisions in persistent local memory unless you request temporary memory. Expect a Markdown report path and a close receipt, cited decisions, pending verification, and unassessed work with the first check to resume. Changed paths are accounted for even with zero scanner leads. [Static review scope](review-effort.md#static-review-scope) · [Effort and stopping rules](review-effort.md) · [Resume a saved review](review-memory.md)
 
 ## Choose where to register MCP
 

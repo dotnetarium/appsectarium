@@ -72,7 +72,8 @@ internal static partial class ReviewBundles
             .Select(e => FindingContract.ReadReview(JsonSerializer.SerializeToElement(e, OutputContext.Default.JsonObject), "Candidate"))
             .ToDictionary(e => Str(e["id"])!));
         var markers = new Lazy<Dictionary<string, JsonObject>>(() => MutationPage(new Repository(root).Discover(), scan, checked((int)(ulong)cache["marker_admission"]!["page"]!),
-            Flag(cache["include_review_material"])).Evidence.Select(e => FindingContract.ReadReview(JsonSerializer.SerializeToElement(e, OutputContext.Default.JsonObject), "Evidence"))
+            Flag(cache["include_review_material"]), allPages: Flag(cache["marker_admission"]?["all_pages"])).Evidence
+            .Select(e => FindingContract.ReadReview(JsonSerializer.SerializeToElement(e, OutputContext.Default.JsonObject), "Evidence"))
             .ToDictionary(e => Str(e["id"])!));
         return request =>
         {

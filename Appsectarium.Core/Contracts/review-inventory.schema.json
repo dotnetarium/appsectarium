@@ -263,7 +263,8 @@
         "recognized": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
         "previously_admitted": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
         "admitted": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
-        "budget_deferred": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}
+        "budget_deferred": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "all_pages": {"type": "boolean", "default": false, "x-omit-default": true}
       },
       "required": ["page", "recognized", "previously_admitted", "admitted", "budget_deferred"]
     },

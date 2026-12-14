@@ -19,7 +19,9 @@ as you go. Continue from the last recorded batch while an answerable check
 remains within the selected effort and allowance.
 
 For a fresh review, build the queue from the inventory and a bounded source
-walkthrough. For a continuation, load the saved queue and native status first.
+walkthrough. Prepare all marker pages in that inventory and use persistent
+local memory unless the user requests temporary memory. For a continuation,
+load the saved queue and native status first.
 In Standard and Full, trace applicable actors, operations, and controls.
 Add a named check when the source supplies a deciding question with no native
 ID. Retain cited facts and unresolved checks for the next session.

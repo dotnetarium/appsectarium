@@ -25,19 +25,21 @@ Use a saved project when reviewing successive versions of the same source. Put t
 ```
 
 ```sh
-appsectarium project prepare . --config ../review/project.json --output ../review/inventory
+appsectarium project prepare . --config ../review/project.json --output ../review/inventory \
+  --all-marker-pages true --memory-mode persistent
 ```
 
-This records the source snapshot and writes the inventory and `project-run.json`. Give that project reference to the reviewer. Keep the repository key, stream, and memory store for follow-ups. For a one-off run use `--memory-mode temporary`. [Keep a saved review](review-memory.md#keep-the-review-context)
+This records the source snapshot and writes one inventory and `project-run.json` for all presets. Give that project reference to the reviewer. Keep the repository key, stream, and persistent memory store for follow-ups. Choose `--memory-mode temporary` when you want a one-off run. [Keep a saved review](review-memory.md#keep-the-review-context)
 
 To start from an existing inventory, build it with a stable key and bind it to the review stream. Git-backed inventories need the explicit key at creation time.
 
 ```sh
-appsectarium investigate review-inventory . --repository-key team:orders --output ../review/existing
-appsectarium project bind --source-root . --inventory ../review/existing --stream main
+appsectarium investigate review-inventory . --repository-key team:orders --output ../review/existing \
+  --all-marker-pages true
+appsectarium project bind --source-root . --inventory ../review/existing --stream main --memory-mode persistent
 ```
 
-Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. For large ASP.NET inventories, `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` opens another page of mutation-handler questions. The overview tracks recognized, admitted, and deferred markers.
+Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. The combined inventory admits all eligible markers within that scope. Existing paged inventories support `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` for standalone page inspection. The overview tracks recognized, admitted, and deferred markers, and records `all_pages` for a combined inventory. [Resume a review](review-effort.md#start-or-resume)
 
 Use `state plan-template --project-run FILE --selection policy` to see the scanner's priority hints. For Fast or Standard, select the exact IDs that meet the preset's evidence rule and leave the remaining IDs deferred. For Full, start with priority work and expand the plan within the pinned scope. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan) · [Native planning](review-cli.md#track-and-record-work)
 

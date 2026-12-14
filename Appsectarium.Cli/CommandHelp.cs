@@ -83,7 +83,7 @@ internal static partial class Program
         appsectarium memory sync init|pull|push|status|checkpoint --replica FILE --remote URL --repository-key KEY --source-root ROOT
         appsectarium memory sync context --replica FILE --remote URL --repository-key KEY --source-root ROOT --inventory DIR --stream NAME
         appsectarium memory snapshot --source-root ROOT --inventory DIR [--store FILE] [--base SNAPSHOT]
-        appsectarium project prepare ROOT --config FILE --output NEW_DIR [--stream NAME] [--base SNAPSHOT [--base-inventory FINGERPRINT]] [--pull true|false] [--artifact LABEL] [--memory-mode persistent|temporary] [--syntax-cache DIR] [--csharp-hops N]
+        appsectarium project prepare ROOT --config FILE --output NEW_DIR [--stream NAME] [--base SNAPSHOT [--base-inventory FINGERPRINT]] [--pull true|false] [--artifact LABEL] [--memory-mode persistent|temporary] [--syntax-cache DIR] [--csharp-hops N] [--all-marker-pages true]
         appsectarium project bind --source-root ROOT --inventory DIR --stream NAME [--store DIR] [--memory-store FILE | --memory-mode temporary]
         appsectarium project resolve --project-run FILE
         appsectarium investigate funnel [ROOT]
@@ -109,7 +109,7 @@ internal static partial class Program
         appsectarium investigate source-review-plan --close-receipt FILE [--include-supporting-source true|false]
         appsectarium investigate source-review-plan [ROOT] --inventory DIR [--review-ids ID,ID] [--include-supporting-source true|false]
         appsectarium investigate review-facts [ROOT] --inventory DIR (--notes INPUT --output FILE | --runtime INPUT --output FILE | --facts FILE) [--contract KEY]
-        appsectarium investigate review-inventory [ROOT] --output DIR [--changed-from REF | --files-from FILE] [--diff-mode files|impact|full] [--syntax-cache DIR] [--csharp-hops N]
+        appsectarium investigate review-inventory [ROOT] --output DIR [--changed-from REF | --files-from FILE] [--diff-mode files|impact|full] [--syntax-cache DIR] [--csharp-hops N] [--all-marker-pages true]
         appsectarium investigate review-inventory [ROOT] --continue-from DIR --marker-page N --output DIR
         appsectarium investigate review-bundles [ROOT] --output DIR [--csharp-hops N] [--max-bytes N] [--max-reviews N] [--max-total-reviews N]
         appsectarium investigate review-bundles [ROOT] --inventory DIR --review-ids ID,ID --output DIR [--claim-proof FILE]

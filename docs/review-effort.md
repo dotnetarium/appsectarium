@@ -35,6 +35,11 @@ When a preset request refers to a saved review in the current context, use
 that review. For a new review, pin the scope and create the queue before the
 first batch. Seed it from the inventory, relevant retained evidence, and a
 source walkthrough. Save the next deciding check before investigating it.
+Prepare a single inventory with all marker pages for the pinned scope before
+the first claim. Fast and Standard can defer IDs in that inventory. Full works
+from the same inventory, claim, and history when it takes on the broader queue.
+Use persistent local memory for every preset unless the user requests a
+temporary review. Record a memory error when the persistent store is unavailable.
 
 When the user asks to continue, reopen the saved queue and latest native
 status for that review. Write progress back to that same queue file, including
@@ -46,6 +51,10 @@ claim. For an eligible closed priority review, use its close receipt to
 continue Full. Reuse applicable decisions and facts. Request targeted
 verification when new evidence can change a decision. A source revision
 change uses a pinned delta against the saved baseline.
+Preserve a saved review's marker coverage when resuming. For a retained delta,
+match the baseline's marker admission mode so the scanner's coverage stays
+comparable. Record any remaining marker pages as a coverage limit for a saved
+review with a paged inventory.
 
 ## Plan a Standard review
 
