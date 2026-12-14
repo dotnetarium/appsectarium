@@ -497,6 +497,9 @@ def check(scanner, root):
     assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
     assert "For a Full review, finish the priority work" in host and "state plan-template --policy full" in host
     assert "--all-marker-pages true --memory-mode persistent" in host
+    assert "## Handle interruptions\n" in rules
+    assert f"references/package/docs/{guide.name}#handle-interruptions" in entry
+    assert f"package/docs/{guide.name}#handle-interruptions" in host
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)

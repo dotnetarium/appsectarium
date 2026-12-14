@@ -10,8 +10,8 @@ for all work, including exact-ID bundles, model checks, and audit.
 Use the saved queue, project receipt, and claim when continuing an open
 review. Read `state status --project-run "$PROJECT"`, reconcile it with the
 queue, and get fresh `state work` under the same claim for the next exact
-batch. If a write was interrupted, retry it with its original operation key
-and input before moving on. Keep the claim private.
+batch. Apply [interruption handling](../../../docs/review-effort.md#handle-interruptions)
+before retrying a write. Keep the claim private.
 
 Update the saved queue in place across batches and effort changes. Point it
 to the current plan, generation, and latest receipt. Save each stage's
@@ -150,6 +150,9 @@ cited lines. For pending questions
 with new evidence, use [native pending and fact operations](../../../docs/review-cli.md#track-and-record-work)
 when they apply. Use fresh work and exact [supersession parents](#supersede-a-decision)
 for a changed decision. Save the updated queue after refreshing status.
+If the host blocks a check and permits other work, keep the affected IDs in
+the queue and request fresh `state work` for the next independent, permitted
+IDs. Preserve the original scope and any prior admitted decisions.
 
 ## Retain what the review learned
 
@@ -174,10 +177,6 @@ status, earlier batch admissions, and queue to report across the entire
 review. Include the final state of the named checks in the closing admission
 or modeled checkpoint so the receipt can reproduce them. Save the close
 receipt, memory, and the queue's stop reason and resume check together.
-
-For a host policy interruption, preserve the last committed status and
-receipt, if available. Record the affected IDs in the active queue and
-report the interruption with any completed work.
 
 ## Verify after close
 

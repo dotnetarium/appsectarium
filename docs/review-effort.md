@@ -145,7 +145,8 @@ that operation. A distinct lead trace starts from its saved origin on request.
 
 1. Rank by credible impact, reachable actor and effect, evidence of a failed
    control, and the cost of the next deciding check. Group shared facts and
-   select the next funded batch.
+   select the next funded batch. Save its active IDs or check names and the
+   first deciding check before requesting evidence or model reasoning.
 2. Inspect the deciding source or supplied deployment evidence. Check that
    a shared fact applies to each ID's caller, actor, branch, operand, and effect
    before using it for that ID. Split members whose evidence differs.
@@ -163,6 +164,34 @@ that operation. A distinct lead trace starts from its saved origin on request.
    while the same review continues. Use a new batch key for new work and the
    original operation key when retrying an interrupted write.
 
+## Handle interruptions
+
+Keep the pinned scope, queue, and last committed receipt when work is
+interrupted. Record the interruption type, active IDs or review phase, and
+the first unfinished check. Use the active batch when the host provides no
+item-level attribution. Leave unassessed work visible without a verdict.
+Classify the interruption from the host response or tool error. An exit
+code alone leaves the cause unresolved.
+
+- For a host policy block on a particular check, mark it blocked. If the
+  host permits the review to continue, skip that check and take the next
+  independent, authorized item. Resume the blocked work only when the host
+  permits it. A policy block follows the work across prompt, preset, and
+  model changes.
+- For a host policy stop that ends the session, let the automatic review
+  stop. On the next permitted access to the saved state, reconcile the queue
+  with the last committed native status. Keep any tentative answers separate
+  from admitted decisions.
+- For a confirmed transient failure, check whether the operation already
+  committed or is still running. Reuse the committed receipt or monitor the
+  running operation. If the operation failed, retry within the existing
+  allowance. For a native write, reuse the original input and operation key.
+
+A slow inventory remains a preparation step. Keep the original run and
+record its elapsed time and current state. A scoped diagnostic can help
+identify the delay. Keep its IDs and coverage separate from the pinned
+repository, PR, or delta review.
+
 ## Save the result
 
 Report coverage under the chosen effort, pending verification, and unassessed
@@ -173,10 +202,6 @@ group, and the stop reason. If a limit or missing prerequisite stopped the
 review, save the affected IDs, the first check to resume, and the current
 project, plan, and claim or close receipt. An early or partial report should
 identify the queue and status snapshot from which it was written.
-
-If a host policy interrupts the review, record the interruption and the
-last committed batch. Keep the remaining checks and queue available for a
-permitted continuation.
 
 Resume an open review with the same claim, scope, and queue. For verification
 after close, start from the latest applicable receipt and use the saved IDs

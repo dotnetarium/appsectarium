@@ -17,6 +17,9 @@ the [invoking-session commands](references/host-review.md). Start with the user'
 repository, PR, or delta and use Standard when they omit effort. Save progress
 as you go. Continue from the last recorded batch while an answerable check
 remains within the selected effort and allowance.
+Use [interruption handling](../../docs/review-effort.md#handle-interruptions)
+to distinguish a host policy block from a retryable failure. Save the active
+check before requesting evidence or model reasoning.
 
 For a fresh review, build the queue from the inventory and a bounded source
 walkthrough. Prepare all marker pages in that inventory and use persistent
