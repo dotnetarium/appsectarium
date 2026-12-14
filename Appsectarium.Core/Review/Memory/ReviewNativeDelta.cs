@@ -71,8 +71,9 @@ internal static partial class ReviewBundles
             Require(decisions.Length == observations.Count && decisions.All(r =>
                 Str(observations.GetValueOrDefault(Str(r["review_id"])!)?["decision_id"]) == Str(r["decision_id"])),
                 "Native delta baseline decisions differ from the retained batch");
+            var changes = SnapshotChanges(cmd, snapshot, Str(baseline["retained_snapshot"])!);
             return CompareNativeDelta(baseline, head, previous, subjects, NativeDeltaSignals(cache, subjects),
-                cache["marker_signals"] as JsonObject, observations, knowledge);
+                cache["marker_signals"] as JsonObject, observations, knowledge, changes);
         });
     }
 
@@ -162,17 +163,21 @@ internal static partial class ReviewBundles
     }
 
     private static JsonObject CompareNativeDelta(JsonObject baseline, JsonObject head, JsonObject[] previous, JsonObject subjects,
-        Dictionary<string, string?> signals, JsonObject? markerSignals, Dictionary<string, JsonObject> observations, WorkKnowledge knowledge)
+        Dictionary<string, string?> signals, JsonObject? markerSignals, Dictionary<string, JsonObject> observations, WorkKnowledge knowledge,
+        JsonObject changes)
     {
         var oldSubjects = previous.ToLookup(r => Str(r["subject_key"])!, StringComparer.Ordinal);
         var oldIds = previous.ToDictionary(r => Str(r["review_id"])!, StringComparer.Ordinal);
         var currentSubjects = subjects.GroupBy(p => Str(p.Value!["subject_key"])!).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         bool catalogChanged = Str(baseline["catalog_revision"]) != Str(head["catalog_revision"]);
-        bool limitedCoverage = Str(baseline["inventory_scope"]) != "full" || Str(head["inventory_scope"]) != "full";
+        bool fullBaseline = Str(baseline["inventory_scope"]) == "full";
+        bool limitedCoverage = !fullBaseline || Str(head["inventory_scope"]) != "full";
         bool sameInventory = !catalogChanged && Str(baseline["source_fingerprint"]) == Str(head["source_fingerprint"]) &&
             Str(baseline["inventory_fingerprint"]) == Str(head["inventory_fingerprint"]);
         var matched = new HashSet<string>(StringComparer.Ordinal);
         var work = new List<string>();
+        var affected = new List<string>();
+        var changedPaths = Words(changes, "added").Concat(Words(changes, "modified")).Concat(Words(changes, "removed")).ToHashSet(StringComparer.Ordinal);
         var queue = new JsonObject { ["initial_review"] = new JsonArray(), ["follow_up"] = new JsonArray(), ["revalidate"] = new JsonArray() };
         var results = new JsonArray();
         foreach (var (id, subject) in subjects.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -207,7 +212,12 @@ internal static partial class ReviewBundles
                     string previousId = Str(prior["review_id"])!;
                     matched.Add(previousId);
                     observed = observations.GetValueOrDefault(previousId);
-                    if (observed == null) reasons.Add("baseline_unassessed");
+                    if (observed == null)
+                    {
+                        reasons.Add("baseline_unassessed");
+                        if (Str(prior["native_signal_sha256"]) is {} oldSignal && signals[id] is {} signal && oldSignal != signal)
+                            reasons.Add("native_signal_changed");
+                    }
                     else
                     {
                         if (!Flag(prior["settled"])) reasons.Add("baseline_pending");
@@ -227,6 +237,12 @@ internal static partial class ReviewBundles
                 }
             }
 
+            bool changedPrimary = Str(subject["primary_location_fingerprint"]?["location"]?["path"]) is {} path && changedPaths.Contains(path);
+            // Absence from a partial inventory does not establish that a relationship is new.
+            bool inDelta = changedPrimary || fullBaseline && reasons.Contains("new_or_unmatched_review") ||
+                reasons.Any(reason => reason is "subject_binding_changed" or "native_signal_changed" or
+                    "file_dependency_changed" or "decisive_range_changed" or "reference_dependency_changed" or "review_premises_changed");
+            if (inDelta) affected.Add(id);
             string nextAction = "retain";
             if (reasons.Count != 0)
             {
@@ -237,7 +253,7 @@ internal static partial class ReviewBundles
             }
             results.Add((JsonNode)new JsonObject { ["review_id"] = id, ["subject_key"] = key,
                 ["disposition"] = reasons.Count == 0 ? "dependencies_unchanged" : "recheck", ["next_action"] = nextAction,
-                ["reasons"] = JsonStrings(reasons),
+                ["reasons"] = JsonStrings(reasons), ["affected"] = inDelta,
                 ["prior_review_id"] = Copy(prior?["review_id"]), ["prior_decision_id"] = Copy(prior?["decision_id"]),
                 ["dependencies"] = Copy(observed) });
         }
@@ -247,6 +263,7 @@ internal static partial class ReviewBundles
             ["baseline"] = Pick(baseline, "snapshot_id", "retained_snapshot", "batch", "repository", "stream", "deployment", "source_fingerprint",
                 "inventory_fingerprint", "catalog_revision", "inventory_scope"),
             ["head"] = head, ["reviews"] = results, ["review_queue"] = queue, ["review_ids_to_recheck"] = JsonStrings(work),
+            ["affected_review_ids"] = JsonStrings(affected), ["changed_paths"] = changes,
             ["unmatched_baseline_reviews"] = MapObjects(previous.Where(p => !matched.Contains(Str(p["review_id"])!))
                 .Select(p => Pick(p, "review_id", "subject_key", "decision_id")))
         };

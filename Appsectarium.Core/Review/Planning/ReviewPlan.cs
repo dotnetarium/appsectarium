@@ -20,10 +20,12 @@ internal static partial class ReviewBundles
 
     private static JsonObject MaterializePlan(string root, JsonObject binding, JsonObject cache, JsonElement draft)
     {
-        ContractFields(draft, "schema_version", "policy", "runtime", "selected_review_ids", "deferred_review_ids", "excluded_review_ids", "change_pass");
+        ContractFields(draft, "schema_version", "policy", "runtime", "scoped_review_ids", "selected_review_ids", "deferred_review_ids", "excluded_review_ids", "change_pass");
         string policy = Text(draft, "policy");
         var plan = new JsonObject { ["schema_version"] = Text(draft, "schema_version"), ["inventory_input_fingerprint"] = Copy(binding["inventory_input_fingerprint"]), ["policy"] = policy };
         if (draft.TryGetProperty("runtime", out var runtime) && runtime.ValueKind != JsonValueKind.Null) plan["runtime"] = PlanRuntime(runtime, policy);
+        if (draft.TryGetProperty("scoped_review_ids", out _))
+            plan["scoped_review_ids"] = JsonStrings(Strings(draft, "scoped_review_ids").Order(ChangedSnapshot.PathOrder));
         plan["selected_review_ids"] = JsonStrings(Strings(draft, "selected_review_ids"));
         plan["deferred_review_ids"] = PlanMap(draft, "deferred_review_ids");
         var excluded = PlanMap(draft, "excluded_review_ids", optional: true);
@@ -107,13 +109,16 @@ internal static partial class ReviewBundles
             JsonNode.DeepEquals(plan["inventory_input_fingerprint"], binding["inventory_input_fingerprint"]), "Invalid plan policy or inventory binding");
         if (plan["runtime"] is {} runtime) PlanRuntime(JsonSerializer.SerializeToElement(runtime.AsObject(), OutputContext.Default.JsonObject), policy!);
         var catalog = binding["subjects"]!.AsObject();
+        var scoped = plan.ContainsKey("scoped_review_ids") ? RequiredPlanStrings(plan, "scoped_review_ids") : catalog.Select(p => p.Key).ToArray();
+        var scope = scoped.ToHashSet(StringComparer.Ordinal);
+        Require(scope.Count == scoped.Length && scope.All(catalog.ContainsKey), "Scope must name distinct review IDs from the bound inventory");
         var selected = RequiredPlanStrings(plan, "selected_review_ids");
         var deferred = plan["deferred_review_ids"]?.AsObject() ?? throw new InvalidDataException("Missing deferred IDs");
         var excluded = plan["excluded_review_ids"]?.AsObject() ?? [];
-        var expected = policy == "comprehensive" ? binding["comprehensive_exclusions"] : null;
-        Require(JsonNode.DeepEquals(excluded, expected ?? new JsonObject()) && (policy != "comprehensive" || deferred.Count == 0), "Invalid plan exclusions or deferrals");
+        var expected = PlanExclusions(binding, policy, scope);
+        Require(JsonNode.DeepEquals(excluded, expected) && (policy != "comprehensive" || deferred.Count == 0), "Invalid plan exclusions or deferrals");
         var ids = selected.Concat(deferred.Select(p => p.Key)).Concat(excluded.Select(p => p.Key)).ToArray();
-        Require(ids.Length == catalog.Count && ids.Distinct(StringComparer.Ordinal).Count() == ids.Length && ids.All(catalog.ContainsKey), "Plan must partition every review ID exactly once");
+        Require(ids.Length == scope.Count && ids.Distinct(StringComparer.Ordinal).Count() == ids.Length && ids.All(scope.Contains), "Plan must partition every review ID in scope exactly once");
         foreach (var (_, reason) in deferred) PlanExplanation(Str(reason));
         var changed = Objects(binding["impact_scope"]?["changed_files"]).ToDictionary(f => Str(f["path"])!);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -128,7 +133,7 @@ internal static partial class ReviewBundles
             foreach (var question in questions) PlanExplanation(question);
             Require((status != "needs_review" || questions.Length > 0) && (status != "reviewed" || questions.Length == 0), "Change status disagrees with its questions");
             var reviews = RequiredPlanStrings(entry, "native_review_ids");
-            Require(reviews.Length == reviews.Distinct().Count() && reviews.All(catalog.ContainsKey), "Invalid review IDs for change");
+            Require(reviews.Length == reviews.Distinct().Count() && reviews.All(scope.Contains), "Invalid review IDs for change");
             bool current = false, hasBase = false;
             var comparison = binding["impact_scope"]?["comparison"];
             string? pinned = Str(comparison?["merge_base_commit"]) ?? Str(comparison?["base_commit"]);
@@ -158,6 +163,11 @@ internal static partial class ReviewBundles
         }
         Require(seen.Count == changed.Count, "Every changed file needs a change-pass entry");
     }
+
+    private static JsonObject PlanExclusions(JsonObject binding, string? policy, HashSet<string> scope) =>
+        policy == "comprehensive" && binding["comprehensive_exclusions"] is JsonObject exclusions
+            ? new JsonObject(exclusions.Where(p => scope.Contains(p.Key)).Select(p => KeyValuePair.Create(p.Key, Copy(p.Value))))
+            : new JsonObject();
 
     private static string[] RequiredPlanStrings(JsonNode node, string key) => node[key] is JsonArray a ?
         a.Select(s => Str(s) ?? throw new InvalidDataException($"Invalid {key}")).ToArray() : throw new InvalidDataException($"Missing {key}");

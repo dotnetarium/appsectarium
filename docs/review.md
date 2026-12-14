@@ -4,16 +4,12 @@ A scan collects observations and leads. A review checks what the source actually
 
 ## Use the agent skill
 
-Connect your agent to the checkout and activate its Appsectarium skill. The quickstart includes a Value prompt and the files to keep for follow-up. [First review with an agent](local-mcp.md#run-your-first-review)
-
-| When you want to… | Ask for… |
-| --- | --- |
-| Start with the highest-value work | **Value**. Prioritize strong evidence and the named checks that matter to this project. |
-| Assess more of the agreed scope | **Comprehensive**. Start with Value priorities, then work through broader scoped questions and account for what remains. |
-| Verify specific proof in a saved result | **Fast audit**. Check a concrete citation, condition, or scope question. |
-| Get an independent reassessment | **Full audit**. Reassess the selected saved results against the source. |
-
-For a local change or PR, give the agent the base and target, and ask it to account for changed paths even if the scanner returns zero leads. For a named follow-up, give it the prior close receipt and the questions you want it to settle. A Comprehensive follow-up can persist a structured threat model with flows, checks, exclusions, and deferred work. [Threat models](review-memory.md#keep-a-threat-model)
+Connect your agent to the checkout and activate Appsectarium for a static review. Pick Fast,
+Standard, or Full and give it a repository, PR, or delta. For a PR, give
+the base and target. For a retained delta, give the baseline receipt and
+current revision. For later verification, give the latest close receipt
+and the questions with new evidence. Ask for an Independent Audit when
+you want an independent reassessment of saved decisions. [First review with an agent](local-mcp.md#run-your-first-review) · [Static review scope](review-effort.md#static-review-scope)
 
 Use the skill's invoking-session workflow for interactive review. For explicitly requested automation, pass the extracted `appsectarium` executable to the optional review worker with `--scanner`. The upstream guides describe how to configure the worker and advisory GitHub Action. Use `appsectarium` in their CLI examples. [Review worker](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/review-worker.md) · [GitHub Action](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/github-action.md)
 
@@ -29,23 +25,25 @@ Use a saved project when reviewing successive versions of the same source. Put t
 ```
 
 ```sh
-appsectarium project prepare . --config ../review/project.json --output ../review/inventory
+appsectarium project prepare . --config ../review/project.json --output ../review/inventory \
+  --all-marker-pages true --memory-mode persistent
 ```
 
-This records the source snapshot and writes the inventory and `project-run.json`. Give that project reference to the reviewer. Keep the repository key, stream, and memory store for follow-ups. For a one-off run use `--memory-mode temporary`. [Keep a saved review](review-memory.md#keep-the-review-context)
+This records the source snapshot and writes one inventory and `project-run.json` for all presets. Give that project reference to the reviewer. Keep the repository key, stream, and persistent memory store for follow-ups. Choose `--memory-mode temporary` when you want a one-off run. [Keep a saved review](review-memory.md#keep-the-review-context)
 
 To start from an existing inventory, build it with a stable key and bind it to the review stream. Git-backed inventories need the explicit key at creation time.
 
 ```sh
-appsectarium investigate review-inventory . --repository-key team:orders --output ../review/existing
-appsectarium project bind --source-root . --inventory ../review/existing --stream main
+appsectarium investigate review-inventory . --repository-key team:orders --output ../review/existing \
+  --all-marker-pages true
+appsectarium project bind --source-root . --inventory ../review/existing --stream main --memory-mode persistent
 ```
 
-Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. For large ASP.NET inventories, `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` opens another page of mutation-handler questions. The overview tracks recognized, admitted, and deferred markers.
+Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. The combined inventory admits all eligible markers within that scope. Existing paged inventories support `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` for standalone page inspection. The overview tracks recognized, admitted, and deferred markers, and records `all_pages` for a combined inventory. [Resume a review](review-effort.md#start-or-resume)
 
-To apply inventory priorities, use `state plan-template --project-run FILE --policy value --selection policy`. Inspect `deferred_review_ids` for the reason behind each deferral. Comprehensive includes deferred questions. The default `--selection all` keeps them in the initial plan.
+Use `state plan-template --project-run FILE --selection policy` to see the scanner's priority hints. For Fast or Standard, select the exact IDs that meet the preset's evidence rule and leave the remaining IDs deferred. For Full, start with priority work and expand the plan within the pinned scope. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan) · [Native planning](review-cli.md#track-and-record-work)
 
-In Razor views, Value can defer a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Comprehensive still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence intact.
+In Razor views, the scanner can deprioritize a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Full still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence available.
 
 ## Export a report
 

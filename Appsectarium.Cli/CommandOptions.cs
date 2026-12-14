@@ -59,6 +59,11 @@ internal static partial class Program
             Offset: Count("--offset") ?? 0, Limit: Count("--limit"));
     }
 
+    // Normalize the command-line spelling before binding a native policy to state.
+    private static string NormalizeReviewOption(string command, string option, string value) =>
+        value == "full" && (option == "--policy" || option == "--continue-with" ||
+            command == "review-inventory-list" && option == "--selection") ? "comprehensive" : value;
+
     private static string[] AllowedOptions(string command) => command switch
     {
         "mcp-stdio" => ["--source-root", "--project-run", "--workspace-root", "--expected-version", "--workspace-config"],
@@ -68,19 +73,19 @@ internal static partial class Program
         "source-review-check" => ["--inventory", "--input", "--source-plan"],
         "source-review-plan" => ["--close-receipt", "--inventory", "--review-ids", "--include-supporting-source"],
         "review-facts" => ["--inventory", "--notes", "--facts", "--output", "--contract", "--runtime"],
-        "review-inventory" => ["--csharp-hops", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base", "--continue-from", "--marker-page", "--output", "--repository-key", "--source-repository-key", "--include-review-material", "--timings", "--syntax-cache"],
+        "review-inventory" => ["--csharp-hops", "--changed-from", "--files-from", "--diff-mode", "--target", "--merge-base", "--continue-from", "--marker-page", "--all-marker-pages", "--output", "--repository-key", "--source-repository-key", "--include-review-material", "--timings", "--syntax-cache"],
         "state-work" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--review-ids", "--resume-only", "--assignment", "--read-completed-assignment", "--skill-root", "--provider-contract", "--memory-mode", "--memory-store", "--deployment"],
         "state-allocate" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--work-package", "--worker", "--reserve-calls", "--operation-key", "--skill-root", "--provider-contract", "--memory-mode", "--memory-store", "--deployment"],
         "state-release" => ["--project-run", "--claim","--store", "--stream", "--repository-key", "--generation", "--owner", "--operation-key", "--assignment"],
         "state-pending" or "state-pending-batch" or "state-fact" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--input", "--operation-key"],
         "state-model-checkpoint" => ["--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--input", "--operation-key", "--memory-store", "--memory-mode", "--evidence-directory", "--deployment"],
         "state-plan" => ["--work-package","--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--generation", "--owner", "--input", "--expected-plan-id", "--operation-key", "--skill-root", "--provider-contract", "--memory-mode", "--memory-store", "--deployment"],
-        "state-claim" => ["--close-receipt", "--policy", "--fast-review-ids", "--project-run", "--store", "--stream", "--inventory", "--source-root", "--attempt-id", "--expected-generation", "--operation-key", "--coordination-key", "--retry", "--parent-model-claim", "--deployment"],
+        "state-claim" => ["--close-receipt", "--policy", "--fast-review-ids", "--verify-review-ids", "--project-run", "--store", "--stream", "--inventory", "--source-root", "--attempt-id", "--expected-generation", "--operation-key", "--coordination-key", "--retry", "--parent-model-claim", "--deployment"],
         "state-record" => ["--work-package", "--assignment", "--skill-root", "--provider-contract", "--review-execution","--project-run", "--claim", "--store", "--stream", "--inventory", "--source-root", "--run", "--generation", "--owner", "--operation-key", "--allow-partial", "--reviewer", "--supersessions", "--memory-mode", "--memory-store", "--deployment", "--continue-with"],
         "state-end" => ["--project-run", "--claim", "--store", "--stream", "--repository-key", "--generation", "--owner", "--operation-key", "--status", "--memory-mode", "--memory-store", "--inventory", "--source-root", "--deployment", "--prepare-fast"],
         "state-status" or "state-history" => ["--project-run", "--store", "--stream", "--inventory", "--repository-key"],
         "state-runtime-template" => ReviewBundles.RuntimeOptions,
-        "state-plan-template" => [.. ReviewBundles.RuntimeOptions, "--inventory", "--source-root", "--project-run", "--selection"],
+        "state-plan-template" => [.. ReviewBundles.RuntimeOptions, "--inventory", "--source-root", "--project-run", "--selection", "--scope-review-ids"],
         "memory-knowledge-put" => ["--source-root", "--inventory", "--input", "--store"],
         "memory-knowledge-list" => ["--source-root", "--inventory", "--item", "--history", "--store"],
         "memory-knowledge-withdraw" => ["--source-root", "--inventory", "--item", "--author", "--expected-revision", "--store"],
@@ -112,7 +117,7 @@ internal static partial class Program
         "memory-sync-status" or "memory-sync-push" or "memory-sync-init" or "memory-sync-pull" or "memory-sync-checkpoint" => ["--replica", "--remote", "--repository-key", "--source-root"],
         "memory-sync-context" => ["--replica", "--remote", "--repository-key", "--source-root", "--inventory", "--stream"],
         "memory-snapshot" => ["--source-root", "--inventory", "--store", "--base"],
-        "project-prepare" => ["--csharp-hops", "--config", "--output", "--stream", "--base", "--artifact", "--pull", "--base-inventory", "--memory-mode", "--deployment", "--syntax-cache"],
+        "project-prepare" => ["--csharp-hops", "--config", "--output", "--stream", "--base", "--artifact", "--pull", "--base-inventory", "--memory-mode", "--deployment", "--syntax-cache", "--all-marker-pages"],
         "project-bind" => ["--source-root", "--inventory", "--stream", "--store", "--memory-store", "--memory-mode", "--deployment"],
         "project-resolve" => ["--project-run"],
         "review-bundles" => ["--csharp-hops", "--context-lines", "--max-bytes", "--max-reviews", "--max-total-reviews", "--output", "--inventory", "--review-ids", "--ledger", "--timings", "--include-review-material", "--repository-key", "--source-repository-key", "--scope-label", "--project", "--revision", "--claim-proof", "--project-run"],

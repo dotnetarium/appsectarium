@@ -15,7 +15,7 @@ internal static partial class ReviewBundles
         new(() => new(files.Where(file => material || !IsReviewMaterial(file.Relative))));
 
     private static (List<JsonObject> Evidence, JsonObject Accounting) MutationPage(IEnumerable<SourceFile> files, JsonObject scan, int page, bool material,
-        Lazy<KotlinDocument.ReviewProject>? kotlin = null)
+        Lazy<KotlinDocument.ReviewProject>? kotlin = null, bool allPages = false)
     {
         kotlin ??= ReviewKotlinProject(files, material);
         var order = ChangedSnapshot.PathOrder;
@@ -41,6 +41,9 @@ internal static partial class ReviewBundles
         }
 
         int recognized = groups.Count, previous = 0;
+        if (allPages)
+            return (groups, new() { ["page"] = 0, ["recognized"] = recognized, ["previously_admitted"] = 0,
+                ["admitted"] = recognized, ["budget_deferred"] = 0, ["all_pages"] = true });
         List<JsonObject> selected = [];
         for (int current = 0; ; current++)
         {

@@ -16,8 +16,10 @@ internal static partial class ReviewBundles
             internal readonly string Id = id, Snapshot = snapshot, Owner = owner;
             internal readonly JsonObject Binding = binding;
             internal readonly string[]? FastReviewIds = fastReviewIds;
+            internal HashSet<string>? ScopedReviews;
             internal IEnumerable<string> SelectedReviews => FastReviewIds ?? Words(Plans[^1]!["plan"]!, "selected_review_ids");
             internal bool InFastScope(string? review) => FastReviewIds == null || FastReviewIds.Contains(review, StringComparer.Ordinal);
+            internal bool InPinnedScope(string review) => ScopedReviews == null || ScopedReviews.Contains(review);
             internal ulong OriginGeneration = generation;
             internal string Status = "running";
             internal readonly JsonArray Plans = [];
@@ -86,7 +88,7 @@ internal static partial class ReviewBundles
             string[] allowed = kind switch
             {
                 "plan" => ["kind","key","generation","owner","expected_plan_id","plan","work_package","deployment"],
-                "claim" => ["kind","repository_key","stream","binding","attempt_id","expected_generation","retry","audit_parent","continuation_policy","routed_source_generation","parent_model_owner","fast_review_ids"],
+                "claim" => ["kind","repository_key","stream","binding","attempt_id","expected_generation","retry","audit_parent","continuation_policy","routed_source_generation","parent_model_owner","fast_review_ids","targeted_verification"],
                 "record" => ["kind","key","generation","owner","records","supersessions","provenance","work_package","assignment","deployment","continue_with"],
                 "reuse" => ["kind","key","generation","owner","batch","previous_generation","previous_attempt","decision_ids","work_package"],
                 "allocate" => ["kind","key","generation","owner","assignment","worker","reserve_calls","work_package","deployment"],
@@ -128,6 +130,7 @@ internal static partial class ReviewBundles
             var result = new JsonObject { ["status"] = status, ["generation"] = current.Generation };
             if (Flag(cmd["prepare_fast"])) result["next_action"] = "screen_fast";
             if (current.FastReviewIds != null) result["fast_review_ids"] = JsonStrings(current.FastReviewIds);
+            if (current.Plans.LastOrDefault()?["plan"]?["scoped_review_ids"] is {} scope) result["scoped_review_ids"] = Copy(scope);
             if (current.ModelCheckpoints.Count > 0) result["threat_model"] = Copy(current.ModelCheckpoints[^1]);
             if (current.Binding["deployment"] != null) result["deployment"] = Copy(current.Binding["deployment"]);
             return result;
@@ -204,6 +207,7 @@ internal static partial class ReviewBundles
             {
                 string id = String(record, "decision_id"), review = String(Object(record, "response"), "review_id");
                 Require(attempt.InFastScope(review), "Response includes reviews outside the Fast nominations");
+                Require(attempt.InPinnedScope(review), "Response includes reviews outside the pinned review scope");
                 Require(new[] { "repository", "assessment_context", "source_fingerprint", "inventory_input_fingerprint" }.All(k => JsonNode.DeepEquals(record[k], binding[k])) &&
                     record["identity"] != null && JsonNode.DeepEquals(record["identity"], binding["subjects"]?[review]), "Decision differs from the active source or inventory");
                 Require(incoming.TryAdd(id, record) && (stream.Decisions[id] is not {} existing || SameDecision(existing, record)), "Conflicting or duplicate immutable decision");

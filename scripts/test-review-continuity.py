@@ -234,17 +234,17 @@ def check_delta(scanner, root):
         entries = json.loads((inventory / "inventory.json").read_bytes())["entries"]
         return inventory, {row["path"].removesuffix("Controller.cs"): row["review_id"] for row in entries}
 
-    def record(stage, examples, *flags):
+    def record(stage, examples, *flags, verify=False, reject=False):
         bundles = root / stage
         selection = {ids[name]: name for name in examples}
         selected = ",".join(selection)
-        work = run("state", "work", "--project-run", project, "--claim", owner, "--review-ids", selected)
+        work = None if reject else run("state", "work", "--project-run", project, "--claim", owner, "--review-ids", selected)
         run("investigate", "review-bundles", source, "--inventory", inventory, "--review-ids", selected, "--output", bundles)
         for request in (bundles / "requests").glob("*.json"):
             results = []
             for review in json.loads(request.read_bytes())["review_ids"]:
                 name = selection[review]
-                pending = name == "Pending"
+                pending = (name == "Pending" or name == "New") and not verify
                 row = {"review_id": review, "decision": "needs_review" if pending else "not_issue",
                        "confidence": "medium" if pending else "high", "summary": "Fixture review of a local no-op.",
                        "reason": "The fixture method has no external effect.",
@@ -259,8 +259,27 @@ def check_delta(scanner, root):
             capture("investigate", "review-bundle-finalize", "--bundle", request,
                     "--draft", save(stage + "-" + request.stem, {"results": results}), "--source-root", source,
                     "--journal-dir", root / (stage + "-evidence"), "--output", bundles / "responses" / request.name)
-        return run("state", "record", "--project-run", project, "--claim", owner, "--run", bundles,
-                   "--work-package", save(stage + "-work", work), "--operation-key", stage, *flags)
+        command = ["state", "record", "--project-run", project, "--claim", owner, "--run", bundles,
+                   "--operation-key", stage, *flags]
+        if reject:
+            failure("outside the pinned review scope", *command)
+            return None
+        command += ["--work-package", save(stage + "-work", work)]
+        parents = work["payload"]["expected_parents"]
+        report = run("report", "--run", bundles, "--source-root", source)
+        links = []
+        for row in report.get("decision_records", []):
+            decision = row["decision_id"]
+            previous = parents[row["response"]["review_id"]]
+            if previous and previous != [decision]:
+                links.append({"decision_id": decision, "parents": previous, "reason": "Read the exact fixture source."})
+        if links:
+            command += ["--supersessions", save(stage + "-links", links)]
+        return run(*command)
+
+    def failure(diagnostic, *args):
+        result = subprocess.run([scanner, *args], capture_output=True, text=True, env=env)
+        assert result.returncode != 0 and diagnostic in result.stderr, (args, result.stderr, result.stdout)
 
     pending_question = "Confirm whether the fixture is used by an application."
     for name in ("Stable", "Changed", "Pending", "Unreviewed"):
@@ -291,6 +310,7 @@ def check_delta(scanner, root):
     unchanged = run("memory", "review-delta", "--project-run", project, "--baseline", baseline)
     assert set(unchanged["review_ids_to_recheck"]) == {ids["Pending"], ids["Unreviewed"]}, unchanged["review_ids_to_recheck"]
     assert unchanged["review_queue"] == {"initial_review": [ids["Unreviewed"]], "follow_up": [ids["Pending"]], "revalidate": []}
+    assert unchanged["affected_review_ids"] == []
     prior = {row["review_id"]: row for row in unchanged["reviews"]}
     assert prior[ids["Stable"]]["next_action"] == "retain"
     assert prior[ids["Pending"]]["dependencies"]["questions"] == [{"kind": "check", "text": pending_question}]
@@ -299,6 +319,7 @@ def check_delta(scanner, root):
     shutil.copytree(source, head)
     write(head, "Changed", "// A change to the reviewed file.\n")
     write(head, "New")
+    (head / "Labels.cs").write_text('static class Labels { public const string Title = "Summary"; }\n', encoding="utf-8")
     head_inventory, current_ids = prepare(head, "head-inventory")
     assert current_ids["Changed"] == ids["Changed"], current_ids
     delta = run("memory", "review-delta", "--project-run", head_inventory / "project-run.json", "--baseline", baseline)
@@ -307,6 +328,9 @@ def check_delta(scanner, root):
     assert set(delta["review_queue"]["initial_review"]) == {current_ids["Unreviewed"], current_ids["New"]}
     assert delta["review_queue"]["follow_up"] == [current_ids["Pending"]]
     assert delta["review_queue"]["revalidate"] == [current_ids["Changed"]]
+    assert set(delta["affected_review_ids"]) == {current_ids["Changed"], current_ids["New"]}
+    assert delta["changed_paths"] == {"added": ["Labels.cs", "NewController.cs"],
+                                      "modified": ["ChangedController.cs"], "removed": []}
     assert reviews[current_ids["Stable"]]["disposition"] == "dependencies_unchanged"
     assert "file_dependency_changed" in reviews[current_ids["Changed"]]["reasons"]
     assert "baseline_pending" in reviews[current_ids["Pending"]]["reasons"]
@@ -338,17 +362,79 @@ def check_delta(scanner, root):
     run("memory", "case-export", "--project-run", restored, "--output", round_trip)
     assert round_trip.read_bytes() == archive.read_bytes()
 
-    head_project = head_inventory / "project-run.json"
-    queue = delta["review_ids_to_recheck"]
+    source, inventory, ids = head, head_inventory, current_ids
+    head_project = project = head_inventory / "project-run.json"
+    queue = delta["affected_review_ids"]
+    scope_file = save("review-scope", queue)
     next_owner = save("next-owner", run("state", "claim", "--project-run", head_project, "--attempt-id", "delta-head",
                                         "--expected-generation", "1", "--operation-key", "claim-head"))
-    next_plan = run("state", "plan-template", "--project-run", head_project, "--policy", "value", "--selection", "all")
-    next_plan["selected_review_ids"] = queue
-    next_plan["deferred_review_ids"] = {current_ids["Stable"]: "Retained evidence and premises unchanged."}
+    owner = next_owner
+    next_plan = run("state", "plan-template", "--project-run", head_project, "--policy", "value", "--scope-review-ids", scope_file)
+    next_plan["selected_review_ids"] = [ids["New"]]
+    next_plan["deferred_review_ids"] = {ids["Changed"]: "Resume after checking the new operation."}
     run("state", "plan", "--project-run", head_project, "--claim", next_owner,
         "--input", save("next-plan", next_plan), "--operation-key", "plan-head")
-    work = run("state", "work", "--project-run", head_project, "--claim", next_owner)
-    assert work["payload"]["review_ids"] == queue
+    work = run("state", "work", "--project-run", head_project, "--claim", next_owner)["payload"]
+    assert work["scoped_review_ids"] == queue and work["review_ids"] == [ids["New"]]
+    failure("selected in the current plan", "state", "work", "--project-run", project,
+            "--claim", owner, "--review-ids", ids["Unreviewed"])
+    first = record("delta-new", ["New"], "--continue-with", "comprehensive")
+    assert first["result"]["handoff"]["next_action"] == "continue_comprehensive"
+    work = run("state", "work", "--project-run", head_project, "--claim", next_owner)["payload"]
+    assert work["policy"] == "comprehensive" and work["scoped_review_ids"] == queue and work["review_ids"] == queue
+    unscoped = run("state", "plan-template", "--project-run", head_project, "--policy", "comprehensive")
+    failure("preserve the pinned review scope", "state", "plan", "--project-run", head_project, "--claim", next_owner,
+            "--operation-key", "expand-outside-scope", "--expected-plan-id", work["plan_id"],
+            "--input", save("out-of-scope-plan", unscoped))
+    record("delta-outside", ["Unreviewed"], reject=True)
+    broader = record("delta-changed", ["Changed"])
+    current = run("state", "status", "--project-run", head_project)["completion"]
+    assert set(current["outside_scope_review_ids"]) == {ids["Stable"], ids["Pending"], ids["Unreviewed"]}
+    assert current["review_work_complete"] and current["pending_review_ids"] == [ids["New"]]
+    before = save("delta-close", run("state", "end", "--project-run", broader["project_run"], "--claim", owner,
+                                    "--status", "auto", "--operation-key", "delta-close"))
+    assert json.loads(before.read_bytes())["result"]["scoped_review_ids"] == queue
+    source_plan = run("investigate", "source-review-plan", "--close-receipt", before)
+    assert source_plan["selected_review_ids"] == queue
+    assert {window["path"] for a in source_plan["assignments"] for window in a["windows"]} == {"ChangedController.cs", "NewController.cs"}
+    source_check = run("investigate", "source-review-check", source, "--inventory", inventory,
+                       "--source-plan", save("scoped-source-plan", source_plan),
+                       "--input", save("scoped-source-check", {"inspected": [], "proposals": []}))
+    assert source_check["source_validated_questions"] == 0
+    original_report = capture("report", "--close-receipt", before)
+    delta_export = capture("memory", "export", "--close-receipt", before)
+    delta_snapshot = capture("memory", "review-delta", "--close-receipt", before)
+    failure("selected in the parent plan", "state", "claim", "--close-receipt", before, "--verify-review-ids", ids["Unreviewed"],
+            "--attempt-id", "delta-outside", "--operation-key", "claim-outside")
+    # New was admitted in the first batch, while the close receipt points at the last batch.
+    owner = save("verification-owner", run("state", "claim", "--close-receipt", before, "--verify-review-ids", ids["New"],
+                                           "--attempt-id", "delta-verify", "--operation-key", "claim-verify"))
+    verified_work = run("state", "work", "--project-run", project, "--claim", owner)["payload"]
+    assert verified_work["scoped_review_ids"] == queue and verified_work["review_ids"] == [ids["New"]]
+    result = record("delta-verify", ["New"], verify=True)
+    after = save("verified-close", run("state", "end", "--project-run", result["project_run"], "--claim", owner,
+                                      "--status", "auto", "--operation-key", "verified-close"))
+    assert run("report", "--close-receipt", after)["decision_records"][0]["response"]["decision"] == "not_issue"
+    assert run("investigate", "source-review-plan", "--close-receipt", after)["selected_review_ids"] == [ids["New"]]
+    assert run("state", "status", "--project-run", project)["completion"]["verification_complete"]
+    assert capture("report", "--close-receipt", before) == original_report
+    assert capture("memory", "export", "--close-receipt", before) == delta_export
+    assert capture("memory", "review-delta", "--close-receipt", before) == delta_snapshot
+
+    owner = save("empty-owner", run("state", "claim", "--project-run", project, "--retry", "true",
+                                    "--expected-generation", "3", "--attempt-id", "empty", "--operation-key", "claim-empty"))
+    empty_plan = run("state", "plan-template", "--project-run", project,
+                     "--scope-review-ids", save("empty-scope", []), "--policy", "comprehensive")
+    assert empty_plan["scoped_review_ids"] == empty_plan["selected_review_ids"] == []
+    run("state", "plan", "--project-run", project, "--claim", owner, "--input", save("empty-plan", empty_plan),
+        "--operation-key", "plan-empty")
+    empty = record("empty", [])
+    empty_close = save("empty-close", run("state", "end", "--project-run", empty["project_run"], "--claim", owner,
+                                         "--status", "auto", "--operation-key", "close-empty"))
+    owner = save("resumed-empty", run("state", "claim", "--close-receipt", empty_close, "--attempt-id", "resume-empty",
+                                     "--operation-key", "claim-resume-empty"))
+    empty_work = run("state", "work", "--project-run", project, "--claim", owner)["payload"]
+    assert empty_work["scoped_review_ids"] == empty_work["review_ids"] == []
 
 
 if __name__ == "__main__":

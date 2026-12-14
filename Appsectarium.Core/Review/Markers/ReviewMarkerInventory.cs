@@ -20,6 +20,7 @@ internal static partial class ReviewBundles
     {
         root = BoundRoot(root);
         var cache = ReadInventoryCache(directory, root, out _);
+        Require(!Flag(cache["marker_admission"]?["all_pages"]), "Inventory already includes all marker pages");
         bool include = Flag(cache["include_review_material"]);
         Require(material == null || material == include, "Continuation must retain the cached review-material scope");
         var catalog = cache["identity_catalog"]?.AsObject() ?? throw new InvalidDataException("Missing native identity catalog");

@@ -38,6 +38,16 @@ internal static partial class ReviewBundles
             ValidatePlan(attempt.Binding, plan);
             string? parent = attempt.Plans.Count == 0 ? null : Str(attempt.Plans[^1]!["plan_id"]);
             Require(parent == Str(cmd["expected_plan_id"]), "Completion plan changed. Supply the current parent plan ID.");
+            if (parent != null)
+                Require(JsonNode.DeepEquals(attempt.Plans[^1]!["plan"]!["scoped_review_ids"], plan["scoped_review_ids"]),
+                    "Plan updates must preserve the pinned review scope");
+            else if (plan["scoped_review_ids"] != null)
+            {
+                var scope = Words(plan, "scoped_review_ids").ToHashSet(StringComparer.Ordinal);
+                Require(attempt.Admissions.All(id => scope.Contains(Str(stream.Decisions[id]?["response"]?["review_id"])!)),
+                    "Pinned scope cannot omit work already recorded in this attempt");
+                attempt.ScopedReviews = scope;
+            }
             string id = IdentityHash("mehscanCompletionPlan/v1", new JsonArray(Copy(cmd["key"]), Copy(cmd["generation"]), (JsonNode?)parent, Copy(plan)));
             var saved = new JsonObject { ["plan_id"] = id, ["parent_plan_id"] = parent, ["generation"] = attempt.Generation, ["plan"] = Copy(plan) };
             if (cmd["work_package"] is {} package)
@@ -91,6 +101,12 @@ internal static partial class ReviewBundles
                 ["unassessed_changed_paths"] = JsonStrings(unassessed), ["limited_changed_paths"] = JsonStrings(limited), ["pending_changed_effects"] = pendingChanges,
                 ["changed_paths"] = changes, ["native_coverage_limits"] = coverageLimits, ["security_resolution"] = "not_established" };
             if (fast) completion["audit_mode"] = "fast";
+            if (plan["scoped_review_ids"] is {} scope)
+            {
+                completion["scoped_review_ids"] = Copy(scope);
+                completion["outside_scope_review_ids"] = JsonStrings(Object(binding, "subjects").Select(p => p.Key)
+                    .Where(id => !attempt.ScopedReviews!.Contains(id)).Order(ChangedSnapshot.PathOrder));
+            }
             return completion;
         }
     }

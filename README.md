@@ -23,11 +23,11 @@ The second command includes staged, unstaged, and unignored untracked changes. C
 
 Connect Appsectarium to Codex, Claude Code, or the Copilot harness in VS Code. The quickstart takes you from connecting the scanner through saving and reopening your first review. [First review with an agent](docs/local-mcp.md#run-your-first-review)
 
-- **Value** starts with the strongest scanner leads and any named checks you asked for.
-- **Comprehensive** widens the review to more of the agreed scope. A follow-up can save its threat model, including flows, checks, and the evidence that settled them.
-- **Fast** and **Full** are optional audits of a saved result. Fast checks specific points of evidence. Full independently reassesses the selected results.
+- **Fast** checks the strongest signals and the evidence that could change the report.
+- **Standard** is the default. It also investigates plausible risks with a concrete caller, producer, or control check, adding the exact IDs supported by that evidence.
+- **Full** accounts for every admitted item and required check within the selected scope.
 
-The same workflow covers a repository, local changes, or a PR. It can review named checks even when the scanner finds zero candidates. [Review setup and reports](docs/review.md)
+The same static workflow covers a repository, PR, or delta. Every preset verifies controls from source and supplied evidence and saves progress for resumption. [Review workflow](docs/review-effort.md) · [Static review scope](docs/review-effort.md#static-review-scope)
 
 ## Pick up a saved review
 

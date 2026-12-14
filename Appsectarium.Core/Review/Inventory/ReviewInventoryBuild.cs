@@ -10,11 +10,13 @@ internal static partial class ReviewBundles
     private static readonly string[] AdmissionDispositions = ["path_owned", "observation_admitted", "safely_suppressed", "duplicate_superseded", "inventory_only", "context_only", "excluded_review_material", "unclassified"];
 
     public static JsonObject CreateInventory(string root, string output, bool material, ChangeRequest? changes, string? key, string? sourceKey,
-        out TimeSpan scanTime, ScanProfile? timing = null, string? syntaxCachePath = null, int csharpHops = CsharpScanner.DefaultHops)
+        out TimeSpan scanTime, ScanProfile? timing = null, string? syntaxCachePath = null, int csharpHops = CsharpScanner.DefaultHops,
+        bool allMarkerPages = false)
     {
         root = BoundRoot(root);
         var syntax = CsharpSyntaxCache.Open(root, syntaxCachePath);
-        var cache = InitialInventory(root, material, changes, key, sourceKey, out scanTime, timing: timing, syntax: syntax, csharpHops: csharpHops);
+        var cache = InitialInventory(root, material, changes, key, sourceKey, out scanTime, timing: timing, syntax: syntax, csharpHops: csharpHops,
+            allMarkerPages: allMarkerPages);
         string fingerprint;
         using (timing?.Measure("inventory_fingerprint")) fingerprint = InventoryFingerprint(cache);
         using (timing?.Measure("inventory_write")) WriteNewInventory(output, root, cache, fingerprint, allowExisting: true);
@@ -24,7 +26,8 @@ internal static partial class ReviewBundles
     }
 
     private static JsonObject InitialInventory(string root, bool material, ChangeRequest? changes, string? key, string? sourceKey,
-        out TimeSpan scanTime, ReviewJobInputs? job = null, ScanProfile? timing = null, CsharpSyntaxCache? syntax = null, int csharpHops = CsharpScanner.DefaultHops)
+        out TimeSpan scanTime, ReviewJobInputs? job = null, ScanProfile? timing = null, CsharpSyntaxCache? syntax = null, int csharpHops = CsharpScanner.DefaultHops,
+        bool allMarkerPages = false)
     {
         var repository = new Repository(root);
         if (job == null && key == null && sourceKey == null && changes == null && Directory.Exists(root))
@@ -55,7 +58,7 @@ internal static partial class ReviewBundles
             cache["cpp_effect_revision"] = NativeEvidence.ReviewRevision;
         job?.Profile?.Finish("source_load");
         using (timing?.Measure("inventory_entries"))
-            BuildReviewEntries(files, scan, catalog, cache, material, job);
+            BuildReviewEntries(files, scan, catalog, cache, material, job, allMarkerPages: allMarkerPages);
         using (timing?.Measure("inventory_normalize_cache"))
             cache = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(cache, OutputContext.Default.JsonObject), "InitialInventoryFields");
         // The scan has already passed the contract. Enrichment fields follow it only on subsequent updates.
@@ -69,7 +72,7 @@ internal static partial class ReviewBundles
         Words(e,"cwe_candidates").Any() && !Tagged(e, PythonDocument.MutationTag);
 
     private static void BuildReviewEntries(Dictionary<string, SourceFile> files, JsonObject scan, JsonObject catalog, JsonObject inventory,
-        bool material, ReviewJobInputs? job = null, int markerPage = 0, JsonObject? savedSubjects = null)
+        bool material, ReviewJobInputs? job = null, int markerPage = 0, JsonObject? savedSubjects = null, bool allMarkerPages = false)
     {
         var order = ChangedSnapshot.PathOrder;
         var observations = Objects(scan["evidence"]).ToArray();
@@ -222,7 +225,7 @@ internal static partial class ReviewBundles
             }
         }
 
-        var (markers, accounting) = MutationPage(files.Values, scan, markerPage, material, kotlin);
+        var (markers, accounting) = MutationPage(files.Values, scan, markerPage, material, kotlin, allMarkerPages);
         if (job != null)
         {
             foreach (var marker in markers) job.Evidence.TryAdd(Str(marker["id"])!, marker);

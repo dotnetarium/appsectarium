@@ -38,7 +38,8 @@ internal static partial class ReviewBundles
             Require(sourceFingerprint == Str(cache["source_fingerprint"]), "Source files changed during admission");
             var originalPage = Copy(cache["marker_admission"]);
             var current = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(scan.AsObject(), OutputContext.Default.JsonObject), "ScanResult");
-            BuildReviewEntries(files, current, native, cache, Flag(cache["include_review_material"]));
+            BuildReviewEntries(files, current, native, cache, Flag(cache["include_review_material"]),
+                allMarkerPages: Flag(originalPage?["all_pages"]));
             cache["identity_catalog"] = native;
             cache["marker_admission"] = originalPage;
             cache["source_inputs"] = binding;

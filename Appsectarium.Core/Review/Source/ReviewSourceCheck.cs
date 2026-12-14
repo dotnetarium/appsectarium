@@ -27,7 +27,8 @@ internal static partial class ReviewBundles
     {
         var admission = FindingContract.ReadInventory(JsonSerializer.SerializeToElement(raw, OutputContext.Default.JsonObject), "Admission");
         var plan = admission["plan"]!;
-        var expected = BuildSourcePlan(root, cache, fingerprint, Words(plan, "selected_review_ids").ToArray(), Flag(plan["include_supporting_source"]));
+        var expected = BuildSourcePlan(root, cache, fingerprint, Words(plan, "selected_review_ids").ToArray(),
+            Flag(plan["include_supporting_source"]), Flag(plan["pin_to_claims"]));
         Require(JsonNode.DeepEquals(plan, expected), "Source plan is stale or altered");
         var assigned = Objects(plan["assignments"]).ToDictionary(a => Str(a["id"])!, a => Objects(a["windows"]).ToArray(), StringComparer.Ordinal);
         var inspected = Objects(admission["inspected"]).ToArray();
