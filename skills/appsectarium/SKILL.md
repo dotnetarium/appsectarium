@@ -11,6 +11,12 @@ repository, PR, or delta and use Standard when they omit effort. Save progress
 as you go. Continue from the last recorded batch while an answerable check
 remains within the selected effort and allowance.
 
+For a fresh review, build the queue from the inventory and a bounded source
+walkthrough. For a continuation, load the saved queue and native status first.
+In Standard and Full, trace applicable actors, operations, and controls.
+Add a named check when the source supplies a deciding question with no native
+ID. Retain cited facts and unresolved checks for the next session.
+
 Use that workflow to decide what enters the plan. Fast and Standard select
 exact IDs from the queue. Standard adds an ID or shared group when it can
 cite what makes the risk plausible and name the fact that would decide it.

@@ -1,5 +1,6 @@
 """Replay scripted source answers against the installed skill and native queue."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -79,6 +80,9 @@ class Replay:
         self.inventory = self.directory / name
         self.run("project", "prepare", checkout, "--config", self.config, "--output", self.inventory)
         self.project = self.inventory / "project-run.json"
+
+    def prepare_fixture(self, checkout, name):
+        self.prepare(checkout, name)
         self.groups = {key: [] for key in PRESETS["Full"]}
         for entry in json.loads((self.inventory / "inventory.json").read_bytes())["entries"]:
             path = entry["path"]
@@ -159,7 +163,8 @@ class Replay:
         report = self.run("report", "--run", bundles, "--source-root", self.checkout)
         parents = work["payload"]["expected_parents"]
         links = [{"decision_id": r["decision_id"], "parents": parents[r["response"]["review_id"]], "reason": "Reviewed the deciding evidence."}
-                 for r in report["decision_records"] if parents[r["response"]["review_id"]] not in ([], [r["decision_id"]])]
+                 for r in report.get("decision_records", [])
+                 if parents[r["response"]["review_id"]] not in ([], [r["decision_id"]])]
         extra = ["--supersessions", self.save(name + "-links", links)] if links else []
         result = self.owned("record", "--work-package", self.save(name + "-work", work), "--run", bundles,
                             "--operation-key", name, *extra)
@@ -179,14 +184,14 @@ def replay(scanner, root, base, head, preset, delta):
     scope = None
     all_groups = list(PRESETS["Full"])
     if delta:
-        fixture.prepare(base, "base")
+        fixture.prepare_fixture(base, "base")
         fixture.claim("baseline", 0)
         fixture.plan("baseline-plan", ["Stable"], scope)
         admission, _ = fixture.batch("baseline-stable", ["Stable"])
         close = fixture.close("baseline-close", admission)
         baseline = fixture.save("baseline", fixture.run("memory", "review-delta", "--close-receipt", close))
         fixture.batches.clear()
-        fixture.prepare(head, "head")
+        fixture.prepare_fixture(head, "head")
         comparison = fixture.run("memory", "review-delta", "--project-run", fixture.project, "--baseline", baseline)
         all_groups = ["shared", "Ordinary", "Deployment", "Extra"]
         assert comparison["affected_review_ids"] == fixture.ids(all_groups), comparison["affected_review_ids"]
@@ -195,7 +200,7 @@ def replay(scanner, root, base, head, preset, delta):
         assert next(r for r in comparison["reviews"] if r["review_id"] in fixture.groups["Backlog"])["reasons"] == ["baseline_unassessed"]
         scope = fixture.save("scope", comparison["affected_review_ids"])
     else:
-        fixture.prepare(base, "base")
+        fixture.prepare_fixture(base, "base")
 
     expected = [group for group in PRESETS[preset] if group in all_groups]
     other = [group for group in expected if group != "shared"]
@@ -273,6 +278,126 @@ def replay(scanner, root, base, head, preset, delta):
     return outcome
 
 
+def walkthrough(scanner, root):
+    root.mkdir()
+    checkout = root / "source"
+    checkout.mkdir()
+    path = "SummaryGate.cs"
+    branch = "return canView ? total : 0;"
+    (checkout / path).write_text(
+        f"public static class SummaryGate {{\n    public static int DisplayTotal(bool canView, int total) {{\n        {branch}\n    }}\n}}\n",
+        encoding="utf-8")
+    question = "Does the local gate suppress the total when viewing is disabled?"
+    runtime_question = "Which policy supplies the viewing flag in staging?"
+    missing = "The staging policy binding for the viewing flag."
+    citation = {"path": path, "start_line": 3, "end_line": 3}
+    quote = dict(citation, quote=branch)
+    fixture = Replay(scanner, root / "review", "Standard")
+    fixture.prepare(checkout, "initial")
+    assert json.loads((fixture.inventory / "inventory.json").read_bytes())["entries"] == []
+    fixture.claim("standard-start", 0)
+    fixture.plan("walkthrough-plan", [], None)
+
+    plan = fixture.run("investigate", "source-review-plan", checkout, "--inventory", fixture.inventory)
+    assignment, = plan["assignments"]
+    assert assignment["review_ids"] == []
+    proposal = {"key": "summary-gate", "assignment_id": assignment["id"], "capability": "authorization",
+                "cwes": ["CWE-862"], "question": question, "mechanism": "A local condition controls the display total.",
+                "consequence": "The summary reflects the viewing flag.", "priority": "value",
+                "anchor": quote, "evidence": [quote]}
+    validated = fixture.run("investigate", "source-review-check", checkout, "--inventory", fixture.inventory,
+                            "--source-plan", fixture.save("source-plan", plan), "--input",
+                            fixture.save("source-proposal", {"inspected": [], "proposals": [proposal]}))
+    assert validated["source_validated_questions"] == 1
+
+    queue = {"summary-gate": {"state": "ready", "next_deciding_fact": question, "evidence": citation},
+             "staging-binding": {"state": "blocked", "next_deciding_fact": missing}}
+    saved_queue = fixture.save("walkthrough-queue", queue)
+    resumed = fixture.owned("work", "--review-ids", "")["payload"]
+    assert resumed["generation"] == 1 and resumed["review_ids"] == []
+    assert json.loads(saved_queue.read_bytes())["summary-gate"]["state"] == "ready"
+    case = {"id": "summary-flow", "owner_path": path, "actor": "Summary viewer",
+            "conditions": "The application supplies a viewing flag.", "status": "reviewed",
+            "next_deciding_facts": [question, missing],
+            "checks": [{"id": "summary-gate", "question": question, "status": "not_checked"},
+                       {"id": "staging-binding", "question": runtime_question, "status": "unresolved",
+                        "next_deciding_fact": missing}]}
+    batch, _ = fixture.batch("named-checkpoint", [], named_case=case)
+    original = fixture.close("standard-checkpoint", batch)
+    saved_report = fixture.run("report", "--close-receipt", original)
+    assert not saved_report.get("decision_records") and saved_report["source_review_cases"] == [case]
+
+    # Continue the named-only Standard review from its receipt and retain the new fact.
+    fixture.claim_file = fixture.save("standard-resume-claim", fixture.run("state", "claim", "--close-receipt", original,
+                                     "--attempt-id", "standard-resume", "--operation-key", "standard-resume"))
+    assert fixture.owned("work", "--review-ids", "")["payload"]["generation"] == 2
+    excerpt = fixture.run("investigate", "source", checkout, "--path", path, "--start-line", "3", "--end-line", "3")
+    assert excerpt["results"]["text"].strip() == branch
+    answer = "The false branch returns zero."
+    case["checks"][0].update(status="satisfied", summary=answer, evidence=[citation])
+    case["next_deciding_facts"] = [missing]
+    queue["summary-gate"].update(state="resolved", answer=answer)
+    fixture.save("walkthrough-queue", queue)
+    fact = fixture.run("memory", "knowledge-put", "--source-root", checkout, "--inventory", fixture.inventory, "--input",
+                       fixture.save("source-fact", {"key": "summary-gate", "author": "fixture", "origin": "source_observation",
+                                    "statement": answer, "scope": {"path": path}, "source_paths": [path], "evidence": [path + ":3"]}))
+    batch, _ = fixture.batch("named-resume", [], named_case=case)
+    standard_close = fixture.close("standard-close", batch)
+
+    # Upgrade this same review and preserve a source-only model in the Full receipt.
+    fixture.claim_file = fixture.save("full-claim", fixture.run("state", "claim", "--close-receipt", standard_close, "--policy", "full",
+                                     "--attempt-id", "full-resume", "--operation-key", "full-resume"))
+    work = fixture.owned("work", "--review-ids", "")["payload"]
+    assert work["generation"] == 3 and work["review_ids"] == []
+    snapshot = fixture.run("memory", "snapshot", "--source-root", checkout, "--inventory", fixture.inventory)
+    model = {"schema_version": 1, "repository_key": "fixture:preset-replay", "source_revision": snapshot["source_fingerprint"],
+             "model_id": "summary-policy", "revision": "planned", "parent_revision": None,
+             "origin": {"kind": "comprehensive_follow_up", "author": "fixture", "run_id": "full-resume",
+                        "parent_attempt_id": "standard-resume", "plan_id": work["plan_id"], "checkpoint_id": "planned"},
+             "scope": {"description": "Summary display", "deployment": None, "coverage_limits": [], "state": "planned", "stop_reason": None},
+             "flows": [{"id": "summary-flow", "actor": "Summary viewer", "authority": "Viewing flag", "entry_point": path,
+                        "data": ["Total"], "trust_boundary": "Policy to presentation", "protected_effect": "Display the total",
+                        "expected_control": "Suppress the total when viewing is disabled.", "assumptions": [],
+                        "members": [{"site_id": path, "evidence_ids": ["branch"], "exception": None}],
+                        "disposition": "investigate", "reason": "Verify the display control and its binding.", "evidence_ids": ["branch"],
+                        "check_ids": ["summary-gate", "staging-binding"], "reopen_when": "The condition or its binding changes."}],
+             "checks": [{"id": check_id, "revision": "first", "parent_revision": None, "kind": "owner_requirement", "question": text,
+                         "deployment": target, "status": "unstarted", "answer": None, "missing_fact": None,
+                         "evidence_ids": ["branch"], "review_ids": []}
+                        for check_id, text, target in [("summary-gate", question, None), ("staging-binding", runtime_question, "staging")]],
+             "evidence": [{"id": "branch", "statement": "Local branch selects the display total.", "artifact": "source", "path": path,
+                           "first_line": 3, "last_line": 3, "sha256": hashlib.sha256((checkout / path).read_bytes()).hexdigest(), "deployment": None}]}
+    fixture.owned("model-checkpoint", "--input", fixture.save("planned-model", model), "--operation-key", "planned-model")
+    status = fixture.run("state", "status", "--project-run", fixture.project)
+    assert status["threat_model"]["pending_check_ids"] == ["summary-gate", "staging-binding"]
+    model.update(revision="finished", parent_revision="planned")
+    model["origin"]["checkpoint_id"] = "finished"
+    model["scope"].update(state="finished", stop_reason=missing)
+    model["checks"][0].update(revision="second", parent_revision="first", status="satisfied", answer=answer)
+    model["checks"][1].update(revision="second", parent_revision="first", status="deferred", missing_fact=missing)
+    fixture.owned("model-checkpoint", "--input", fixture.save("finished-model", model), "--operation-key", "finished-model")
+    batch, _ = fixture.batch("modeled-walkthrough", [])
+    full_close = fixture.close("full-close", batch)
+    full_report = fixture.run("report", "--close-receipt", full_close)
+    assert full_report["modeled_review"]["summary"]["satisfied"] == 1
+    assert full_report["modeled_review"]["summary"]["deferred"] == 1
+    assert fixture.run("report", "--close-receipt", original) == saved_report
+
+    def applicable_fact():
+        items = fixture.run("memory", "knowledge-list", "--source-root", fixture.checkout, "--inventory", fixture.inventory,
+                            "--item", fact["revision"]["item_id"])["items"]
+        item, = items
+        assert item["revision"]["revision_id"] == fact["revision"]["revision_id"]
+        return item["applicable_to_current_source"]
+
+    assert applicable_fact()
+    changed = root / "changed"
+    shutil.copytree(checkout, changed)
+    (changed / path).write_text((changed / path).read_text(encoding="utf-8").replace(" : 0;", " : -1;"), encoding="utf-8")
+    fixture.prepare(changed, "changed")
+    assert not applicable_fact()
+
+
 def check(scanner, root):
     skill = scanner.parent / "skills" / "appsectarium"
     entry = (skill / "SKILL.md").read_text(encoding="utf-8")
@@ -283,7 +408,7 @@ def check(scanner, root):
     assert all(f"| **{preset}**" in rules for preset in PRESETS)
     host = (skill / "references" / "host-review.md").read_text(encoding="utf-8")
     assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
-    assert host.count("--policy full") == 1
+    assert "For a Full review, finish the priority work" in host and "state plan-template --policy full" in host
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)
@@ -297,6 +422,7 @@ def check(scanner, root):
         assert fast["verified"] == standard["verified"] == full["verified"]
         assert fast["stop"] == "effort_complete" and standard["stop"] == full["stop"] == "missing_prerequisite"
         print(json.dumps([fast, standard, full], sort_keys=True))
+    walkthrough(scanner, root / "walkthrough")
 
 
 if __name__ == "__main__":

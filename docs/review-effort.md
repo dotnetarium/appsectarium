@@ -9,18 +9,59 @@ decisions with changed evidence. Full applies within the chosen scope.
 | Effort | Work to take from the queue | When to rerank | When to stop |
 | --- | --- | --- | --- |
 | **Fast** | Investigate the strongest credible signals and verify concrete questions whose answers could change the report. | Rank once. Promote an item when genuinely new evidence makes it materially more important. | Every strong signal and report-changing verification has an answer or a specific blocker, or the allowance is exhausted. |
-| **Standard** | Do Fast work and add exact IDs whose source evidence makes a specific risk plausible and points to a concrete caller, producer, or control check. Verify pending decisions and changed or conflicting premises in that work. | Reorder affected groups when a deciding fact changes the next check. | Every qualifying in-scope check and applicable verification has an answer or a specific blocker, or the allowance is exhausted. Keep the remaining IDs visible as unassessed. |
-| **Full** | Account for every admitted in-scope ID and required check, including broader groups and changed paths with zero candidates. Verify pending decisions and changed or conflicting premises throughout the scope. | Rerank at the transition from the strongest signals to the broader queue. Reorder remaining work when new evidence changes its priority. | All admitted items and required checks have dispositions. Continue while any required check is answerable within the allowance. Record blockers and coverage limits explicitly. |
+| **Standard** | Do Fast work and walk the plausible source relationships. Add exact IDs or named checks with a concrete caller, producer, or control to verify. Verify pending decisions and changed or conflicting premises in that work. | Reorder affected groups when a deciding fact changes the next check. | Every qualifying in-scope check and applicable verification has an answer or a specific blocker, or the allowance is exhausted. Keep the remaining work visible as unassessed. |
+| **Full** | Account for every admitted in-scope ID and required check. Walk the broader in-scope trust boundaries, including changed paths with zero candidates, and retain the modeled checks. Verify pending decisions and changed or conflicting premises throughout the scope. | Rerank at the transition from the strongest signals to the broader queue. Reorder remaining work when new evidence changes its priority. | Every admitted item and required check has a disposition. Continue while any required check is answerable within the allowance. Record blockers and coverage limits explicitly. |
+
+## Start or resume
+
+When a preset request refers to a saved review in the current context, use
+that review. For a new review, pin the scope and create the queue before the
+first batch. Seed it from the inventory, relevant retained evidence, and a
+source walkthrough. Save the next deciding check before investigating it.
+
+When the user asks to continue, reopen the saved queue and latest native
+status for that review. Resume the current batch from its first unfinished
+check with the same source, scope, claim, and history. If the user asks for
+more effort on that review, apply the new preset to the remaining work on
+that same scope. An open Standard review can expand to Full under its current
+claim. For an eligible closed priority review, use its close receipt to
+continue Full. Reuse applicable decisions and facts. Request targeted
+verification when new evidence can change a decision. A source revision
+change uses a pinned delta against the saved baseline.
+
+## Walk the source
+
+For Standard and Full, inspect entry points, state changes, sensitive outputs,
+and the controls between them. For a PR or delta, start from the affected
+relationships and changed source, including paths with zero candidates.
+Read callers, producers, or control definitions needed to decide those
+relationships. Full also checks remaining eligible surfaces within the same
+scope and records what limits the walkthrough.
+
+Frame a source-backed threat scenario as an actor and its authority, a
+reachable operation or data flow, a protected effect, and the expected
+control. Write the question that would confirm or refute the control, and
+test the expectation against the pinned caller, applicable control branch,
+configuration, or supplied test and deployment evidence. Record the deciding
+lines and the conditions under which the answer holds. A missing registration
+or deployment fact can leave a check blocked. Carry that prerequisite in the
+queue and continue with answerable checks.
+
+If no native ID represents the relationship, use a stable named check in the
+same queue. Record its source anchor, expected control, and deciding fact.
+Use the same eligibility and stopping rules for named checks. A zero-candidate
+inventory still gets a bounded walkthrough. If it yields no eligible check,
+record the entry points or changes inspected and the coverage limits.
 
 ## Decide which IDs enter the plan
 
-The inventory is the whole queue for the selected scope. Scanner priority is
+The inventory seeds the queue for the selected scope. Scanner priority is
 an ordering hint. For Fast, select the strongest signals and the decisions
-that could change the report. For Standard, add eligible work one ID or
-shared evidence group at a time. Record both of the following before selecting
-each addition.
+that could change the report. For Standard, add eligible work one ID, named
+check, or shared evidence group at a time. Record both of the following
+before selecting each addition.
 
-- The exact IDs and the source location of the caller, producer, or control
+- The exact IDs or named check and the source location of the caller, producer, or control
   that makes a particular failure plausible.
 - The fact that would settle or materially change the decision and the first
   source location or artifact to check. For a shared fact, record which call
@@ -68,7 +109,8 @@ that operation. A distinct lead trace starts from its saved origin on request.
    missing deployment artifact, record which artifact and deployment are
    needed and continue with other answerable work.
 5. Update the next checks and continue under the same scope and allowance.
-   Rerank at the preset's triggers. A report requested early can be a checkpoint
+   When a fact changes the order, save the fact and the affected group or IDs.
+   In Full, record the new order when starting the broader work. A report requested early can be a checkpoint
    while the same review continues. Use a new batch key for new work and the
    original operation key when retrying an interrupted write.
 
@@ -87,3 +129,10 @@ and current evidence. Preserve earlier receipts so their original findings
 can be reproduced. An **Independent Audit** is an explicit request to reassess
 saved decisions independently. Targeted verification is part of the ongoing
 review.
+
+Retain reusable source observations with their citations and applicability.
+Keep open hypotheses and missing facts with their check IDs, and update the
+same items as evidence arrives. For Full, keep the flow and check IDs stable
+across model checkpoints. On a later revision, check the saved evidence and
+scope before carrying a fact forward. Recheck the affected work when its
+evidence or premises change. [Review memory](review-memory.md)

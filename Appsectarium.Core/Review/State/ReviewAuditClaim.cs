@@ -23,7 +23,8 @@ internal static partial class ReviewBundles
             bool fast = options.TryGetValue("--fast-review-ids", out var legacySelection);
             Require(!targeted || !fast, "Specify one verification selection");
             bool scoped = receipt.GetProperty("result").TryGetProperty("scoped_review_ids", out var scope) && scope.ValueKind == System.Text.Json.JsonValueKind.Array;
-            Require(policy != null || targeted || records.Length > 0 || scoped && !fast, "Closed report has no admitted decisions to audit");
+            bool namedChecks = Objects(report["source_review_cases"]).Any(row => Objects(row["checks"]).Any());
+            Require(policy != null || targeted || records.Length > 0 || !fast && (scoped || namedChecks), "Closed report has no admitted decisions to audit");
             string[]? fastReviewIds = null;
             if (targeted || fast)
             {

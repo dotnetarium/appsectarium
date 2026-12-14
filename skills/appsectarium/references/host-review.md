@@ -4,7 +4,28 @@ Use the [review workflow](../../../docs/review-effort.md) for selection, orderin
 verification, and stop rules. The commands here connect its queue to native
 plans, claims, and receipts.
 
-## Prepare and authorize
+## Open the review or resume it
+
+Use the saved queue, project receipt, and claim when continuing an open
+review. Read `state status --project-run "$PROJECT"`, reconcile it with the
+queue, and get fresh `state work` under the same claim for the next exact
+batch. If a write was interrupted, retry it with its original operation key
+and input before moving on. Keep the claim private.
+
+For a saved close, use the latest applicable receipt. Continue unfinished
+work with `state claim --close-receipt "$CLOSE" --attempt-id "$ATTEMPT"
+--operation-key "$CLAIM_KEY"`. When Full is requested on a closed priority
+plan, add `--policy full`. Carry forward applicable decisions by re-admitting
+their exact responses or revalidating them for the new work package. For new
+evidence on admitted decisions, use [targeted verification](#verify-after-close).
+Use the original scope and queue for each of these operations.
+
+Read the saved facts and check outcomes from the queue and fresh work. For
+source-only work with no native IDs, use `memory knowledge-list` on the
+same inventory and store, and `memory model-work` when a model is present.
+Reopen a saved question when the fact that decided it changes.
+
+## Prepare a new review
 
 Use `project prepare` for a repository. For a PR, use
 `investigate review-inventory` with a stable `--repository-key`, pinned `--changed-from` and `--target`,
@@ -46,17 +67,28 @@ appsectarium state plan-template --project-run "$PROJECT" \
   --scope-review-ids "$RUN/scope.json" --selection policy > "$RUN/plan.json"
 ```
 
-Save the edited draft and register it.
+Create the queue and seed it with the inventory and source walkthrough
+before requesting the first work. Save the edited draft and register it.
 
 ```sh
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
   --input "$RUN/plan.json" --operation-key "$PLAN_KEY"
 ```
 
-Generation 0 starts a new stream. Keep the claim private. On resume, read
-`state status` and obtain fresh work under the original claim. Replace a plan
-with `--expected-plan-id` using the current plan ID. The scoped IDs stay
-fixed even when selected and deferred work changes.
+Generation 0 starts a new stream. Replace a plan with `--expected-plan-id`
+using the current plan ID. The scoped IDs stay fixed across selection updates.
+
+## Plan checks from the source
+
+Use `investigate outline`, `source`, `symbol`, and `references` to walk the
+entry points, effects, and controls in the pinned scope. Save the concrete
+scenario and deciding question before testing it against the relevant source
+or supplied evidence. Use `investigate source-review-plan` for bounded source
+assignments and `investigate source-review-check` to validate quoted evidence
+for a named question. For a PR or delta, keep named questions anchored to a
+changed path or affected relationship. Supporting files can supply evidence
+for that question. Keep the named check and any related native IDs in the
+same queue.
 
 ## Add work to the current plan
 
@@ -71,10 +103,14 @@ can close with those IDs deferred when the preset's work is done.
 For a Full review, finish the priority work, then generate the broader draft
 with `state plan-template --policy full` against the same project and
 original scope. Carry forward the change pass and register the draft with
-the current parent plan ID. Get a fresh work package. Keep any named required
-checks in the queue, and use a structured
-[threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review)
-when the broader checks need to be retained as a model.
+the current parent plan ID. Get a fresh work package. Rerank the queue for
+the broader stage. When the walkthrough identifies modeled checks, save the
+scoped flow plan as a [threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review)
+before investigating them. Update that model across
+batches and include dispositions for all modeled checks at the final
+checkpoint. The model can carry checks with zero native IDs. If the project
+uses temporary memory, retain the flow plan and check results in the queue
+and the named cases in the closing admission.
 
 ## Record and verify a batch
 
@@ -103,6 +139,18 @@ with new evidence, use [native pending and fact operations](../../../docs/review
 when they apply. Use fresh work and exact [supersession parents](#supersede-a-decision)
 for a changed decision. Save the updated queue after refreshing status.
 
+## Retain what the review learned
+
+Keep named checks with stable IDs in the queue, including their conditions,
+citations, and outstanding prerequisites. Use a persistent project for
+continued reviews. Record reusable observations with `memory knowledge-put`
+using the [attributed source-fact input](../../../docs/review-memory.md#record-a-source-fact-or-share-review-context).
+Use the memory store from the project receipt. Check applicability before
+using a retained fact. Update it with the current parent revision when its
+evidence changes. For modeled checks, load current work with `memory model-work`
+and bind an updated answer to its saved basis. A temporary review can retain
+its queue and receipts beside the project for the next session.
+
 ## Close the review
 
 For an early report, summarize the queue and native status using the recorded
@@ -111,8 +159,9 @@ close the latest admitted project with `state end --status auto` and its
 matching claim and operation key. Render `report --close-receipt` for that
 frozen admission. A native report binds the admitted batch. Use the native
 status, earlier batch admissions, and queue to report across the entire
-review. Save the close receipt, memory, and the queue's stop reason and
-resume check together.
+review. Include the final state of the named checks in the closing admission
+or modeled checkpoint so the receipt can reproduce them. Save the close
+receipt, memory, and the queue's stop reason and resume check together.
 
 ## Verify after close
 
