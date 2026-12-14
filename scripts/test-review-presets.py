@@ -406,6 +406,16 @@ def check(scanner, root):
     rules = guide.read_text(encoding="utf-8")
     assert rules == (scanner.parent / "docs" / guide.name).read_text(encoding="utf-8")
     assert all(f"| **{preset}**" in rules for preset in PRESETS)
+    static_scope = rules.split("## Static review scope\n", 1)[1].split("\n## ", 1)[0]
+    assert "existing test source" in static_scope and "mark it pending" in static_scope
+    for document in (skill / "SKILL.md", *(skill / "references" / ref for ref in (
+        "host-review.md", "source-review.md", "runtime-review.md", "review-workflow.md",
+    ))):
+        contents = document.read_text(encoding="utf-8")
+        link = re.search(r"\]\(([^)]+)#static-review-scope\)", contents)
+        assert link and (document.parent / link[1]).resolve() == guide, document
+    metadata = (skill / "agents" / "openai.yaml").read_text(encoding="utf-8")
+    assert "static Standard review" in metadata and "pinned source and supplied evidence" in metadata
     host = (skill / "references" / "host-review.md").read_text(encoding="utf-8")
     assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
     assert "For a Full review, finish the priority work" in host and "state plan-template --policy full" in host

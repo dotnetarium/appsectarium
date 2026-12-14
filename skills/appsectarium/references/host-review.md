@@ -2,7 +2,8 @@
 
 Use the [review workflow](../../../docs/review-effort.md) for selection, ordering,
 verification, and stop rules. The commands here connect its queue to native
-plans, claims, and receipts.
+plans, claims, and receipts. Use the [static review scope](../../../docs/review-effort.md#static-review-scope)
+for all work, including exact-ID bundles, model checks, and audit.
 
 ## Open the review or resume it
 
@@ -86,9 +87,9 @@ using the current plan ID. The scoped IDs stay fixed across selection updates.
 ## Plan checks from the source
 
 Use `investigate outline`, `source`, `symbol`, and `references` to walk the
-entry points, effects, and controls in the pinned scope. Save the concrete
-scenario and deciding question before testing it against the relevant source
-or supplied evidence. Use `investigate source-review-plan` for bounded source
+entry points, effects, and controls in the pinned scope. Save the expected
+control and deciding question before inspecting the relevant source, existing
+test assertions, or supplied evidence. Use `investigate source-review-plan` for bounded source
 assignments and `investigate source-review-check` to validate quoted evidence
 for a named question. For a PR or delta, keep named questions anchored to a
 changed path or affected relationship. Supporting files can supply evidence
@@ -167,6 +168,10 @@ status, earlier batch admissions, and queue to report across the entire
 review. Include the final state of the named checks in the closing admission
 or modeled checkpoint so the receipt can reproduce them. Save the close
 receipt, memory, and the queue's stop reason and resume check together.
+
+For a host policy interruption, preserve the last committed status and
+receipt, if available. Record the affected IDs in the active queue and
+report the interruption with any completed work.
 
 ## Verify after close
 

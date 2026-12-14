@@ -38,7 +38,7 @@ JavaScript, TypeScript, and TSX direct arguments of a uniquely identified call c
 
 ## Keep a threat model
 
-Use the model to record who can cross a trust boundary, what they can reach, and which checks establish the controls. A useful check names a specific flow and asks one question a reviewer can settle. For an account update, you might record the authenticated caller, the route, the account record, and the write. A check asks whether every handler verifies ownership before it writes. Cite the deciding condition and the operation it controls. If managed gateway policy matters, bind the check to that deployment and attach the relevant configuration evidence.
+Use the model to record who can cross a trust boundary, what they can reach, and which checks establish the controls. A useful check names a specific flow and asks one question a reviewer can settle from source or supplied evidence. For an account update, you might record the authenticated caller, the route, the account record, and the write. A check asks whether every handler verifies ownership before it writes. Cite the deciding condition and the operation it controls. If managed gateway policy matters, bind the check to that deployment and record which supplied configuration artifact would decide it. [Static review scope](review-effort.md#static-review-scope)
 
 ### Checkpoint a Full review
 

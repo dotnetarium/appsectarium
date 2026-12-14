@@ -1,9 +1,16 @@
 ---
 name: appsectarium
-description: Review a repository, pull request, or delta with Appsectarium. Pick Fast, Standard, or Full effort, verify source evidence, and save or resume the review.
+description: Statically review authorized repository source, pull requests, and deltas for security controls. Verify findings from pinned source and supplied evidence at Fast, Standard, or Full effort. Save or resume a cited review.
 ---
 
 # Appsectarium
+
+Use the local static scanner and citation tools. Inspect pinned source,
+checked-in configuration and test source, and supplied evidence. Apply the
+[static review scope](../../docs/review-effort.md#static-review-scope) to
+every preset, reference, and continuation. If a check needs application
+execution, network probing, or exploit reproduction, record the missing
+evidence and leave it pending.
 
 Read the [review workflow and effort presets](../../docs/review-effort.md) and use
 the [invoking-session commands](references/host-review.md). Start with the user's
@@ -27,8 +34,7 @@ Keep this workflow's preset, queue, and stopping rules throughout the review.
 Use the active host session for source reasoning. Keep the host's model,
 authentication, and billing. Use the installed `appsectarium` executable for
 evidence, planning, validation, and state. Use the worker and provider
-configuration for explicitly requested worker automation. Keep review actions
-to source inspection and analysis of supplied evidence.
+configuration for explicitly requested automation within the same static scope.
 
 For supplied bundles or exact IDs, inspect that selection and use the
 [bundle workflow](references/review-workflow.md), [final proof check](references/final-proof-check.md),

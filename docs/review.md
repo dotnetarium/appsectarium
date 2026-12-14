@@ -4,12 +4,12 @@ A scan collects observations and leads. A review checks what the source actually
 
 ## Use the agent skill
 
-Connect your agent to the checkout and activate Appsectarium. Pick Fast,
+Connect your agent to the checkout and activate Appsectarium for a static review. Pick Fast,
 Standard, or Full and give it a repository, PR, or delta. For a PR, give
 the base and target. For a retained delta, give the baseline receipt and
 current revision. For later verification, give the latest close receipt
 and the questions with new evidence. Ask for an Independent Audit when
-you want an independent reassessment of saved decisions. [First review with an agent](local-mcp.md#run-your-first-review) · [Review workflow](review-effort.md)
+you want an independent reassessment of saved decisions. [First review with an agent](local-mcp.md#run-your-first-review) · [Static review scope](review-effort.md#static-review-scope)
 
 Use the skill's invoking-session workflow for interactive review. For explicitly requested automation, pass the extracted `appsectarium` executable to the optional review worker with `--scanner`. The upstream guides describe how to configure the worker and advisory GitHub Action. Use `appsectarium` in their CLI examples. [Review worker](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/review-worker.md) · [GitHub Action](https://github.com/meh-security/mehscan/blob/v0.20.0/docs/github-action.md)
 

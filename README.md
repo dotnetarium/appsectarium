@@ -27,7 +27,7 @@ Connect Appsectarium to Codex, Claude Code, or the Copilot harness in VS Code. T
 - **Standard** is the default. It also investigates plausible risks with a concrete caller, producer, or control check, adding the exact IDs supported by that evidence.
 - **Full** accounts for every admitted item and required check within the selected scope.
 
-The same workflow covers a repository, PR, or delta. Every preset includes targeted verification and saves progress for resumption. [Review workflow](docs/review-effort.md)
+The same static workflow covers a repository, PR, or delta. Every preset verifies controls from source and supplied evidence and saves progress for resumption. [Review workflow](docs/review-effort.md) · [Static review scope](docs/review-effort.md#static-review-scope)
 
 ## Pick up a saved review
 
