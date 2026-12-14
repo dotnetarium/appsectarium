@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,9 @@ class Replay:
     def plan(self, name, names, scope, policy="value", parent=None):
         flags = [] if scope is None else ["--scope-review-ids", scope]
         draft = self.run("state", "plan-template", "--project-run", self.project, "--policy", policy, *flags)
+        if policy == "full":
+            legacy = self.run("state", "plan-template", "--project-run", self.project, "--policy", "comprehensive", *flags)
+            assert draft == legacy
         selected = self.ids(names)
         if policy == "value":
             draft["deferred_review_ids"] = {review: "Resume with the next source check."
@@ -105,6 +109,18 @@ class Replay:
         assert draft["selected_review_ids"] == selected
         parents = [] if parent is None else ["--expected-plan-id", parent]
         return self.owned("plan", "--input", self.save(name, draft), "--operation-key", name, *parents)["result"]["plan_id"]
+
+    def promote(self, prior_draft, parent, checks):
+        draft = json.loads(prior_draft.read_bytes())
+        for review, check in checks.items():
+            assert check["path"] and check["question"] and check["reason"]
+            draft["deferred_review_ids"].pop(review)
+            draft["selected_review_ids"].append(review)
+        self.save("promotion-evidence", checks)
+        name = "plan-exact-promotions"
+        self.owned("plan", "--input", self.save(name, draft), "--operation-key", name,
+                   "--expected-plan-id", parent)
+        return draft
 
     def batch(self, name, names, *, pending=False, named_case=None):
         by_id = {review: group for group in names for review in self.groups[group]}
@@ -192,14 +208,13 @@ def replay(scanner, root, base, head, preset, delta):
                       "checks": [{"id": "label-effect", "question": CHECKS["Labels.cs"], "status": "satisfied",
                                   "summary": "The checked file only declares a display label.",
                                   "evidence": [{"path": "Labels.cs", "start_line": 1, "end_line": 1}]}]}
-    initial = expected if preset == "Standard" else ["shared"]
     fixture.claim("review", int(delta))
-    plan = fixture.plan("priority-plan", initial, scope)
+    plan = fixture.plan("priority-plan", ["shared"], scope)
     _, status = fixture.batch("priority", ["shared"], pending=True)
     shared = fixture.groups["shared"]
     assert set(status["pending_review_ids"]) == set(shared)
     grouped = fixture.run("investigate", "review-inventory-list", "--inventory", fixture.inventory,
-                          "--selection", "comprehensive", "--group-by", "handoff")
+                          "--selection", "full", "--group-by", "handoff")
     assert any(set(group["review_ids"]) == set(shared) for group in grouped["groups"])
     # Simulate interruption between batches. A fresh CLI process reads the saved claim and work.
     checkpoint = fixture.save("resume", {"plan_id": plan, "verify_ids": shared, "deciding_fact": SHARED_CHECK})
@@ -209,8 +224,27 @@ def replay(scanner, root, base, head, preset, delta):
     assert all(resumed["expected_parents"][review] for review in shared)
     result, status = fixture.batch("verify-shared", ["shared"], named_case=named_case if not other else None)
     assert status["pending_review_ids"] == []
-    if preset == "Full":
-        fixture.plan("broader-plan", all_groups, scope, policy="comprehensive", parent=plan)
+    if preset == "Standard":
+        # A concrete cue at each selected caller qualifies its exact deciding check.
+        # The backlog also has scanner IDs, including an in-scope ID in the delta.
+        actionable = {}
+        for group in other:
+            path = group + "Controller.cs"
+            excerpt = fixture.run("investigate", "source", head, "--path", path,
+                                  "--start-line", "2", "--end-line", "3")
+            assert f"Update{group}" in excerpt["results"]["text"]
+            for review in fixture.ids([group]):
+                actionable[review] = {"path": path, "question": CHECKS[group],
+                                      "reason": "The selected handler calls the write helper."}
+        draft = fixture.promote(fixture.directory / "priority-plan.json", plan, actionable)
+        assert draft["policy"] == "value" and set(draft["selected_review_ids"]) == set(fixture.ids(expected))
+        assert set(fixture.ids(["Extra"])) <= draft["deferred_review_ids"].keys()
+        rejected = subprocess.run([scanner, "state", "work", "--project-run", fixture.project,
+                                   "--claim", fixture.claim_file, "--review-ids", fixture.ids(["Extra"])[0]],
+                                  env=fixture.env, capture_output=True, text=True, check=False)
+        assert rejected.returncode == 2 and "selected in the current plan" in rejected.stderr, rejected.stderr
+    elif preset == "Full":
+        fixture.plan("broader-plan", all_groups, scope, policy="full", parent=plan)
     if other:
         result, status = fixture.batch("remaining", other, named_case=named_case)
     assert status["missing_or_conflicting_review_ids"] == []
@@ -247,6 +281,9 @@ def check(scanner, root):
     rules = guide.read_text(encoding="utf-8")
     assert rules == (scanner.parent / "docs" / guide.name).read_text(encoding="utf-8")
     assert all(f"| **{preset}**" in rules for preset in PRESETS)
+    host = (skill / "references" / "host-review.md").read_text(encoding="utf-8")
+    assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
+    assert host.count("--policy full") == 1
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)

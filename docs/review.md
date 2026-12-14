@@ -39,9 +39,9 @@ appsectarium project bind --source-root . --inventory ../review/existing --strea
 
 Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. For large ASP.NET inventories, `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` opens another page of mutation-handler questions. The overview tracks recognized, admitted, and deferred markers.
 
-To apply native inventory priorities, use `state plan-template --project-run FILE --policy value --selection policy`. Inspect `deferred_review_ids` for each reason. Use the native `comprehensive` policy to include the eligible broader questions within the pinned scope. The default `--selection all` for a Value template keeps them in the initial plan. [Native planning](review-cli.md#track-and-record-work)
+Use `state plan-template --project-run FILE --selection policy` to see the scanner's priority hints. For Fast or Standard, select the exact IDs that meet the preset's evidence rule and leave the remaining IDs deferred. For Full, start with priority work and expand the plan within the pinned scope. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan) · [Native planning](review-cli.md#track-and-record-work)
 
-In Razor views, Value can defer a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Comprehensive still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence intact.
+In Razor views, the scanner can deprioritize a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Full still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence available.
 
 ## Export a report
 

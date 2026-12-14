@@ -82,7 +82,7 @@ internal static partial class Program
             if (!arg.StartsWith('-') && root == null) { root = arg; continue; }
             if (!allowed.Contains(arg) && !(supportsJournal && arg == "--journal")) throw new ArgumentException($"Unexpected argument {arg}");
             if (arg is "--include-tests" or "--merge-base" || scan && arg == "--timings") options.Add(arg, "true");
-            else if (++i < args.Length) options.Add(arg, args[i]);
+            else if (++i < args.Length) options.Add(arg, NormalizeReviewOption(command, arg, args[i]));
             else throw new ArgumentException($"Missing value for {arg}");
         }
 

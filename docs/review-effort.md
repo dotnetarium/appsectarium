@@ -9,8 +9,30 @@ decisions with changed evidence. Full applies within the chosen scope.
 | Effort | Work to take from the queue | When to rerank | When to stop |
 | --- | --- | --- | --- |
 | **Fast** | Investigate the strongest credible signals and verify concrete questions whose answers could change the report. | Rank once. Promote an item when genuinely new evidence makes it materially more important. | Every strong signal and report-changing verification has an answer or a specific blocker, or the allowance is exhausted. |
-| **Standard** | Do Fast work and investigate plausible risks with a concrete caller, producer, or control check. Verify pending decisions and changed or conflicting premises in that work. | Reorder affected groups when a deciding fact changes the next check. | Every plausible in-scope risk with a concrete check and every applicable verification has an answer or a specific blocker, or the allowance is exhausted. |
+| **Standard** | Do Fast work and add exact IDs whose source evidence makes a specific risk plausible and points to a concrete caller, producer, or control check. Verify pending decisions and changed or conflicting premises in that work. | Reorder affected groups when a deciding fact changes the next check. | Every qualifying in-scope check and applicable verification has an answer or a specific blocker, or the allowance is exhausted. Keep the remaining IDs visible as unassessed. |
 | **Full** | Account for every admitted in-scope ID and required check, including broader groups and changed paths with zero candidates. Verify pending decisions and changed or conflicting premises throughout the scope. | Rerank at the transition from the strongest signals to the broader queue. Reorder remaining work when new evidence changes its priority. | All admitted items and required checks have dispositions. Continue while any required check is answerable within the allowance. Record blockers and coverage limits explicitly. |
+
+## Decide which IDs enter the plan
+
+The inventory is the whole queue for the selected scope. Scanner priority is
+an ordering hint. For Fast, select the strongest signals and the decisions
+that could change the report. For Standard, add eligible work one ID or
+shared evidence group at a time. Record both of the following before selecting
+each addition.
+
+- The exact IDs and the source location of the caller, producer, or control
+  that makes a particular failure plausible.
+- The fact that would settle or materially change the decision and the first
+  source location or artifact to check. For a shared fact, record which call
+  or condition connects each ID to it.
+
+A scanner label, a generic sink, and an unreviewed item are insufficient
+grounds to schedule a batch. For example, a known renderer shared by three
+callers can justify checking their common output boundary. Other renderers
+stay unassessed until their own evidence qualifies them. If the fact depends
+on unavailable deployment evidence, keep the specific prerequisite with the
+eligible ID and continue with the next answerable check. Full schedules the
+remaining admitted IDs and required checks after the priority work.
 
 ## Keep one queue
 

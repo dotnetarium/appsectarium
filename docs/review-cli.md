@@ -11,7 +11,7 @@ Appsectarium can open inventories, ledgers, and review requests produced by v0.1
 ```sh
 appsectarium investigate review-inventory-list --inventory inventory-dir --ledger ledger.json --selection value
 appsectarium investigate review-inventory-list --inventory inventory-dir --group-by implementation --limit 20
-appsectarium investigate review-inventory-list --inventory inventory-dir --selection comprehensive --group-by handoff
+appsectarium investigate review-inventory-list --inventory inventory-dir --selection full --group-by handoff
 appsectarium investigate review-jobs ./app --limit 20 --offset 0
 appsectarium investigate review-tasks ./app --context-lines 4
 appsectarium investigate review-bundles ./app --output ./review-run
@@ -61,7 +61,7 @@ The response schema binds responses to the source fingerprint, result count, rev
 
 ## Open new source questions
 
-Use `investigate source-review-plan ROOT --inventory DIR` for bounded assignments. The plan accounts for excluded supporting code such as schema-only EF migrations and passive C# data shapes. Add `--include-supporting-source true` to include it. A project close receipt supplies the native Comprehensive selection. A scoped receipt limits assignments to the source for its scoped or nominated review IDs.
+Use `investigate source-review-plan ROOT --inventory DIR` for bounded assignments. The plan accounts for excluded supporting code such as schema-only EF migrations and passive C# data shapes. Add `--include-supporting-source true` to include it. A project close receipt supplies the broader inventory selection. A scoped receipt limits assignments to the source for its scoped or nominated review IDs.
 
 Use `investigate source-review-check ROOT --inventory DIR --input admission.json` to check a proposal and its citations. Save admitted questions with `investigate source-review-admit ROOT --inventory DIR --input admission.json --output NEW_DIR`. The output includes the derived inventory, coverage, scan cache, and IDs for the new questions. Both commands accept a separate `--source-plan FILE`.
 
@@ -164,19 +164,19 @@ appsectarium state history --store ../journal --stream main --repository-key "$R
 
 ## Expand an open Value plan
 
-For an invoking-session Comprehensive review requested up front, start with a Value plan and work through the priority checks. Expand the open plan under the same claim when ready for broader coverage.
+For a Full review, start with the priority checks and expand the open plan under the same claim when ready for broader coverage. Fast and Standard keep their current plan policy and add exact IDs whose queue entries meet the [preset selection rule](review-effort.md#decide-which-ids-enter-the-plan).
 
 ```sh
 appsectarium state work --project-run "$PROJECT" --claim "$CLAIM" > "$RUN/current-work.json"
 appsectarium state plan-template --project-run "$PROJECT" \
-  --policy comprehensive --selection policy > "$RUN/comprehensive-plan.json"
+  --policy full > "$RUN/full-plan.json"
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
-  --input "$RUN/comprehensive-plan.json" \
+  --input "$RUN/full-plan.json" \
   --expected-plan-id "$(jq -r .payload.plan_id "$RUN/current-work.json")" \
-  --operation-key plan-comprehensive-1
+  --operation-key plan-full-1
 ```
 
-For a pinned plan, pass its original `--scope-review-ids FILE` when generating the expanded draft. Keep the applicable change-pass results and read a fresh work package after updating the plan. Use this path to save a threat-model checkpoint in the active generation. [Checkpoint a Comprehensive review](review-memory.md#checkpoint-a-comprehensive-review)
+For a pinned plan, pass its original `--scope-review-ids FILE` when generating the expanded draft. Keep the applicable change-pass results and read a fresh work package after updating the plan. Use this path to save a threat-model checkpoint in the active generation. [Checkpoint a Full review](review-memory.md#checkpoint-a-full-review)
 
 ## Continue from a saved close
 
@@ -184,7 +184,7 @@ For a pinned plan, pass its original `--scope-review-ids FILE` when generating t
 appsectarium state claim --close-receipt FILE --attempt-id ID --operation-key KEY
 ```
 
-The claim checks the report, source snapshot, and journal sequence. Add `--policy comprehensive` to extend a closed Value plan with either full-repository or explicitly pinned scope. Use the latest close on that plan. A runtime-bound continuation also needs the original scanner and runtime binding. When an older Changed or Impact plan has no explicit scope, expand its active plan or claim a fresh attempt on that scoped inventory and account for its change pass. [Threat-model checks](review-memory.md#keep-a-threat-model)
+The claim checks the report, source snapshot, and journal sequence. For a requested Full continuation, add `--policy full` to extend a closed priority plan with either full-repository or explicitly pinned scope. Use the latest close on that plan. A runtime-bound continuation also needs the original scanner and runtime binding. When an older Changed or Impact plan has no explicit scope, expand its active plan or claim a fresh attempt on that scoped inventory and account for its change pass. [Threat-model checks](review-memory.md#keep-a-threat-model)
 
 Use `--verify-review-ids ID,ID` to verify exact in-plan decisions admitted in
 any batch of the closed manual generation. The claim preserves the scope and

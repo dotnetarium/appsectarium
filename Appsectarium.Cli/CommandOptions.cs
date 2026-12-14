@@ -59,6 +59,11 @@ internal static partial class Program
             Offset: Count("--offset") ?? 0, Limit: Count("--limit"));
     }
 
+    // Normalize the command-line spelling before binding a native policy to state.
+    private static string NormalizeReviewOption(string command, string option, string value) =>
+        value == "full" && (option == "--policy" || option == "--continue-with" ||
+            command == "review-inventory-list" && option == "--selection") ? "comprehensive" : value;
+
     private static string[] AllowedOptions(string command) => command switch
     {
         "mcp-stdio" => ["--source-root", "--project-run", "--workspace-root", "--expected-version", "--workspace-config"],

@@ -11,6 +11,13 @@ repository, PR, or delta and use Standard when they omit effort. Save progress
 as you go. Continue from the last recorded batch while an answerable check
 remains within the selected effort and allowance.
 
+Use that workflow to decide what enters the plan. Fast and Standard select
+exact IDs from the queue. Standard adds an ID or shared group when it can
+cite what makes the risk plausible and name the fact that would decide it.
+Full is the preset that schedules the remaining admitted work across the
+pinned scope. Use the other references for evidence and review mechanics.
+Keep this workflow's preset, queue, and stopping rules throughout the review.
+
 Use the active host session for source reasoning. Keep the host's model,
 authentication, and billing. Use the installed `appsectarium` executable for
 evidence, planning, validation, and state. Use the worker and provider
@@ -26,11 +33,10 @@ relevant [category guide](references/triage-buckets.md) when it can settle the
 specific question. Use `--group-by handoff` to find shared producer work.
 
 For a PR or delta, keep the pinned scope in every plan and work package.
-Account for changed paths with zero candidates. Use the
-[changed-source guide](references/changed-review.md) for evidence collection and
-the [source review guide](references/source-review.md) for named checks. Read
-supporting code to answer in-scope questions, then record the result for each
-applicable ID. Keep unrelated leads visible with their origin.
+Account for changed paths with zero candidates. Use the invoking-session
+commands to pin the change and [record named checks](references/host-review.md#record-and-verify-a-batch).
+Read supporting code to answer in-scope questions, then record the result for
+each applicable ID. Keep unrelated leads visible with their origin.
 
 Use `issue` for a source-supported weakness, `not_issue` for an affirmatively
 safe or inapplicable relationship, and `needs_review` when a deciding fact is

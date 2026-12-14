@@ -31,18 +31,24 @@ jq '.affected_review_ids' "$RUN/delta.json" > "$RUN/scope.json"
 Use `--scope-review-ids "$RUN/scope.json"` when building the initial and
 broader native plans for a PR or delta. The file is a JSON array and can be
 empty. For a repository-wide run, omit the option. Keep the same scope after
-the first plan. Native `value` and `comprehensive` are inventory policies.
-Use `value` for the first priorities, including when Full was requested.
-Schedule Standard's concrete checks from the same inventory, including
-eligible deferrals. Use `comprehensive` when more admitted IDs must be
-selected. Carry the current change pass into that plan.
+the first plan. Start with a priority template. Before submitting it, edit
+`selected_review_ids` to contain the exact IDs eligible for the first work
+under the [preset rules](../../../docs/review-effort.md#decide-which-ids-enter-the-plan).
+Keep every other in-scope ID in `deferred_review_ids` with a reason. The
+template's selection supplies ranking hints. The queue supplies the deciding
+check and evidence location for each chosen ID.
 
 ```sh
 appsectarium state status --project-run "$PROJECT"
 appsectarium state claim --project-run "$PROJECT" --expected-generation "$GENERATION" \
   --attempt-id "$ATTEMPT" --operation-key "$CLAIM_KEY" > "$CLAIM"
 appsectarium state plan-template --project-run "$PROJECT" \
-  --scope-review-ids "$RUN/scope.json" --policy value --selection policy > "$RUN/plan.json"
+  --scope-review-ids "$RUN/scope.json" --selection policy > "$RUN/plan.json"
+```
+
+Save the edited draft and register it.
+
+```sh
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
   --input "$RUN/plan.json" --operation-key "$PLAN_KEY"
 ```
@@ -50,8 +56,25 @@ appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
 Generation 0 starts a new stream. Keep the claim private. On resume, read
 `state status` and obtain fresh work under the original claim. Replace a plan
 with `--expected-plan-id` using the current plan ID. The scoped IDs stay
-fixed even when selected and deferred work changes. A request for a narrower
-batch can use `--review-ids` directly against the open plan.
+fixed even when selected and deferred work changes.
+
+## Add work to the current plan
+
+For Fast or Standard, keep the current plan policy. Record the promotion
+basis in the queue and move only those exact IDs from `deferred_review_ids`
+to `selected_review_ids` in the current draft. Keep earlier selections, the
+original scope and recorded change-pass entries. Register the update with
+the current parent plan ID, then request fresh work for the exact batch.
+Keep all other deferred IDs and their reasons in the same queue. The plan
+can close with those IDs deferred when the preset's work is done.
+
+For a Full review, finish the priority work, then generate the broader draft
+with `state plan-template --policy full` against the same project and
+original scope. Carry forward the change pass and register the draft with
+the current parent plan ID. Get a fresh work package. Keep any named required
+checks in the queue, and use a structured
+[threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review)
+when the broader checks need to be retained as a model.
 
 ## Record and verify a batch
 
@@ -80,13 +103,7 @@ with new evidence, use [native pending and fact operations](../../../docs/review
 when they apply. Use fresh work and exact [supersession parents](#supersede-a-decision)
 for a changed decision. Save the updated queue after refreshing status.
 
-## Comprehensive queue and closure
-
-For a broader batch, expand the open plan under its claim using
-`--expected-plan-id`. With an inline `--continue-with comprehensive` handoff,
-read fresh work after the handoff. Keep named required checks in the same
-queue. A structured [threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-comprehensive-review)
-can preserve broader modeled checks in native memory.
+## Close the review
 
 For an early report, summarize the queue and native status using the recorded
 batch results. Keep the claim open for remaining work. At a stopping point,
