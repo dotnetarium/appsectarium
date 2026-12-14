@@ -12,6 +12,11 @@ queue, and get fresh `state work` under the same claim for the next exact
 batch. If a write was interrupted, retry it with its original operation key
 and input before moving on. Keep the claim private.
 
+Update the saved queue in place across batches and effort changes. Point it
+to the current plan, generation, and latest receipt. Save each stage's
+report and receipt separately, and archive a copy of the earlier queue with
+that stage when needed.
+
 For a saved close, use the latest applicable receipt. Continue unfinished
 work with `state claim --close-receipt "$CLOSE" --attempt-id "$ATTEMPT"
 --operation-key "$CLAIM_KEY"`. When Full is requested on a closed priority

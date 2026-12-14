@@ -20,8 +20,9 @@ first batch. Seed it from the inventory, relevant retained evidence, and a
 source walkthrough. Save the next deciding check before investigating it.
 
 When the user asks to continue, reopen the saved queue and latest native
-status for that review. Resume the current batch from its first unfinished
-check with the same source, scope, claim, and history. If the user asks for
+status for that review. Write progress back to that same queue file, including
+the current effort, generation, and receipt. Resume the current batch from
+its first unfinished check with the same source, scope, claim, and history. If the user asks for
 more effort on that review, apply the new preset to the remaining work on
 that same scope. An open Standard review can expand to Full under its current
 claim. For an eligible closed priority review, use its close receipt to
@@ -79,7 +80,9 @@ remaining admitted IDs and required checks after the priority work.
 
 Save a working queue beside the native project, outside the source checkout.
 Record the scope, effort, source and inventory fingerprints, exact scoped IDs,
-and the original allowance. Keep the private claim nearby. Key entries by
+and the original allowance. Keep the private claim nearby. Preserve older
+queue snapshots with their reports and receipts when useful. Keep one active
+queue file as the entry point for continuation. Key entries by
 native review ID, or a stable check ID for a changed path or named check.
 For each entry, save its next deciding fact, evidence path and range or the
 artifact to obtain, and its state of **ready**, **blocked**, or **resolved**.
