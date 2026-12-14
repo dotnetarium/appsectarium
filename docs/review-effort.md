@@ -30,6 +30,27 @@ continue Full. Reuse applicable decisions and facts. Request targeted
 verification when new evidence can change a decision. A source revision
 change uses a pinned delta against the saved baseline.
 
+## Plan a Standard review
+
+Save a short plan in the queue before the first batch. Note the entry points
+and trust boundaries you expect to check, the protected effects, the expected
+controls, and the first evidence to check. Use the source walkthrough to form
+this plan when starting without a model.
+
+When a threat model is supplied or already retained, use its applicable
+flows and open checks to seed the plan. Check their source revision, scope,
+and deployment against this review. Preserve the model and check IDs, link
+them to any matching native IDs, and queue a named check when there is no
+matching ID. Test the expected controls against current evidence and recheck
+prior answers when their deciding evidence changes.
+
+For a retained structured model, read the current checks and their evidence
+with `appsectarium memory model-work --project-run "$PROJECT"`, including
+when the inventory is empty. Record settled answers against the current model
+basis and keep unresolved prerequisites in the queue. Full can extend this
+same plan and carry the check IDs into its broader model checkpoint.
+[Model work and answers](review-memory.md#record-an-answer)
+
 ## Walk the source
 
 For Standard and Full, inspect entry points, state changes, sensitive outputs,
