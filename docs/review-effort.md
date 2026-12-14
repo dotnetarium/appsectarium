@@ -58,10 +58,17 @@ review with a paged inventory.
 
 ## Plan a Standard review
 
-Save a short plan in the queue before the first batch. Note the entry points
-and trust boundaries you expect to check, the protected effects, the expected
-controls, and the first evidence to check. Use the source walkthrough to form
-this plan when starting without a model.
+Save a short initial plan in the queue. Use the pinned inventory and any
+applicable retained or supplied model checks. Read the source needed to
+select the first batch. For its checks, record the entry point, protected
+effect, expected control, and first deciding fact. Register the plan and
+request exact work for that batch. Continue the walkthrough as you
+investigate and refresh the queue after each batch.
+
+Use this initial plan when there is no model. Keep the pinned affected scope
+when starting a PR or delta review. If the first batch has no eligible
+native IDs, use bounded named checks when the walkthrough finds an
+answerable question.
 
 When a threat model is supplied or already retained, use its applicable
 flows and open checks to seed the plan. Check their source revision, scope,
@@ -108,14 +115,16 @@ that could change the report. For Standard, add eligible work one ID, named
 check, or shared evidence group at a time. Record both of the following
 before selecting each addition.
 
-- The exact IDs or named check and the source location of the caller, producer, or control
-  that makes a particular failure plausible.
-- The fact that would settle or materially change the decision and the first
-  source location or artifact to check. For a shared fact, record which call
-  or condition connects each ID to it.
+- The exact IDs or named check, the source location connecting a caller or
+  producer to a protected effect, and the control that should govern it.
+- The unresolved fact that would settle or materially change the decision
+  and the first location or artifact to check. For a shared fact, record
+  which call or condition connects each ID to it.
 
-A scanner label, a generic sink, and an unreviewed item are insufficient
-grounds to schedule a batch. For example, a known renderer shared by three
+Use a short source lookup to establish eligibility when a marker does not
+show what its operation does. A method name, route annotation, or generic
+sink alone leaves the ID unassessed. A POST action that calls an empty Save
+helper has no demonstrated protected write to check. For example, a known renderer shared by three
 callers can justify checking their common output boundary. Other renderers
 stay unassessed until their own evidence qualifies them. If the fact depends
 on unavailable deployment evidence, keep the specific prerequisite with the

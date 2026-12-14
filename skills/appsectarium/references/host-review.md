@@ -76,15 +76,22 @@ appsectarium state status --project-run "$PROJECT"
 appsectarium state claim --project-run "$PROJECT" --expected-generation "$GENERATION" \
   --attempt-id "$ATTEMPT" --operation-key "$CLAIM_KEY" > "$CLAIM"
 appsectarium state plan-template --project-run "$PROJECT" \
-  --scope-review-ids "$RUN/scope.json" --selection policy > "$RUN/plan.json"
+  --scope-review-ids "$RUN/scope.json" --policy value --selection policy > "$RUN/plan.json"
 ```
 
-Create the queue and seed it with the inventory and source walkthrough
-before requesting the first work. Save the edited draft and register it.
+Seed the queue with the pinned inventory, applicable saved checks, and the
+source orientation needed for the first batch. Save the active IDs or named
+checks and their first deciding fact. Register the edited priority plan and
+request exact work for that batch. Set `IDS` to the comma-separated active
+review IDs, or to an empty string for named checks without native IDs.
+Standard continues its source walkthrough while taking answerable batches
+from this same queue.
 
 ```sh
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
   --input "$RUN/plan.json" --operation-key "$PLAN_KEY"
+appsectarium state work --project-run "$PROJECT" --claim "$CLAIM" \
+  --review-ids "$IDS" > "$RUN/first-work.json"
 ```
 
 Generation 0 starts a new stream. Replace a plan with `--expected-plan-id`
@@ -115,10 +122,13 @@ can close with those IDs deferred when the preset's work is done.
 For a Full review, finish the priority work, then generate the broader draft
 with `state plan-template --policy full` against the same project and
 original scope. Carry forward the change pass and register the draft with
-the current parent plan ID. Get a fresh work package. Rerank the queue for
-the broader stage. When the walkthrough identifies modeled checks, save the
-scoped flow plan as a [threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review)
-before investigating them. Update that model across
+the current parent plan ID. Rerank the queue for the broader stage. When
+the walkthrough identifies modeled checks, save the scoped flow plan as a
+[threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review).
+Then request fresh work for the exact batch so it includes the saved model
+basis. If you read a work package to prepare the model, get a new one after
+the checkpoint. Refresh work again if that basis changes before admission.
+Update the model across
 batches and include dispositions for all modeled checks at the final
 checkpoint. The model can carry checks with zero native IDs. If the project
 uses temporary memory, retain the flow plan and check results in the queue

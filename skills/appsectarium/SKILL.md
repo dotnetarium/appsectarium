@@ -21,10 +21,12 @@ Use [interruption handling](../../docs/review-effort.md#handle-interruptions)
 to distinguish a host policy block from a retryable failure. Save the active
 check before requesting evidence or model reasoning.
 
-For a fresh review, build the queue from the inventory and a bounded source
-walkthrough. Prepare all marker pages in that inventory and use persistent
-local memory unless the user requests temporary memory. For a continuation,
-load the saved queue and native status first.
+For a fresh review, prepare the pinned inventory with all marker pages and
+persistent local memory unless the user requests temporary memory. Use a
+bounded source orientation to select the first batch, save its deciding
+check in the queue, and request exact native work. Continue source checks
+as you investigate and record batches. For a continuation, load the saved
+queue and native status first.
 In Standard and Full, trace applicable actors, operations, and controls.
 Add a named check when the source supplies a deciding question with no native
 ID. Retain cited facts and unresolved checks for the next session.

@@ -21,7 +21,7 @@ DEPLOYMENT_CHECK = "Which route policy is deployed for this endpoint?"
 DEPLOYMENT_BLOCKER = "The staging route policy is unavailable."
 CHECKS = {
     "shared": SHARED_CHECK,
-    "Ordinary": "Read the local write helper.",
+    "Ordinary": "Check whether the role requirement gates the preference write.",
     "Deployment": DEPLOYMENT_CHECK,
     "Extra": "Read the remaining helper.",
     "Stable": "Read the retained helper.",
@@ -48,7 +48,24 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     }
     for name in ("Left", "Right"):
         files[name + ".cs"] = f"public class {name}(Report report) {{ public void Pass(string text) => report.Show(text); }}\n"
-    for name in ("Ordinary", "Deployment", "Extra", "Stable", "Backlog"):
+    files["OrdinaryController.cs"] = """public class OrdinaryController : Microsoft.AspNetCore.Mvc.ControllerBase {
+    [HttpPost]
+    public void UpdateOrdinary(int id) { if (User.IsInRole("FixtureEditor")) Save(id); }
+    private static void Save(int id) { selectedPreference = id; }
+    private static int selectedPreference;
+    public int CurrentPreference() => selectedPreference;
+}
+"""
+    files["DeploymentController.cs"] = """public class DeploymentController : Microsoft.AspNetCore.Mvc.ControllerBase {
+    [HttpPost]
+    public void UpdateDeployment(int id) { Save(id); }
+    private static void Save(int id) { selectedPreference = id; }
+    private static int selectedPreference;
+    public int CurrentPreference() => selectedPreference;
+    // The staging route policy is provided outside this fixture.
+}
+"""
+    for name in ("Extra", "Stable", "Backlog"):
         files[name + "Controller.cs"] = (
             f"class {name}Controller {{\n    [HttpPost]\n    public void Update{name}(int id) {{ Save(id); }}\n"
             "    private static void Save(int id) { }\n}\n"
@@ -232,17 +249,19 @@ def replay(scanner, root, base, head, preset, delta):
     result, status = fixture.batch("verify-shared", ["shared"], named_case=named_case if not other else None)
     assert status["pending_review_ids"] == []
     if preset == "Standard":
-        # A concrete cue at each selected caller qualifies its exact deciding check.
-        # The backlog also has scanner IDs, including an in-scope ID in the delta.
         actionable = {}
         for group in other:
             path = group + "Controller.cs"
             excerpt = fixture.run("investigate", "source", head, "--path", path,
-                                  "--start-line", "2", "--end-line", "3")
-            assert f"Update{group}" in excerpt["results"]["text"]
+                                  "--start-line", "2", "--end-line", "4")["results"]["text"]
+            assert f"Update{group}" in excerpt and "selectedPreference = id" in excerpt
+            reason = ("The handler calls the write helper under a source-visible role check."
+                      if group == "Ordinary" else "The handler writes state and its route policy is supplied separately.")
             for review in fixture.ids([group]):
-                actionable[review] = {"path": path, "question": CHECKS[group],
-                                      "reason": "The selected handler calls the write helper."}
+                actionable[review] = {"path": path, "question": CHECKS[group], "reason": reason}
+        stub = fixture.run("investigate", "source", head, "--path", "ExtraController.cs",
+                           "--start-line", "2", "--end-line", "4")["results"]["text"]
+        assert "UpdateExtra" in stub and "Save(int id) { }" in stub
         draft = fixture.promote(fixture.directory / "priority-plan.json", plan, actionable)
         assert draft["policy"] == "value" and set(draft["selected_review_ids"]) == set(fixture.ids(expected))
         assert set(fixture.ids(["Extra"])) <= draft["deferred_review_ids"].keys()
@@ -500,6 +519,12 @@ def check(scanner, root):
     assert "## Handle interruptions\n" in rules
     assert f"references/package/docs/{guide.name}#handle-interruptions" in entry
     assert f"package/docs/{guide.name}#handle-interruptions" in host
+    preparation = host.split("## Prepare a new review\n", 1)[1].split("## Plan checks from the source\n", 1)[0]
+    assert (preparation.index("--policy value --selection policy")
+            < preparation.index("state plan --project-run")
+            < preparation.index("state work --project-run"))
+    broader = host.split("For a Full review, finish the priority work", 1)[1].split("## Record and verify a batch", 1)[0]
+    assert broader.index("threat model checkpoint") < broader.index("request fresh work")
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)
