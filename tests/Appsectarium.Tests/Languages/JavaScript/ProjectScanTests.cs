@@ -27,6 +27,31 @@ public sealed class ProjectScanTests
     }
 
     [Fact]
+    public void HelperSummariesCheckReassignmentOfTheResolvedBinding()
+    {
+        using var repo = new TestRepository();
+        const string helper = """
+            import fs from 'node:fs';
+            function readLabel(path) { return fs.readFileSync(path); }
+            """;
+        const string caller = "export function show(req) { return readLabel(req.query.label); }";
+        repo.Write("stable.js", $$"""
+            {{helper}}
+            function other() { let readLabel = label => label; readLabel = label => label.trim(); }
+            {{caller}}
+            """);
+        repo.Write("replaced.js", $$"""
+            {{helper}}
+            readLabel = label => label;
+            {{caller}}
+            """);
+
+        var summary = Assert.Single(repo.Evidence().Evidence.OfType<JavaScriptEvidence>(),
+            evidence => evidence.RuleId == "javascript-parameter-sink-summary");
+        Assert.Equal("stable.js", summary.Location.Path);
+    }
+
+    [Fact]
     public void DefaultYamlLoaderUsesTheNearestDeclaredPackageVersion()
     {
         using var repo = new TestRepository();

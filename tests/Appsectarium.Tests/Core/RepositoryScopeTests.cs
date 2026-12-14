@@ -1,4 +1,5 @@
 using Appsectarium.Testing;
+using System.Text.Json.Nodes;
 
 namespace Appsectarium.Core.Tests;
 
@@ -101,5 +102,52 @@ public sealed class RepositoryScopeTests
         Assert.Contains(repo.Evidence(includeTests: true).Coverage, file => file.Path == vendor && file.Status == "scanned");
         Assert.Contains(Scanner.Run(repo.Repository, false, 1, null).Files, file => file.Path == vendor && file.Status == "ignored");
         Assert.Contains(code, Queries.Source(repo.Repository, vendor, 1, 8).Results.Text);
+    }
+
+    [Fact]
+    public void MonacoDistributionExclusionPreservesApplicationScriptsAndExplicitLookup()
+    {
+        using var repo = new TestRepository();
+        using var output = new TestRepository();
+        const string worker = "wwwroot/Scripts/monaco/vs/language/typescript/tsWorker.js";
+        const string loader = "wwwroot/Scripts/monaco/vs/loader.js";
+        const string application = "wwwroot/Scripts/monaco/ocmonaco.js";
+        const string outside = "src/monaco/tsWorker.js";
+        const string code = "app.post('/labels', updateLabel);";
+        const string banner = """
+            /*!-----------------------------------------------------------------------------
+             * Copyright (c) Microsoft Corporation. All rights reserved.
+             * Version: 0.46.0(21007360cad28648bdf46282a2592cb47c3a7a6f)
+             * Released under the MIT license
+             * https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt
+             *-----------------------------------------------------------------------------*/
+            """;
+        repo.Write(worker, banner + "\n" + code);
+        repo.Write(loader, "\"use strict\";" + banner.Replace("/monaco-editor/", "/vscode/", StringComparison.Ordinal) + "\n" + code);
+        repo.Write(application, code + "\n" + banner);
+        repo.Write(outside, banner + "\n" + code);
+
+        var scan = repo.Evidence();
+        foreach (string vendor in new[] { worker, loader })
+        {
+            var skipped = Assert.Single(scan.Coverage, file => file.Path == vendor);
+            Assert.Equal("ignored", skipped.Status);
+            Assert.Contains("vendored Monaco Editor distribution", skipped.Detail);
+            Assert.Contains(code, Queries.Source(repo.Repository, vendor, 1, 8).Results.Text);
+        }
+        Assert.Contains(scan.Coverage, file => file.Path == application && file.Status == "scanned");
+        Assert.Contains(scan.Coverage, file => file.Path == outside && file.Status == "scanned");
+        Assert.Contains(repo.Evidence(includeTests: true).Coverage, file => file.Path == worker && file.Status == "scanned");
+
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(repo.Root, inventory, false, null, null, null, out _, allMarkerPages: true);
+        var entries = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!["entries"]!.AsArray();
+        Assert.DoesNotContain(entries, item => (string?)item?["path"] is worker or loader);
+        Assert.Contains(entries, item => (string?)item?["path"] == application &&
+            (string?)item?["rule_id"] == "framework-authorization-review-marker");
+        var plan = ReviewBundles.SourcePlan(repo.Root, inventory, [], false);
+        Assert.Equal(new[] { loader, worker }.Order(), plan["excluded_sources"]!.AsArray().Select(file => (string?)file?["path"]).Order());
+        Assert.Contains(plan["assignments"]!.AsArray().SelectMany(item => item!["windows"]!.AsArray()),
+            window => (string?)window?["path"] == application);
     }
 }

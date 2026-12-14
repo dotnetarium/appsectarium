@@ -8,6 +8,8 @@ internal sealed record SourceFile(string FullPath, string Relative, Language? La
     IReadOnlyDictionary<string, BuildSymbol>? BuildSymbols = null);
 internal sealed class Repository
 {
+    internal const string MonacoDistributionReason = "vendored Monaco Editor distribution";
+
     private sealed record IgnoreFile(int Priority, string Directory, IgnorePattern[] Rules);
     private readonly Lazy<NativeBuildProfiles> nativeProfiles;
     private readonly Dictionary<string, List<IgnoreFile>> buildIgnores = new(StringComparer.Ordinal);
@@ -285,13 +287,17 @@ internal sealed class Repository
         bool dataTables = ScriptName(name, "datatables");
         bool jQuery = ScriptName(name, "jquery", slim: true);
         bool jdenticon = ScriptName(name, "jdenticon");
-        if (!(dataTables || jQuery || jdenticon) || !IsServedAsset(path)) return null;
+        bool monaco = path.Contains("/monaco/", StringComparison.OrdinalIgnoreCase) ||
+            path.Contains("/monaco-editor/", StringComparison.OrdinalIgnoreCase);
+        if (!(dataTables || jQuery || jdenticon || monaco) || !IsServedAsset(path)) return null;
 
         // Only use the opening distribution banner. A later reference to the
         // library in application code does not establish the file's provenance.
         var header = source[..Math.Min(source.Length, 4096)];
         if (header.StartsWith(System.Text.Encoding.UTF8.Preamble)) header = header[3..];
-        while (!header.IsEmpty && header[0] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') header = header[1..];
+        header = header.TrimStart(" \t\r\n"u8);
+        if (monaco && (header.StartsWith("\"use strict\";"u8) || header.StartsWith("'use strict';"u8)))
+            header = header["\"use strict\";"u8.Length..].TrimStart(" \t\r\n"u8);
         if (!header.StartsWith("/*"u8) || header.IndexOf("*/"u8) is not (>= 0 and var end)) return null;
         header = header[..end];
         if (dataTables &&
@@ -302,6 +308,12 @@ internal sealed class Repository
             return "vendored jQuery distribution";
         if (jdenticon && header.IndexOf("Jdenticon "u8) >= 0 && header.IndexOf("jdenticon.com"u8) >= 0)
             return "vendored Jdenticon distribution";
+        if (monaco && header.StartsWith("/*!"u8) &&
+            header.IndexOf("Copyright (c) Microsoft Corporation. All rights reserved."u8) >= 0 &&
+            header.IndexOf("Version: "u8) >= 0 && header.IndexOf("Released under the MIT license"u8) >= 0 &&
+            (header.IndexOf("https://github.com/microsoft/monaco-editor/blob/main/LICENSE.txt"u8) >= 0 ||
+             header.IndexOf("https://github.com/microsoft/vscode/blob/main/LICENSE.txt"u8) >= 0))
+            return MonacoDistributionReason;
         return null;
     }
 
