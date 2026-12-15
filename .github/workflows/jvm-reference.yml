@@ -1,0 +1,37 @@
+name: JVM reference and comparison tests
+
+on:
+  pull_request:
+    paths:
+      - 'tests/jvm-reference/**'
+      - 'benchmarks/review/**'
+      - '.github/workflows/jvm-reference.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/jvm-reference/**'
+      - 'benchmarks/review/**'
+      - '.github/workflows/jvm-reference.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test review comparison and timing checks
+        run: python3 -B -m unittest discover -s benchmarks/review -v
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: tests/jvm-reference/pom.xml
+      - name: Test JVM examples
+        run: mvn -B -ntp -f tests/jvm-reference/pom.xml clean test
