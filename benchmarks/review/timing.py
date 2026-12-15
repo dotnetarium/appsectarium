@@ -18,15 +18,24 @@ def load(path):
     """Read the paired format from benchmarks/scan/compare.py, plus optional dimensions."""
     groups = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            key = tuple(row.get(k, "") for k in KEY)
+        reader = csv.DictReader(stream, strict=True)
+        fields = reader.fieldnames or []
+        required = {"workload", "jobs", "pair", "engine", "wall_ms"}
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError(f"{path}: expected unique columns including {', '.join(sorted(required))}")
+        for row in reader:
+            if None in row or None in row.values():
+                raise ValueError(f"{path}:{reader.line_num}: row does not match the header")
+            jobs = int(row["jobs"])
             side = row["engine"]
             pair = int(row["pair"])
             ms = Decimal(row["wall_ms"])
-            if not key[0] or not key[2] or pair < 1 or side not in ("baseline", "candidate"):
-                raise ValueError(f"{path}: expected workload, jobs, pair and baseline/candidate")
+            if not row["workload"] or jobs < 1 or pair < 1 or side not in ("baseline", "candidate"):
+                raise ValueError(f"{path}: expected workload, positive jobs and pair, and baseline/candidate")
             if not ms.is_finite() or ms < 0:
                 raise ValueError(f"{path}: invalid wall time")
+            row["jobs"] = str(jobs)
+            key = tuple(row.get(k, "") for k in KEY)
             values = groups.setdefault(key, {}).setdefault(pair, {})
             if side in values:
                 raise ValueError(f"{path}: duplicate {side} for {key}, pair {pair}")
@@ -125,7 +134,7 @@ def main():
                 parser.error("worker count must be positive")
             return run(args)
         return report(load(args.samples), load(args.recheck) if args.recheck else {}, sys.stdout)
-    except (OSError, KeyError, ValueError, TypeError, InvalidOperation, subprocess.CalledProcessError) as e:
+    except (OSError, KeyError, ValueError, TypeError, InvalidOperation, csv.Error, subprocess.CalledProcessError) as e:
         parser.error(str(e))
 
 

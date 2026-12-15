@@ -20,6 +20,7 @@ class JavaValuesTest {
     }
 
     private record Card(String title, String color) {
+        Card withTitle(String title) { return new Card(title, color); }
         String caption() { return color + " " + title; }
     }
 
@@ -29,14 +30,15 @@ class JavaValuesTest {
     }
 
     @Test
-    void finalFieldCanVaryAcrossObjectsAndCopiesKeepTheirValue() {
+    void recordCopyChangesTheTitleAndRetainsTheOriginalColor() {
         String title = "A";
         Card first = card(false, title);
         title = "B";
-        Card second = card(true, title);
+        Card copy = first.withTitle(title);
         assertEquals("A", first.title());
         assertEquals("blue A", first.caption());
-        assertEquals("red B", second.caption());
+        assertEquals("blue B", copy.caption());
+        assertEquals("red B", card(true, title).caption());
     }
 
     private static String label(String title) { return "title-" + title; }

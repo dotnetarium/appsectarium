@@ -35,10 +35,12 @@ def read(paths):
         marker = data["marker_admission"]
         current = number(marker, "admitted")
         total = number(marker, "recognized")
+        all_pages = marker.get("all_pages", False)
         if (number(marker, "page") != page or number(marker, "previously_admitted") != admitted
                 or admitted + current + number(marker, "budget_deferred") != total
                 or current > len(data["entries"])
-                or marker.get("all_pages") and (page or current != total)
+                or type(all_pages) is not bool
+                or all_pages and (page or current != total)
                 or page and (not current or current != len(data["entries"]))):
             raise ValueError(f"{file}: inconsistent marker pages")
         admitted += current
@@ -46,15 +48,19 @@ def read(paths):
         if not isinstance(scope[0], str) or not scope[0] or type(scope[1]) is not bool:
             raise ValueError(f"{file}: missing source or scope")
         counts = {k: number(data["coverage"], k) for k in COUNTS}
+        repository = (data.get("identity_catalog") or {}).get("repository")
+        page_binding = (scope, counts, total, repository)
         if page == 0:
-            source, coverage, recognized = scope, counts, total
-        elif (scope, counts, total) != (source, coverage, recognized):
+            first_page = page_binding
+        elif page_binding != first_page:
             raise ValueError(f"{file}: continuation does not match first page")
         for entry in data["entries"]:
             if not isinstance(entry, dict) or any(
                 entry.get(k) is not None and not isinstance(entry[k], dict) for k in NATIVE_HINTS
             ):
                 raise ValueError(f"{file}: invalid review entry or effort hint")
+            if entry.get("rule_id") == "model-discovered-security-question":
+                raise ValueError(f"{file}: use a native inventory export from before source-question admission")
             rid = entry["review_id"]
             if not isinstance(rid, str) or not rid or rid in entries:
                 raise ValueError(f"{file}: missing or duplicate review ID")
@@ -63,6 +69,7 @@ def read(paths):
                 if hint is not None:
                     entry[name] = hint
             entries[rid] = entry
+    source, coverage, recognized, _ = first_page
     if admitted != recognized:
         raise ValueError(f"missing continuation pages ({recognized - admitted} markers outstanding)")
     return source, coverage, entries

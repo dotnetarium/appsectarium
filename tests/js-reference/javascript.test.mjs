@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import alternative from "./alternate.cjs";
 import { activeStyle, caption, defaultStyle as style, selectStyle } from "./dist/index.js";
+import { STYLE } from "./dist/labels.js";
 
 test("an inner name can shadow a re-export without changing either module", () => {
   const display = (style) => `card-${style}`;
   assert.equal(display(alternative.STYLE), "card-bold");
+  assert.equal(style, STYLE);
   assert.equal("card-" + style, "card-plain");
 });
 

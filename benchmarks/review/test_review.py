@@ -68,6 +68,22 @@ class TimingTests(Files):
             with self.assertRaises(ValueError):
                 timing.load(path)
 
+    def test_csv_rejects_invalid_worker_counts_and_ambiguous_rows(self):
+        path = self.root / "samples.csv"
+        header = "workload,jobs,pair,engine,wall_ms"
+        for content in (
+            header + "\n" + "".join(
+                f"x,0,{i},{side},100\n" for i in range(1, 4) for side in ("baseline", "candidate")
+            ),
+            header + ",jobs\nx,4,1,baseline,100,8\n",
+            header + "\nx,4,1,baseline,100,extra\n",
+            header + ",mode\nx,4,1,baseline,100\n",
+        ):
+            with self.subTest(content=content):
+                path.write_text(content)
+                with self.assertRaises(ValueError):
+                    timing.load(path)
+
     def test_runner_rechecks_only_on_breach_and_keeps_samples(self):
         for delta, expected, code in ((1000, "ok", 0), (1001, "revise", 1)):
             args = SimpleNamespace(output=self.root / expected, baseline=Path("a"), candidate=Path("b"),
@@ -157,6 +173,20 @@ class InventoryTests(Files):
         last = self.page("last", [{"review_id": "b"}], index=1, total=2, current=1, previous=1)
         with self.assertRaisesRegex(ValueError, "inconsistent marker pages"):
             inventory.read([first, last])
+
+    def test_continuations_must_match_the_first_page_repository(self):
+        left = {"repository": {"repository_key": "left"}}
+        right = {"repository": {"repository_key": "right"}}
+        first = self.page("first", [{"review_id": "a"}], total=2, current=1, identity_catalog=left)
+        last = self.page("last", [{"review_id": "b"}], index=1, total=2, current=1, previous=1,
+                         identity_catalog=right)
+        with self.assertRaisesRegex(ValueError, "continuation does not match first page"):
+            inventory.read([first, last])
+
+    def test_native_comparison_rejects_admitted_source_questions(self):
+        path = self.page("enriched", [{"review_id": "a", "rule_id": "model-discovered-security-question"}])
+        with self.assertRaisesRegex(ValueError, "use a native inventory export"):
+            inventory.read([path])
 
     def test_movement_and_field_changes_are_visible(self):
         old = [{"review_id": "a"}, {"review_id": "b", "line": 1}]

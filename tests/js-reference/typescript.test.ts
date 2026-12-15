@@ -39,7 +39,7 @@ test("two signatures share a single implementation that branches on the runtime 
 
 test("a widened string can equal a literal at runtime without having its type", () => {
   const known: "card-plain" = labels.CARD;
-  const computed: string = ["card", labels.defaultStyle].join("-");
+  const computed = ["card", labels.defaultStyle].join("-");
   // @ts-expect-error A computed string is not assignable to the exact literal type.
   const sameText: "card-plain" = computed;
   assert.equal(sameText, known);
