@@ -30,6 +30,23 @@ For a new language pass, add a folder under `Appsectarium.Tests/Languages` and u
 
 Use `TestRepository` in `Appsectarium.Tests/Support` for scanner and review tests that need multiple files, manifests or a changed-file scope. It creates an isolated temporary directory and removes it after the test. Assert the observable contract that matters, such as an exact capture range, the source and sink IDs on a path, or the absence of evidence for an unrelated call.
 
+## Optional JVM reference tests
+
+With JDK 17 or 21 and Maven 3.9, run the [Java and Kotlin examples](jvm-reference) independently of the .NET suite. The first run downloads the compiler, JUnit and Spring dependencies from Maven Central.
+
+```sh
+mvn -f tests/jvm-reference/pom.xml clean test
+```
+
+The examples use only cards, labels and formatters. They check the behavior of the languages and a local Spring context. They never invoke Appsectarium or start a server.
+
+| Test | Behavior |
+| --- | --- |
+| [JavaValuesTest](jvm-reference/src/test/java/cards/JavaValuesTest.java) | Class and local constants, import precedence, records, copies and overloads |
+| [KotlinValuesTest](jvm-reference/src/test/kotlin/cards/KotlinValuesTest.kt) | Templates, aliases, different branch results, local returns, named arguments, defaults and copies |
+| [JavaWiringTest](jvm-reference/src/test/java/cards/JavaWiringTest.java) | Explicit bean name, profile-dependent availability and ambiguous qualifier |
+| [KotlinWiringTest](jvm-reference/src/test/kotlin/cards/KotlinWiringTest.kt) | A Java annotation constant names a Kotlin bean implementing a Java interface |
+
 ## Codex skill activation
 
 Use Python 3.11 or later, Git, Codex on PATH, and the complete extracted Appsectarium package.

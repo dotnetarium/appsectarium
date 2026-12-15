@@ -2,7 +2,7 @@
 
 **Start with exact strings and declaration identity, then use those facts to explain Spring wiring.** A formatter named by a constant is a useful first example. It exercises string evaluation, scope and registration lookup without requiring an application. The wider backlog covers calls, objects, control flow, project boundaries and framework context.
 
-This plan is based on [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef). It describes language semantics. The examples are proposed unit tests. No application scan, inventory, benchmark or new CLI is required.
+This plan is based on [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef). It describes language semantics. The [optional JVM tests](../tests/README.md#optional-jvm-reference-tests) run the language and Spring examples. They verify runtime behavior only. Production analyzer changes, source locations, uncertainty reporting and incremental consistency remain unimplemented. No application scan, inventory, benchmark or new CLI is required.
 
 ## Implementation order
 

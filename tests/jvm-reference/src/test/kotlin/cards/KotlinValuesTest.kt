@@ -1,0 +1,51 @@
+package cards
+
+import cards.alternate.Labels as OtherLabels
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+internal const val STYLE = "plain"
+internal const val CARD = "card-$STYLE"
+
+class KotlinValuesTest {
+    private fun caption(style: String) = "card-$style"
+
+    @Test
+    fun templatesConcatenationAndAlias() {
+        assertEquals("card-plain", CARD)
+        assertEquals("card-" + STYLE, CARD)
+        assertEquals(Labels.CARD, caption(Labels.STYLE))
+        assertEquals("card-bold", caption(OtherLabels.STYLE))
+    }
+
+    private data class Card(val title: String, val color: String = "blue") {
+        val caption get() = "$color $title"
+    }
+
+    @Test
+    fun namedArgumentsDefaultsAndCopy() {
+        val first = Card(title = "A")
+        val second = first.copy(title = "B")
+        val third = Card(color = "red", title = "C")
+        assertEquals("blue A", first.caption)
+        assertEquals("blue B", second.caption)
+        assertEquals("red C", third.caption)
+    }
+
+    private fun colors(flag: Boolean): List<String> {
+        val common = if (flag) "blue" else "blue"
+        val choice = if (flag) "red" else "blue"
+        val values = mutableListOf(common)
+        listOf("", choice).forEach {
+            if (it.isEmpty()) return@forEach
+            values.add(it)
+        }
+        return values
+    }
+
+    @Test
+    fun equalAndDifferentAlternativesAndLocalReturn() {
+        assertEquals(listOf("blue", "red"), colors(true))
+        assertEquals(listOf("blue", "blue"), colors(false))
+    }
+}
