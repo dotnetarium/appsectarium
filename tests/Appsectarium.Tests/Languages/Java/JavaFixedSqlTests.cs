@@ -6,6 +6,93 @@ namespace Appsectarium.Java.Tests;
 public sealed class JavaFixedSqlTests
 {
     [Fact]
+    public void RepositoryQueryProofClosesOnlyFixedAndCompletelyBoundDeclarations()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Books.java", """"
+            import org.springframework.data.jpa.repository.Query;
+            import org.springframework.data.repository.query.Param;
+            import org.springframework.data.domain.Sort;
+            interface Books {
+                String SELECT = "select title from books";
+
+                @Query(value = SELECT + " where title = :title or summary = :title", nativeQuery = true)
+                Object bound(@Param("title") String title);
+
+                @Query("""
+                    select title from books
+                    -- :ignored
+                    where title = 'A:?' /* :also_ignored */
+                    """)
+                Object parameterless();
+
+                @Query("select title from books where title = :title and color = :color")
+                Object partial(@Param("title") String title);
+
+                @Query("select title from books where title = :title")
+                Object duplicate(@Param("title") String title, @Param("title") String copy);
+
+                @Query("select title from books where title = ':title'")
+                Object unbound(@Param("title") String title);
+
+                @Query("select title from books where title = ?1")
+                Object positional(String title);
+
+                @Query("select title from #{#entityName}")
+                Object expression();
+
+                @Query(value = SELECT, countQuery = "select count(*) from books")
+                Object additionalQuery();
+
+                @Query(queryRewriter = CustomRewriter.class, value = SELECT)
+                Object rewritten();
+
+                @Query(ExternalText.SELECT)
+                Object externalText();
+
+                @Query("select title from books where title = :title")
+                Object sorted(@Param("title") Sort sort);
+
+                @Query("select title from books where title = 'unfinished")
+                Object unfinished();
+            }
+            """");
+
+        var evidence = source.Evidence().Evidence.OfType<JavaEvidence>().ToArray();
+        var declarations = evidence.Where(item => item.RuleId == JavaDocument.RepositoryQueryRule).ToArray();
+        Assert.Equal(12, declarations.Length);
+        var proved = declarations.Where(item => item.Context.OperandFacts?.Any(
+            fact => fact.RemainingChecks.SequenceEqual([JavaDocument.FixedRepositoryQueryProof])) == true).ToArray();
+        Assert.Equal(["bound", "parameterless"], proved.Select(item => item.EnclosingSymbol));
+        Assert.All(proved, item =>
+        {
+            Assert.Equal("sensitive_operation", item.Kind);
+            Assert.Contains(item.Context.OperandFacts!, fact => fact.Kind == "query_structure" &&
+                fact.Value == item.Captures!["query"].Text && fact.Location == item.Captures["query"].Location);
+        });
+        Assert.Contains(proved[0].Context.OperandFacts!, fact => fact.Role == "parameters" &&
+            fact.Location.Path == "Books.java" && fact.Value.Contains("@Param"));
+        Assert.Contains(proved[1].Context.OperandFacts!, fact => fact.Kind == "semantic_definition" &&
+            fact.Value == "select title from books\n-- :ignored\nwhere title = 'A:?' /* :also_ignored */\n");
+        Assert.Contains(evidence, item => item.RuleId == "java-spring-data-named-parameter-control" && item.EnclosingSymbol == "partial");
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        foreach (string selection in new[] { "value", "comprehensive" })
+        {
+            var reviews = ReviewBundles.InventoryList(inventory, new(Selection: selection))["entries"]!.AsArray();
+            Assert.Equal(
+                ["additionalQuery", "duplicate", "expression", "externalText", "partial", "positional", "rewritten", "sorted", "unbound", "unfinished"],
+                reviews.Select(item => (string)item!["symbol"]!).Order(StringComparer.Ordinal));
+        }
+        var audit = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(proved.Select(item => item.Id).Order(StringComparer.Ordinal),
+            audit.Select(row => (string)row!["evidence_id"]!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void JdbcPatternsAreBoundOnlyWhereTheTypeCheckHolds()
     {
         using var source = new TestRepository();

@@ -2,7 +2,7 @@
 
 **Start with [CsharpScanner.cs](../Appsectarium.Core/Languages/Dotnet/CsharpScanner.cs).** It coordinates the C# pass. The language behavior lives in several files. The [pass registry](../Appsectarium.Core/Scanning/LanguageScan.cs#L11) points to separate Java and Kotlin passes and one shared JavaScript, TypeScript and TSX pass.
 
-This comparison uses [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef). The implementation notes describe existing code. The new [JVM](../tests/jvm-reference) and [JS/TS](../tests/js-reference) examples run independently of Appsectarium. A passing example establishes language or framework behavior only. Production analyzer behavior is unchanged.
+This comparison uses [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef) as its baseline. The [JVM](../tests/jvm-reference) and [JS/TS](../tests/js-reference) examples run independently of Appsectarium and verify language and framework behavior. The [Spring Data query proof](jvm-review-precision.md#implemented-spring-data-query-proof) has its own scanner and inventory tests.
 
 ## Which C# ideas transfer?
 
