@@ -5,7 +5,13 @@ import json
 from pathlib import Path
 import sys
 
-POLICIES = {"value": "value_hint", "comprehensive": "comprehensive_exclusion"}
+EFFORTS = ("fast", "standard", "full")
+# Keep the v38 wire names at the input boundary. The last two efforts share
+# native IDs. Additional Full work exists outside inventory.json.
+NATIVE_HINTS = {
+    "value_hint": "fast_deferral",
+    "comprehensive_exclusion": "standard_and_full_exclusion",
+}
 COUNTS = ("discovered", "scanned", "ignored", "unsupported", "parse_failed")
 
 
@@ -46,35 +52,44 @@ def read(paths):
             raise ValueError(f"{file}: continuation does not match first page")
         for entry in data["entries"]:
             if not isinstance(entry, dict) or any(
-                entry.get(k) is not None and not isinstance(entry[k], dict) for k in POLICIES.values()
+                entry.get(k) is not None and not isinstance(entry[k], dict) for k in NATIVE_HINTS
             ):
-                raise ValueError(f"{file}: invalid review entry or policy hint")
+                raise ValueError(f"{file}: invalid review entry or effort hint")
             rid = entry["review_id"]
             if not isinstance(rid, str) or not rid or rid in entries:
                 raise ValueError(f"{file}: missing or duplicate review ID")
+            for stored, name in NATIVE_HINTS.items():
+                hint = entry.pop(stored, None)
+                if hint is not None:
+                    entry[name] = hint
             entries[rid] = entry
     if admitted != recognized:
         raise ValueError(f"missing continuation pages ({recognized - admitted} markers outstanding)")
     return source, coverage, entries
 
 
-def policies(entry):
-    return [name for name, hint in POLICIES.items() if entry is not None and entry.get(hint) is None]
+def native_efforts(entry):
+    if entry is None:
+        return []
+    efforts = [] if "fast_deferral" in entry else ["fast"]
+    if "standard_and_full_exclusion" not in entry:
+        efforts.extend(("standard", "full"))
+    return efforts
 
 
-def compare(before, after):
+def compare(before, after, effort="standard"):
     source, old_counts, a = before
     new_source, new_counts, b = after
     if source != new_source:
         raise ValueError("source fingerprint or scope differs")
-    totals = {name: dict(before=0, after=0, added=0, removed=0) for name in POLICIES}
+    totals = {name: dict(before=0, after=0, added=0, removed=0) for name in EFFORTS}
     changes = []
     # Two edits to the same field look identical in the summary. Bind the labels to
     # the actual changes while keeping entry contents out of the report.
     digest = hashlib.sha256(json.dumps(source, sort_keys=True).encode())
     for rid in sorted(a.keys() | b.keys()):
         old, new = a.get(rid), b.get(rid)
-        left, right = policies(old), policies(new)
+        left, right = native_efforts(old), native_efforts(new)
         for name, counts in totals.items():
             counts["before"] += name in left
             counts["after"] += name in right
@@ -91,11 +106,12 @@ def compare(before, after):
         changes.append(row)
     return dict(source_fingerprint=source[0], comparison_sha256=digest.hexdigest(),
                 coverage_before=old_counts, coverage_after=new_counts,
-                policy_counts=totals, changed_review_count=len(changes), changes=changes)
+                effort=effort, scope="native_inventory_only", native_counts_by_effort=totals,
+                changed_review_count=len(changes), changes=changes)
 
 
 def account(result, annotated):
-    """Count manually confirmed removals once, including when both policies listed the ID."""
+    """Count each confirmed removal once for the chosen effort."""
     labels = [(row.get("label"), row.get("seconds")) for row in annotated["changes"]]
     for row in annotated["changes"]:
         row["label"] = row["seconds"] = None
@@ -108,7 +124,7 @@ def account(result, annotated):
         if duration is not None and (type(duration) is not int or duration < 0):
             raise ValueError("expected nonnegative whole review seconds")
         row["label"], row["seconds"] = label, duration
-        if label == "wrong premise" and row["change"] == "removed" and row["before"]:
+        if label == "wrong premise" and row["change"] == "removed" and result["effort"] in row["before"]:
             confirmed += 1
             seconds += duration or 0
     result["confirmed_unnecessary_removed"] = confirmed
@@ -120,10 +136,12 @@ def main():
     for side in ("before", "after"):
         parser.add_argument("--" + side, nargs="+", type=Path, required=True,
                             help="inventory.json files or directories, in page order")
+    parser.add_argument("--effort", "--mode", type=str.lower, choices=EFFORTS, default="standard",
+                        help="effort for avoided time accounting (default: standard). All changes remain visible.")
     parser.add_argument("--annotations", type=Path, help="previous comparison with label and seconds filled in")
     args = parser.parse_args()
     try:
-        result = compare(read(args.before), read(args.after))
+        result = compare(read(args.before), read(args.after), args.effort)
         if args.annotations:
             account(result, json.loads(args.annotations.read_text(encoding="utf-8-sig")))
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:

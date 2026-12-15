@@ -95,7 +95,7 @@ def measure(path, key, programs, reverse=False):
 def run(args):
     args.output.mkdir(parents=True, exist_ok=False)
     programs = {"baseline": args.baseline.resolve(), "candidate": args.candidate.resolve()}
-    key = (args.workload, args.workflow, str(args.jobs), "", "")
+    key = (args.workload, args.workflow, str(args.jobs), args.effort, "")
     first = measure(args.output / "samples.csv", key, programs)
     repeat = {}
     if stats(first[key])[-1] > LIMIT_MS:
@@ -112,6 +112,8 @@ def main():
         timer.add_argument("--" + flag, type=Path, required=True)
     timer.add_argument("--workload", required=True)
     timer.add_argument("--workflow", required=True)
+    timer.add_argument("--effort", "--mode", type=str.lower, choices=("fast", "standard", "full"),
+                       default="standard", help="effort label for both jobs (default: standard)")
     timer.add_argument("--jobs", type=int, required=True, help="worker count label only")
     check = modes.add_parser("report", help="summarize existing CSVs")
     check.add_argument("samples", type=Path)

@@ -6,6 +6,8 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -69,7 +71,7 @@ class TimingTests(Files):
     def test_runner_rechecks_only_on_breach_and_keeps_samples(self):
         for delta, expected, code in ((1000, "ok", 0), (1001, "revise", 1)):
             args = SimpleNamespace(output=self.root / expected, baseline=Path("a"), candidate=Path("b"),
-                                   workload="demo", workflow="export", jobs=1)
+                                   workload="demo", workflow="export", jobs=1, effort="full")
             durations = [0, 0, 1, 1 + delta, 1, 1, 1, 1, 0, 0, 1 + delta, 1, 1, 1, 1, 1]
             output = io.StringIO()
             with patch.object(timing, "elapsed_ms", side_effect=durations) as clock, \
@@ -78,7 +80,9 @@ class TimingTests(Files):
             self.assertEqual(clock.call_count, 8 if code == 0 else 16)
             self.assertTrue((args.output / "samples.csv").is_file())
             self.assertEqual((args.output / "recheck.csv").is_file(), code == 1)
-            self.assertEqual(next(csv.DictReader(io.StringIO(output.getvalue())))["status"], expected)
+            summary = next(csv.DictReader(io.StringIO(output.getvalue())))
+            self.assertEqual(summary["mode"], "full")
+            self.assertEqual(summary["status"], expected)
 
     def test_workloads_do_not_cancel_each_other(self):
         key2 = ("other", "listing", "4", "", "")
@@ -90,6 +94,20 @@ class TimingTests(Files):
 
     def test_new_spike_in_supplied_repeat_requires_recheck(self):
         self.check(self.results(1), self.results(1100), 1, "recheck")
+
+    def test_effort_timings_stay_separate(self):
+        path = self.root / "efforts.csv"
+        rows = ["workload,jobs,mode,pair,engine,wall_ms"]
+        for mode in ("fast", "standard", "full"):
+            for pair in range(1, 4):
+                rows.append(f"cards,4,{mode},{pair},baseline,10")
+                duration = 1011 if mode == "full" and pair == 2 else 10
+                rows.append(f"cards,4,{mode},{pair},candidate,{duration}")
+        path.write_text("\n".join(rows))
+        output = io.StringIO()
+        self.assertEqual(timing.report(timing.load(path), {}, output), 1)
+        statuses = {row["mode"]: row["status"] for row in csv.DictReader(io.StringIO(output.getvalue()))}
+        self.assertEqual(statuses, {"fast": "ok", "standard": "ok", "full": "recheck"})
 
     def test_unknown_recheck_workload_is_not_accepted(self):
         other = ("other", "listing", "4", "", "")
@@ -148,8 +166,46 @@ class InventoryTests(Files):
                                    inventory.read([self.page("after", new)]))
         self.assertEqual(result["changed_review_count"], 3)
         self.assertEqual(result["changes"][1]["fields"], ["line"])
-        self.assertEqual(result["policy_counts"]["value"], dict(before=2, after=2, added=1, removed=1))
-        self.assertEqual(result["policy_counts"]["comprehensive"], dict(before=2, after=2, added=0, removed=0))
+        self.assertEqual(result["native_counts_by_effort"]["fast"], dict(before=2, after=2, added=1, removed=1))
+        self.assertEqual(result["native_counts_by_effort"]["standard"], dict(before=2, after=2, added=0, removed=0))
+
+        self.assertEqual(result["effort"], "standard")
+        self.assertEqual(result["scope"], "native_inventory_only")
+        self.assertEqual(result["changes"][0]["after"], ["standard", "full"])
+        self.assertEqual(result["changes"][2]["after"], ["fast"])
+        self.assertEqual(result["native_counts_by_effort"]["full"], result["native_counts_by_effort"]["standard"])
+        for stored in inventory.NATIVE_HINTS:
+            self.assertNotIn(stored, json.dumps(result))
+
+    def test_cli_effort_names_default_and_alias(self):
+        path = self.page("snapshot", [{"review_id": "a"}])
+        command = [sys.executable, inventory.__file__, "--before", str(path), "--after", str(path)]
+        for options, expected in [([], "standard"), (["--mode", "Fast"], "fast"),
+                                  (["--effort", "Full"], "full")]:
+            result = json.loads(subprocess.check_output([*command, *options]))
+            self.assertEqual(result["effort"], expected)
+            self.assertEqual(list(result["native_counts_by_effort"]), ["fast", "standard", "full"])
+            self.assertNotIn("policy_counts", result)
+
+    def test_full_does_not_include_excluded_ids_or_imply_modeled_checks(self):
+        entries = [{"review_id": "a", "value_hint": {}, "comprehensive_exclusion": {}}]
+        result = inventory.compare(inventory.read([self.page("before", [])]),
+                                   inventory.read([self.page("after", entries)]), "full")
+        self.assertEqual(result["scope"], "native_inventory_only")
+        self.assertEqual(result["changes"][0]["after"], [])
+        self.assertEqual(result["native_counts_by_effort"]["full"]["after"], 0)
+
+    def test_selected_effort_controls_minutes_and_annotations(self):
+        before = inventory.read([self.page("before", [{"review_id": "x", "value_hint": {}}])])
+        after = inventory.read([self.page("after", [])])
+        for effort, minutes in [("fast", 0), ("standard", 1), ("full", 1)]:
+            result = inventory.compare(before, after, effort)
+            edits = copy.deepcopy(result)
+            edits["changes"][0].update(label="wrong premise", seconds=60)
+            inventory.account(result, edits)
+            self.assertEqual(result["recorded_minutes_avoided"], minutes)
+        with self.assertRaisesRegex(ValueError, "annotations must match"):
+            inventory.account(inventory.compare(before, after, "fast"), edits)
 
     def test_manual_accounting_counts_only_confirmed_removals_once(self):
         old = [{"review_id": rid} for rid in "abcde"]
