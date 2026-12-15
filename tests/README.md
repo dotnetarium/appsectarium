@@ -48,6 +48,18 @@ The examples use only cards, labels and formatters. They include both Java compi
 | [JavaWiringTest](jvm-reference/src/test/java/cards/JavaWiringTest.java) | Explicit bean name, profile-dependent availability and ambiguous qualifier |
 | [KotlinWiringTest](jvm-reference/src/test/kotlin/cards/KotlinWiringTest.kt) | A Java annotation constant names a Kotlin bean implementing a Java interface. A qualifier selects its alias even with a different primary bean |
 
+## Optional JavaScript and TypeScript reference tests
+
+Use Node.js 22 or later and npm. The [language parity guide](../docs/language-semantics-parity.md) relates these examples to C# and the JVM suite.
+
+```sh
+cd tests/js-reference
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
+```
+
+TypeScript compiles in strict mode before Node runs the examples. The [JavaScript tests](js-reference/javascript.test.mjs) use CommonJS and compiled ES modules. The [TypeScript tests](js-reference/typescript.test.ts) distinguish types from runtime values. The [NestJS tests](js-reference/providers.test.ts) use a local application context with explicit tokens. They open no network listener.
+
 ## Codex skill activation
 
 Use Python 3.11 or later, Git, Codex on PATH, and the complete extracted Appsectarium package.

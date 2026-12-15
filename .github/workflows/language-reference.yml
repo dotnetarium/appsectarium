@@ -1,17 +1,19 @@
-name: JVM reference and comparison tests
+name: Language reference and comparison tests
 
 on:
   pull_request:
     paths:
       - 'tests/jvm-reference/**'
+      - 'tests/js-reference/**'
       - 'benchmarks/review/**'
-      - '.github/workflows/jvm-reference.yml'
+      - '.github/workflows/language-reference.yml'
   push:
     branches: [main]
     paths:
       - 'tests/jvm-reference/**'
+      - 'tests/js-reference/**'
       - 'benchmarks/review/**'
-      - '.github/workflows/jvm-reference.yml'
+      - '.github/workflows/language-reference.yml'
   workflow_dispatch:
 
 permissions:
@@ -35,3 +37,14 @@ jobs:
           cache-dependency-path: tests/jvm-reference/pom.xml
       - name: Test JVM examples
         run: mvn -B -ntp -f tests/jvm-reference/pom.xml clean test
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tests/js-reference/package-lock.json
+      - name: Test JavaScript and TypeScript examples
+        working-directory: tests/js-reference
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
