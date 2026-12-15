@@ -133,6 +133,8 @@ appsectarium state end --project-run "$(jq -r .project_run ../record.json)" --cl
 
 Use `state status` for the current plan, decisions, open questions, and changed-path accounting. `state history` includes earlier attempts, superseded decisions, and their provenance. Retry an interrupted operation with the same key and arguments to recover its receipt.
 
+Use `attempt_status` to check whether the claim is still running. `completion` describes the current plan's selected, deferred, and pending work. Check the saved queue for the next eligible decision or named check under the preset.
+
 ### Start a new attempt after an update
 
 If an unfinished plan was bound to an earlier scanner or skill, use `state status` to get the current generation. Claim a fresh attempt with that generation, a unique attempt ID, and `--retry true`. Prepare a new inventory first if the catalog or inventory format changed. Keep the same repository key, stream, and deployment.
@@ -164,19 +166,19 @@ appsectarium state history --store ../journal --stream main --repository-key "$R
 
 ## Expand an open Value plan
 
-For a Full review, start with the priority checks and expand the open plan under the same claim when ready for broader coverage. Fast and Standard keep their current plan policy and add exact IDs whose queue entries meet the [preset selection rule](review-effort.md#decide-which-ids-enter-the-plan).
+Fast uses the Value selection and Standard uses the Comprehensive selection. First work on the priority checks in exact batches. For Full, extend the scoped Comprehensive plan under the same claim and add the remaining named and modeled checks. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan)
 
 ```sh
-appsectarium state work --project-run "$PROJECT" --claim "$CLAIM" > "$RUN/current-work.json"
+appsectarium state status --project-run "$PROJECT" > "$RUN/current-status.json"
 appsectarium state plan-template --project-run "$PROJECT" \
   --policy full > "$RUN/full-plan.json"
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
   --input "$RUN/full-plan.json" \
-  --expected-plan-id "$(jq -r .payload.plan_id "$RUN/current-work.json")" \
+  --expected-plan-id "$(jq -r .completion.plan_id "$RUN/current-status.json")" \
   --operation-key plan-full-1
 ```
 
-For a pinned plan, pass its original `--scope-review-ids FILE` when generating the expanded draft. Keep the applicable change-pass results and read a fresh work package after updating the plan. Use this path to save a threat-model checkpoint in the active generation. [Checkpoint a Full review](review-memory.md#checkpoint-a-full-review)
+For a pinned plan, pass its original `--scope-review-ids FILE` when generating the expanded draft. Keep the applicable change-pass results. Save the planned model checkpoint before requesting exact work from the Full plan. [Checkpoint a Full review](review-memory.md#checkpoint-a-full-review)
 
 ## Continue from a saved close
 
@@ -184,7 +186,7 @@ For a pinned plan, pass its original `--scope-review-ids FILE` when generating t
 appsectarium state claim --close-receipt FILE --attempt-id ID --operation-key KEY
 ```
 
-The claim checks the report, source snapshot, and journal sequence. For a requested Full continuation, add `--policy full` to extend a closed priority plan with either full-repository or explicitly pinned scope. Use the latest close on that plan. A runtime-bound continuation also needs the original scanner and runtime binding. When an older Changed or Impact plan has no explicit scope, expand its active plan or claim a fresh attempt on that scoped inventory and account for its change pass. [Threat-model checks](review-memory.md#keep-a-threat-model)
+The claim checks the report, source snapshot, and journal sequence. For Standard or Full after a closed Value plan, add `--policy comprehensive` to extend the native selection within its repository or pinned scope. For Full after a closed Standard plan, claim its latest close and register the Full draft as an update of the inherited plan. If the plan binds a reviewer contract, use the original scanner and saved reviewer binding. When an older Changed or Impact plan has no explicit scope, expand its active plan or claim a fresh attempt on that scoped inventory and account for its change pass. [Threat-model checks](review-memory.md#keep-a-threat-model)
 
 Use `--verify-review-ids ID,ID` to verify exact in-plan decisions admitted in
 any batch of the closed manual generation. The claim preserves the scope and

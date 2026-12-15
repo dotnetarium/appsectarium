@@ -72,6 +72,7 @@ internal static partial class ReviewBundles
             Require(attempt.Status == "running" && attempt.Generation == generation && attempt.Owner == owner &&
                 JsonNode.DeepEquals(attempt.Binding["inventory_input_fingerprint"], binding["inventory_input_fingerprint"]) &&
                 JsonNode.DeepEquals(attempt.Binding["deployment"], binding["deployment"]), "Work requires the current inventory, deployment and owned generation");
+            CheckFullModelWork(attempt);
             requested = AvailableReviews(stream, requested, assignment, readCompleted);
             var payload = WorkPayload(stream, requested, resume);
             var context = ForCurrentModel(key, selection).Context(payload, binding);

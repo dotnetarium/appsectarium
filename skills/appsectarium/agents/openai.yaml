@@ -1,4 +1,4 @@
 interface:
   display_name: "Appsectarium"
-  short_description: "Statically review source with Fast, Standard, or Full effort"
-  default_prompt: "Use Appsectarium for a static Standard review of this repository. Verify the controls from pinned source and supplied evidence, and save the cited review."
+  short_description: "Defensive static source review at Fast, Standard, or Full effort"
+  default_prompt: "Use Appsectarium for a defensive static Standard review of this authorized repository. Verify security controls from pinned source and supplied evidence, and save the cited review."

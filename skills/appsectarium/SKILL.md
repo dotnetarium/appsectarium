@@ -1,6 +1,6 @@
 ---
 name: appsectarium
-description: Statically review authorized repository source, pull requests, and deltas for security controls. Verify findings from pinned source and supplied evidence at Fast, Standard, or Full effort. Save or resume a cited review.
+description: Perform defensive static reviews of authorized repository source, pull requests, and deltas. Verify security controls from pinned source and supplied evidence at Fast, Standard, or Full effort. Save or resume a cited review.
 ---
 
 # Appsectarium
@@ -8,9 +8,9 @@ description: Statically review authorized repository source, pull requests, and 
 Use the local static scanner and citation tools. Inspect pinned source,
 checked-in configuration and test source, and supplied evidence. Apply the
 [static review scope](../../docs/review-effort.md#static-review-scope) to
-every preset, reference, and continuation. If a check needs application
-execution, network probing, or exploit reproduction, record the missing
-evidence and leave it pending.
+every preset, reference, and continuation. Keep the checkout read-only.
+When the available evidence cannot settle a check, record the specific
+missing fact and leave the check pending.
 
 Read the [review workflow and effort presets](../../docs/review-effort.md) and use
 the [invoking-session commands](references/host-review.md). Start with the user's
@@ -31,12 +31,14 @@ In Standard and Full, trace applicable actors, operations, and controls.
 Add a named check when the source supplies a deciding question with no native
 ID. Retain cited facts and unresolved checks for the next session.
 
-Use that workflow to decide what enters the plan. Fast and Standard select
-exact IDs from the queue. Standard adds an ID or shared group when it can
-cite what makes the risk plausible and name the fact that would decide it.
-Full is the preset that schedules the remaining admitted work across the
-pinned scope. Use the other references for evidence and review mechanics.
-Keep this workflow's preset, queue, and stopping rules throughout the review.
+Fast covers the native Value selection and high-priority source-backed named
+checks. Standard covers the native Comprehensive selection and follows
+concrete named source checks. Full also accounts for the remaining in-scope
+trust boundaries and modeled checks,
+including work with zero native candidates. Keep all planned IDs visible and
+request the exact next batch from the queue. Use the other references for
+evidence and review mechanics. Keep the selected scope and stopping rule
+throughout the review.
 
 Use the active host session for source reasoning. Keep the host's model,
 authentication, and billing. Use the installed `appsectarium` executable for

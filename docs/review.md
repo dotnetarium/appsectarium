@@ -4,8 +4,8 @@ A scan collects observations and leads. A review checks what the source actually
 
 ## Use the agent skill
 
-Connect your agent to the checkout and activate Appsectarium for a static review. Pick Fast,
-Standard, or Full and give it a repository, PR, or delta. For a PR, give
+Connect your agent to the authorized checkout and activate Appsectarium for a defensive static review.
+Pick Fast, Standard, or Full and give it a repository, PR, or delta. For a PR, give
 the base and target. For a retained delta, give the baseline receipt and
 current revision. For later verification, give the latest close receipt
 and the questions with new evidence. Ask for an Independent Audit when
@@ -41,7 +41,7 @@ appsectarium project bind --source-root . --inventory ../review/existing --strea
 
 Use the returned path with `appsectarium project resolve --project-run FILE`. An inventory records the scan, stable review IDs, source scope, admission, and coverage. For a changed scope, pass `--files-from PATH` or `--changed-from REF` plus the appropriate `--diff-mode` to the inventory command. The combined inventory admits all eligible markers within that scope. Existing paged inventories support `investigate review-inventory ROOT --continue-from DIR --marker-page N --output NEXT_DIR` for standalone page inspection. The overview tracks recognized, admitted, and deferred markers, and records `all_pages` for a combined inventory. [Resume a review](review-effort.md#start-or-resume)
 
-Use `state plan-template --project-run FILE --selection policy` to see the scanner's priority hints. For Fast or Standard, select the exact IDs that meet the preset's evidence rule and leave the remaining IDs deferred. For Full, start with priority work and expand the plan within the pinned scope. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan) · [Native planning](review-cli.md#track-and-record-work)
+Use `state plan-template --project-run FILE --policy value --selection policy` for Fast. Use `--policy comprehensive` for Standard and the initial Full plan. Keep the selected IDs in the plan and use the queue to order exact batches. Full adds modeled and named source checks across the pinned scope. [Preset selection rules](review-effort.md#decide-which-ids-enter-the-plan) · [Native planning](review-cli.md#track-and-record-work)
 
 In Razor views, the scanner can deprioritize a standalone `Html.Raw` call that fills a quoted JavaScript string with `Url.RouteUrl("Books")` or `Url.Action("List", "Books", null)`. These calls have fixed names and no explicit dynamic route values. Full still checks the URL helper, ambient route values, path base and final string encoding. Deferral leaves the review ID and scanner evidence available.
 

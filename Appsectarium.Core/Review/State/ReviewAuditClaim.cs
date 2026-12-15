@@ -86,7 +86,12 @@ internal static partial class ReviewBundles
                     Require(Flag(cmd["targeted_verification"]) ? ReviewHeads(stream, prior, review)?.Any(prior.Admissions.Contains) == true :
                         FastHead(stream, prior, review) != null, "Verification requires current decisions admitted by the parent generation");
             }
-            if (cmd["continuation_policy"] == null) return plan;
+            if (cmd["continuation_policy"] == null)
+            {
+                // A receipt follow-up uses retained evidence. A new model can be requested in its own plan.
+                plan.Remove("modeling");
+                return plan;
+            }
 
             Require(Str(cmd["continuation_policy"]) == "comprehensive" && Str(plan["policy"]) == "value" &&
                 (prior.Binding["impact_scope"] == null || plan["scoped_review_ids"] != null),
