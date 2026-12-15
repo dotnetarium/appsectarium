@@ -167,8 +167,12 @@ internal static partial class ReviewBundles
             generation++;
             string owner = IdentityHash("mehscanStateOwner/v1", new JsonArray((JsonNode)key, (JsonNode)generation, (JsonNode)id, (JsonNode)snapshot, (JsonNode)(Sequence + 1)));
             var attempt = new Attempt(generation, id, snapshot, binding, owner, fastReviewIds);
-            if (inherited != null) attempt.OriginGeneration = stream.Current.OriginGeneration;
-            if (Str(cmd["continuation_policy"]) == "comprehensive") attempt.ModelParentAttempt = stream.Current.Id;
+            if (inherited != null)
+            {
+                attempt.OriginGeneration = stream.Current.OriginGeneration;
+                if (fastReviewIds == null && Str(inherited["policy"]) == "comprehensive")
+                    attempt.ModelParentAttempt = stream.Current.Id;
+            }
             if (Str(cmd["parent_model_owner"]) is {} modelOwner)
             {
                 Require(stream.Attempts.Count > 0 && stream.Current.Owner == modelOwner && stream.Current.Status == "running" &&
@@ -359,7 +363,7 @@ internal static partial class ReviewBundles
                 ["pending_questions"] = PendingView(stream) };
             if (current.Plans.Count > 0) result["completion"] = CompletionView(current, subjects);
             var completion = result["completion"]!;
-            bool modeledSettled = true;
+            bool modeledSettled = !RequiresModelCheckpoint(current);
             if (current.ModelCheckpoints.Count > 0)
             {
                 var checkpoint = current.ModelCheckpoints[^1]!;
@@ -369,6 +373,12 @@ internal static partial class ReviewBundles
                 completion["modeled_review_complete"] = modeledSettled;
                 completion["overall_review_work_complete"] = nativeComplete && modeledSettled;
                 completion["overall_status"] = modeledSettled ? Copy(completion["status"]) : "incomplete";
+            }
+            else if (!modeledSettled)
+            {
+                completion["modeled_review_complete"] = false;
+                completion["overall_review_work_complete"] = false;
+                completion["overall_status"] = "incomplete";
             }
             completion["verification_complete"] = Flag(completion["review_work_complete"]) && modeledSettled &&
                 !Words(completion, "pending_review_ids").Any() && !Objects(completion["pending_changed_effects"]).Any() &&

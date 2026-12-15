@@ -34,10 +34,16 @@ internal sealed partial class JavaScriptDocument
         bool sessionReported = false, rateReported = false;
         bool importsCors = moduleNames.Contains("cors");
         string compact = Compact(Text(0)).ToLowerInvariant();
+        // These document-wide checks are invariant across syntax nodes.
+        bool hasPasswordReset = compact.Contains("reset") && compact.Contains("token") && compact.Contains("password");
+        bool hasUnclearedSessionMap = compact.Contains("tokenmap:{}") && compact.Contains("this.tokenmap[") &&
+            !compact.Contains("deletethis.tokenmap[") && !compact.Contains("this.tokenmap.delete(");
+        bool hasForwardedRateKey = compact.Contains("trustproxy") && compact.Contains("x-forwarded-for");
+        bool hasCookieState = compact.Contains("req.cookies") && compact.Contains("req.body");
         for (int n = 1; n < tree.Count; n++)
         {
             string kind = Kind(n);
-            if (Function(kind) && compact.Contains("reset") && compact.Contains("token") && compact.Contains("password"))
+            if (hasPasswordReset && Function(kind))
             {
                 string body = Compact(Text(n)).ToLowerInvariant();
                 if (body.Contains("reset") && body.Contains("token") && body.Contains("password") && (body.Contains("verifyresettoken(") || body.Contains("validateresettoken(")))
@@ -48,15 +54,14 @@ internal sealed partial class JavaScriptDocument
                         ["password-reset", "token-not-consumed"], "a verified reset token reaches password reset without a recognized one-time consumption step");
                 }
             }
-            if (!sessionReported && kind == "return_statement" && compact.Contains("tokenmap:{}") && compact.Contains("this.tokenmap[") &&
-                !compact.Contains("deletethis.tokenmap[") && !compact.Contains("this.tokenmap.delete(") && Normalize(Text(n)).Contains("this.tokenMap["))
+            if (hasUnclearedSessionMap && !sessionReported && kind == "return_statement" && Normalize(Text(n)).Contains("this.tokenMap["))
             {
                 int token = BodyNodes(n).FirstOrDefault(i => Kind(i) == "identifier" && Text(i).Equals("token", StringComparison.OrdinalIgnoreCase), n);
                 IdentityPair(token, n, "session-token", "session-map-without-invalidation", "credential_material", "authentication", "session_token", "CWE-613",
                     ["session", "server-token-map", "no-invalidation"], "session or token lifecycle lacks a bounded expiry or invalidation control");
                 sessionReported = true;
             }
-            if (!rateReported && compact.Contains("trustproxy") && compact.Contains("x-forwarded-for") && tree[n].Named && tree[n].End - tree[n].Start <= 160)
+            if (hasForwardedRateKey && !rateReported && tree[n].Named && tree[n].End - tree[n].Start <= 160)
             {
                 var value = Compact(Text(n)).ToLowerInvariant();
                 if (value.Length <= 96 && (value.Contains("headers['x-forwarded-for']") || value.Contains("headers[\"x-forwarded-for\"]")))
@@ -105,7 +110,7 @@ internal sealed partial class JavaScriptDocument
                     IdentityPair(args[0], n, "unverified-jwt-token", "jwt-decode-as-identity", "http_request_data", "authentication", "unverified_token", "CWE-345",
                         ["jwt", "decode", "identity-without-verification"], "decoded JWT claims establish identity without signature verification");
             }
-            if (method is "create" or "update" or "save" or "destroy" && compact.Contains("req.cookies") && compact.Contains("req.body"))
+            if (hasCookieState && method is "create" or "update" or "save" or "destroy")
             {
                 int owner = Scope(n);
                 string scope = Normalize(Text(owner)).ToLowerInvariant();

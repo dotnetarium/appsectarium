@@ -80,6 +80,6 @@ Provenance scans read up to 8 KiB of a source header and 2 MiB per package manif
 
 Appsectarium uses repository-local `.ignore`, `.gitignore`, and `.git/info/exclude` files, including nested repository rules. It skips global Git ignore rules. Built-in exclusions prune dependency and generated directories such as `vendor/`, `third_party/`, `node_modules/`, and `dist/`, including during file-list scans.
 
-The default scan excludes test-only source and recognized minified or bundled JavaScript. In served asset directories, some recognized library names also require an upstream distribution banner. Coverage marks those assets as ignored. You can still open them with targeted source lookup or use `--include-tests` to admit them for analysis. Built-in directory exclusions apply in every mode.
+The default scan excludes test-only source and recognized minified or bundled JavaScript. In served asset directories, recognized vendor distributions can be identified by a library filename or directory together with an opening upstream banner. Monaco Editor assets use their served Monaco directory and versioned Microsoft banner. Coverage marks those assets as ignored. You can still open them with targeted source lookup or use `--include-tests` to admit them for analysis. Built-in directory exclusions apply in every mode.
 
 [Language coverage](dotnet-coverage.md) · [Time a scan](development.md#measure-performance-and-check-compatibility)

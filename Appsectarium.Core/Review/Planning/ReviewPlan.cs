@@ -20,10 +20,17 @@ internal static partial class ReviewBundles
 
     private static JsonObject MaterializePlan(string root, JsonObject binding, JsonObject cache, JsonElement draft)
     {
-        ContractFields(draft, "schema_version", "policy", "runtime", "scoped_review_ids", "selected_review_ids", "deferred_review_ids", "excluded_review_ids", "change_pass");
+        ContractFields(draft, "schema_version", "policy", "runtime", "modeling", "scoped_review_ids", "selected_review_ids", "deferred_review_ids", "excluded_review_ids", "change_pass");
         string policy = Text(draft, "policy");
         var plan = new JsonObject { ["schema_version"] = Text(draft, "schema_version"), ["inventory_input_fingerprint"] = Copy(binding["inventory_input_fingerprint"]), ["policy"] = policy };
         if (draft.TryGetProperty("runtime", out var runtime) && runtime.ValueKind != JsonValueKind.Null) plan["runtime"] = PlanRuntime(runtime, policy);
+        if (draft.TryGetProperty("modeling", out var model))
+        {
+            ContractFields(model, "status", "reason");
+            var modeling = new JsonObject { ["status"] = Text(model, "status") };
+            if (model.TryGetProperty("reason", out _)) modeling["reason"] = Text(model, "reason");
+            plan["modeling"] = modeling;
+        }
         if (draft.TryGetProperty("scoped_review_ids", out _))
             plan["scoped_review_ids"] = JsonStrings(Strings(draft, "scoped_review_ids").Order(ChangedSnapshot.PathOrder));
         plan["selected_review_ids"] = JsonStrings(Strings(draft, "selected_review_ids"));
@@ -108,6 +115,7 @@ internal static partial class ReviewBundles
         Require(policy is "value" or "comprehensive" && Str(plan["schema_version"]) == "1" &&
             JsonNode.DeepEquals(plan["inventory_input_fingerprint"], binding["inventory_input_fingerprint"]), "Invalid plan policy or inventory binding");
         if (plan["runtime"] is {} runtime) PlanRuntime(JsonSerializer.SerializeToElement(runtime.AsObject(), OutputContext.Default.JsonObject), policy!);
+        ValidatePlanModeling(plan);
         var catalog = binding["subjects"]!.AsObject();
         var scoped = plan.ContainsKey("scoped_review_ids") ? RequiredPlanStrings(plan, "scoped_review_ids") : catalog.Select(p => p.Key).ToArray();
         var scope = scoped.ToHashSet(StringComparer.Ordinal);
@@ -162,6 +170,22 @@ internal static partial class ReviewBundles
             }
         }
         Require(seen.Count == changed.Count, "Every changed file needs a change-pass entry");
+    }
+
+    private static void ValidatePlanModeling(JsonObject plan)
+    {
+        if (plan["modeling"] is not {} modeling) return;
+        Require(Str(plan["policy"]) == "comprehensive" && plan["runtime"] == null, "A model checkpoint choice requires a manual Full plan");
+        switch (Str(modeling["status"]))
+        {
+            case "required":
+                Require(modeling["reason"] == null, "A required model checkpoint does not take a reason");
+                break;
+            case "not_applicable":
+                PlanExplanation(Str(modeling["reason"]));
+                break;
+            default: throw new InvalidDataException("Model checkpoint must be required or not_applicable");
+        }
     }
 
     private static JsonObject PlanExclusions(JsonObject binding, string? policy, HashSet<string> scope) =>

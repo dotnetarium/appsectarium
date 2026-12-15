@@ -123,14 +123,16 @@ internal static partial class ReviewBundles
                 Str(planned?["plan"]?["policy"]) == "comprehensive" && String(model, "run_id") == current.Id &&
                 JsonNode.DeepEquals(model["source_fingerprint"], current.Binding["source_fingerprint"]),
                 "Model checkpoint requires the owned Comprehensive generation and its inventory");
+            Require(Str(planned?["plan"]?["modeling"]?["status"]) != "not_applicable", "Update the Full plan to require a model checkpoint first");
             var checkpoints = current.ModelCheckpoints;
             if (checkpoints.Count == 0)
             {
                 bool activeExtension = current.Plans.Any(p => Str(p?["plan"]?["policy"]) == "value");
                 string? parent = activeExtension ? current.Id : current.ModelParentAttempt;
+                if (parent == null && RequiresModelCheckpoint(current)) parent = current.Id;
                 Require(parent != null && String(model, "parent_attempt_id") == parent &&
                     JsonNode.DeepEquals(model["plan_id"], planned!["plan_id"]) && model["parent_revision"] == null && Str(model["state"]) == "planned",
-                    "First model checkpoint must bind the Value parent, current plan and a planned revision");
+                    "First model checkpoint must bind the review parent, current plan and a planned revision");
             }
             else
             {
@@ -149,6 +151,28 @@ internal static partial class ReviewBundles
             string? active = streams.TryGetValue(key, out var stream) && stream.Current.ModelCheckpoints.Count > 0
                 ? Str(stream.Current.ModelCheckpoints[^1]!["model_id"]) : null;
             return active == null ? selection : selection.WithoutModel(active);
+        }
+
+        private static bool RequiresModelCheckpoint(Attempt attempt) =>
+            Str(attempt.Plans.LastOrDefault()?["plan"]?["modeling"]?["status"]) == "required";
+
+        private static void CheckFullModelWork(Attempt attempt) =>
+            Require(!RequiresModelCheckpoint(attempt) || attempt.ModelCheckpoints.Count > 0,
+                "Save the planned model checkpoint before requesting or recording Full work");
+
+        internal void CheckFullModelRecord(string key)
+        {
+            if (streams.TryGetValue(key, out var stream)) CheckFullModelWork(stream.Current);
+        }
+
+        internal void CheckGuardedFullClose(string key)
+        {
+            if (!streams.TryGetValue(key, out var stream) || stream.Current.Plans.LastOrDefault()?["plan"]?["modeling"] == null) return;
+            var attempt = stream.Current;
+            Require(!RequiresModelCheckpoint(attempt) || Str(attempt.ModelCheckpoints.LastOrDefault()?["state"]) == "finished",
+                "Save the final model checkpoint before closing this Full review");
+            Require(Flag(CompletionView(attempt, ReviewSubjects(stream))["review_work_complete"]),
+                "Account for remaining Full review work before closing, or save an incomplete checkpoint");
         }
 
         internal void CheckCloseModel(string key, string? memory, JsonObject? cache)

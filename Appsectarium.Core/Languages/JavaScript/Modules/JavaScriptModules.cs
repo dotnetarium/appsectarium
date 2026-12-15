@@ -74,13 +74,14 @@ internal sealed partial class JavaScriptDocument
     internal void ApplyHelpers(ILookup<(string Module, string Name), JavaScriptHelper> exported,
         ILookup<(string Module, string Name), JavaScriptHelper> local, HashSet<string> uniqueModules, JavaScriptImports imports, JavaScriptModuleGraph graph)
     {
+        if (exported.Count == 0 && local.Count == 0) return;
         foreach (int call in calls)
         {
             string observed = Member(Callee(call));
             if (observed.Length == 0 || !ValidSite(call)) continue;
             string head = observed.Split('.')[0];
             var binding = Lookup(head, call);
-            if (binding == null || writes.TryGetValue(head, out var sites) && sites.Any(i => Lookup(head, i) == binding)) continue;
+            if (binding == null) continue;
             IEnumerable<JavaScriptHelper> summaries;
             if (binding.Value.Target == null)
             {
@@ -102,6 +103,8 @@ internal sealed partial class JavaScriptDocument
             }
             var definitions = summaries.Distinct().ToArray();
             if (definitions.Length == 0 || definitions.Any(h => h.Definition != definitions[0].Definition)) continue;
+            // Check reassignment only when a helper could supply a summary for this call.
+            if (writes.TryGetValue(head, out var sites) && sites.Any(i => Lookup(head, i) == binding)) continue;
             int[] args = Children(Field(call, "arguments")).ToArray();
             foreach (var h in definitions)
             {

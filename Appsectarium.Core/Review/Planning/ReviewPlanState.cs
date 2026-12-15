@@ -48,6 +48,9 @@ internal static partial class ReviewBundles
                     "Pinned scope cannot omit work already recorded in this attempt");
                 attempt.ScopedReviews = scope;
             }
+            if (parent != null && attempt.Plans[^1]!["plan"]!["modeling"] is {} previousModeling)
+                Require(plan["modeling"] != null && (Str(previousModeling["status"]) != "required" || Str(plan["modeling"]?["status"]) == "required"),
+                    "Plan updates must preserve the Full modeling choice or strengthen it to required");
             string id = IdentityHash("mehscanCompletionPlan/v1", new JsonArray(Copy(cmd["key"]), Copy(cmd["generation"]), (JsonNode?)parent, Copy(plan)));
             var saved = new JsonObject { ["plan_id"] = id, ["parent_plan_id"] = parent, ["generation"] = attempt.Generation, ["plan"] = Copy(plan) };
             if (cmd["work_package"] is {} package)
@@ -100,6 +103,7 @@ internal static partial class ReviewBundles
                 ["missing_or_conflicting_review_ids"] = JsonStrings(missing), ["pending_review_ids"] = JsonStrings(pending), ["issue_review_ids"] = JsonStrings(issues),
                 ["unassessed_changed_paths"] = JsonStrings(unassessed), ["limited_changed_paths"] = JsonStrings(limited), ["pending_changed_effects"] = pendingChanges,
                 ["changed_paths"] = changes, ["native_coverage_limits"] = coverageLimits, ["security_resolution"] = "not_established" };
+            if (plan["modeling"] != null) completion["modeling"] = Copy(plan["modeling"]);
             if (fast) completion["audit_mode"] = "fast";
             if (plan["scoped_review_ids"] is {} scope)
             {

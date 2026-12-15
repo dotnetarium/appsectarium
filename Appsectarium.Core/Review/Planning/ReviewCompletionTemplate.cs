@@ -16,18 +16,21 @@ internal static partial class ReviewBundles
     internal static JsonObject StateTemplate(string command, Dictionary<string, string> options)
     {
         string Need(string name) => options.GetValueOrDefault(name) ?? throw new ArgumentException($"Expected {name}");
-        string policy = options.GetValueOrDefault("--policy", "value");
+        string requestedPolicy = options.GetValueOrDefault("--policy", "value");
+        string policy = requestedPolicy == "full" ? "comprehensive" : requestedPolicy;
         Require(policy is "value" or "comprehensive", "Completion policy must be value or comprehensive");
         if (command == "state-runtime-template")
             return RuntimeTemplate(Need("--skill-root"), null, policy, options);
 
         string root, directory;
+        bool persistentProject = false;
         if (options.TryGetValue("--project-run", out string? receipt))
         {
             Require(!options.ContainsKey("--inventory") && !options.ContainsKey("--source-root"), "--project-run supplies the inventory and source root");
             var project = ProjectReceipt.Resolve(receipt);
             root = Str(project["source_root"])!;
             directory = Str(project["inventory"])!;
+            persistentProject = Str(project["memory"]?["reason"]) != "temporary_mode";
         }
         else
         {
@@ -76,6 +79,8 @@ internal static partial class ReviewBundles
             ["native_review_ids"] = new JsonArray(), ["evidence"] = new JsonArray() });
         var draft = new JsonObject { ["schema_version"] = "1", ["policy"] = policy };
         if (runtime != null) draft["runtime"] = runtime;
+        bool guardedFull = requestedPolicy == "full" && persistentProject && runtime == null;
+        if (guardedFull) draft["modeling"] = new JsonObject { ["status"] = "required" };
         if (scope != null) draft["scoped_review_ids"] = JsonStrings(scope);
         draft["selected_review_ids"] = selected;
         draft["deferred_review_ids"] = deferred;

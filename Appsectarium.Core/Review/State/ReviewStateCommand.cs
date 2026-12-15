@@ -163,6 +163,7 @@ internal static partial class ReviewBundles
         else if (command == "state-plan")
         {
             var plan = MaterializePlan(root!, binding!, cache!, Read(Need("--input")));
+            Require(!temporary || Str(plan["modeling"]?["status"]) != "required", "A required model checkpoint needs persistent review memory");
             ValidateLiveRuntime(plan["runtime"], root!, options);
             BoundProjectInventory(root!, inventory!, out var rechecked);
             Require(rechecked == Str(binding!["inventory_input_fingerprint"]), "Source or inventory changed while preparing the plan");
@@ -255,6 +256,8 @@ internal static partial class ReviewBundles
             }
             void Validate(LocalReviewState state)
             {
+                if (mayFinish) state.CheckGuardedFullClose(key);
+                if (command == "state-record") state.CheckFullModelRecord(key);
                 if (close != null) state.CheckAuditBuild(key, close.Generation, close.Parent, auditBuild!);
                 else if (mayFinish && state.EndStatus(key, Str(action["status"])!) == "finished")
                 {

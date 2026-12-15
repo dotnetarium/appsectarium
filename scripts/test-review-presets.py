@@ -11,17 +11,14 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-PRESETS = {
-    "Fast": ("shared",),
-    "Standard": ("shared", "Ordinary", "Deployment"),
-    "Full": ("shared", "Ordinary", "Deployment", "Extra", "Stable", "Backlog"),
-}
+PRESETS = {"Fast": "value", "Standard": "comprehensive", "Full": "comprehensive"}
+FIXTURE_GROUPS = ("shared", "Ordinary", "Deployment", "Extra", "Stable", "Backlog")
 SHARED_CHECK = "Read the registered renderer and verify both callers reach it."
 DEPLOYMENT_CHECK = "Which route policy is deployed for this endpoint?"
 DEPLOYMENT_BLOCKER = "The staging route policy is unavailable."
 CHECKS = {
     "shared": SHARED_CHECK,
-    "Ordinary": "Read the local write helper.",
+    "Ordinary": "Check whether the role requirement gates the preference write.",
     "Deployment": DEPLOYMENT_CHECK,
     "Extra": "Read the remaining helper.",
     "Stable": "Read the retained helper.",
@@ -48,7 +45,24 @@ public class Report(ILogger<Report> logger) { public void Show(string message) =
     }
     for name in ("Left", "Right"):
         files[name + ".cs"] = f"public class {name}(Report report) {{ public void Pass(string text) => report.Show(text); }}\n"
-    for name in ("Ordinary", "Deployment", "Extra", "Stable", "Backlog"):
+    files["OrdinaryController.cs"] = """public class OrdinaryController : Microsoft.AspNetCore.Mvc.ControllerBase {
+    [HttpPost]
+    public void UpdateOrdinary(int id) { if (User.IsInRole("FixtureEditor")) Save(id); }
+    private static void Save(int id) { selectedPreference = id; }
+    private static int selectedPreference;
+    public int CurrentPreference() => selectedPreference;
+}
+"""
+    files["DeploymentController.cs"] = """public class DeploymentController : Microsoft.AspNetCore.Mvc.ControllerBase {
+    [HttpPost]
+    public void UpdateDeployment(int id) { Save(id); }
+    private static void Save(int id) { selectedPreference = id; }
+    private static int selectedPreference;
+    public int CurrentPreference() => selectedPreference;
+    // The staging route policy is provided outside this fixture.
+}
+"""
+    for name in ("Extra", "Stable", "Backlog"):
         files[name + "Controller.cs"] = (
             f"class {name}Controller {{\n    [HttpPost]\n    public void Update{name}(int id) {{ Save(id); }}\n"
             "    private static void Save(int id) { }\n}\n"
@@ -70,6 +84,10 @@ class Replay:
     def run(self, *args):
         return json.loads(subprocess.check_output([self.scanner, *args], env=self.env))
 
+    def reject(self, message, *args):
+        run = subprocess.run([self.scanner, *args], env=self.env, capture_output=True, text=True, check=False)
+        assert run.returncode == 2 and message in run.stderr, run.stderr
+
     def save(self, name, data):
         path = self.directory / (name + ".json")
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -85,7 +103,7 @@ class Replay:
 
     def prepare_fixture(self, checkout, name):
         self.prepare(checkout, name)
-        self.groups = {key: [] for key in PRESETS["Full"]}
+        self.groups = {key: [] for key in FIXTURE_GROUPS}
         for entry in json.loads((self.inventory / "inventory.json").read_bytes())["entries"]:
             path = entry["path"]
             self.groups["shared" if path == "Report.cs" else path.removesuffix("Controller.cs")].append(entry["review_id"])
@@ -101,32 +119,27 @@ class Replay:
     def owned(self, command, *args):
         return self.run("state", command, "--project-run", self.project, "--claim", self.claim_file, *args)
 
-    def plan(self, name, names, scope, policy="value", parent=None):
+    def plan(self, name, names, scope, policy="value", parent=None, *, modeling=None):
         flags = [] if scope is None else ["--scope-review-ids", scope]
+        if names is None:
+            flags += ["--selection", "policy"]
         draft = self.run("state", "plan-template", "--project-run", self.project, "--policy", policy, *flags)
         if policy == "full":
             legacy = self.run("state", "plan-template", "--project-run", self.project, "--policy", "comprehensive", *flags)
+            assert "modeling" not in legacy
+            legacy["modeling"] = {"status": "required"}
             assert draft == legacy
-        selected = self.ids(names)
-        if policy == "value":
-            draft["deferred_review_ids"] = {review: "Resume with the next source check."
-                                            for review in draft["selected_review_ids"] if review not in selected}
-            draft["selected_review_ids"] = selected
-        assert draft["selected_review_ids"] == selected
+        if modeling is not None:
+            draft["modeling"] = modeling
+        if names is not None:
+            selected = self.ids(names)
+            if policy == "value":
+                draft["deferred_review_ids"] = {review: "Resume with the next source check."
+                                                for review in draft["selected_review_ids"] if review not in selected}
+                draft["selected_review_ids"] = selected
+            assert draft["selected_review_ids"] == selected
         parents = [] if parent is None else ["--expected-plan-id", parent]
         return self.owned("plan", "--input", self.save(name, draft), "--operation-key", name, *parents)["result"]["plan_id"]
-
-    def promote(self, prior_draft, parent, checks):
-        draft = json.loads(prior_draft.read_bytes())
-        for review, check in checks.items():
-            assert check["path"] and check["question"] and check["reason"]
-            draft["deferred_review_ids"].pop(review)
-            draft["selected_review_ids"].append(review)
-        self.save("promotion-evidence", checks)
-        name = "plan-exact-promotions"
-        self.owned("plan", "--input", self.save(name, draft), "--operation-key", name,
-                   "--expected-plan-id", parent)
-        return draft
 
     def batch(self, name, names, *, pending=False, named_case=None):
         by_id = {review: group for group in names for review in self.groups[group]}
@@ -184,7 +197,7 @@ class Replay:
 def replay(scanner, root, base, head, preset, delta):
     fixture = Replay(scanner, root, preset)
     scope = None
-    all_groups = list(PRESETS["Full"])
+    all_groups = list(FIXTURE_GROUPS)
     if delta:
         fixture.prepare_fixture(base, "base")
         fixture.claim("baseline", 0)
@@ -204,8 +217,10 @@ def replay(scanner, root, base, head, preset, delta):
     else:
         fixture.prepare_fixture(base, "base")
 
-    expected = [group for group in PRESETS[preset] if group in all_groups]
-    other = [group for group in expected if group != "shared"]
+    expected = [group for group in all_groups if preset != "Fast" or group != "shared"]
+    first_group = "Ordinary" if preset == "Fast" else "shared"
+    first_ids = fixture.ids([first_group])
+    other = [group for group in expected if group != first_group]
     named_case = None
     if delta:
         excerpt = fixture.run("investigate", "source", head, "--path", "Labels.cs", "--start-line", "1", "--end-line", "1")
@@ -216,42 +231,46 @@ def replay(scanner, root, base, head, preset, delta):
                                   "summary": "The checked file only declares a display label.",
                                   "evidence": [{"path": "Labels.cs", "start_line": 1, "end_line": 1}]}]}
     fixture.claim("review", int(delta))
-    plan = fixture.plan("priority-plan", ["shared"], scope)
-    _, status = fixture.batch("priority", ["shared"], pending=True)
+    plan = fixture.plan("priority-plan", None, scope, policy=PRESETS[preset])
+    status_args = ("state", "status", "--project-run", fixture.project)
+    planned = fixture.run(*status_args)
+    _, status = fixture.batch("priority", [first_group], pending=True)
     shared = fixture.groups["shared"]
-    assert set(status["pending_review_ids"]) == set(shared)
+    assert status["pending_review_ids"] == first_ids
+    checkpoint_status = fixture.run(*status_args)
+    assert checkpoint_status["attempt_status"] == "running"
+    assert checkpoint_status["attempt_id"] == planned["attempt_id"] and status["plan_id"] == plan
+    assert checkpoint_status["sequence"] > planned["sequence"]
+    assert planned["completion"]["missing_or_conflicting_review_ids"] == fixture.ids(expected)
+    assert checkpoint_status["completion"] == status
+    assert status["missing_or_conflicting_review_ids"] == fixture.ids(other)
+    assert not status["review_work_complete"]
     grouped = fixture.run("investigate", "review-inventory-list", "--inventory", fixture.inventory,
                           "--selection", "full", "--group-by", "handoff")
     assert any(set(group["review_ids"]) == set(shared) for group in grouped["groups"])
     # Simulate interruption between batches. A fresh CLI process reads the saved claim and work.
-    checkpoint = fixture.save("resume", {"plan_id": plan, "verify_ids": shared, "deciding_fact": SHARED_CHECK})
+    checkpoint = fixture.save("resume", {"plan_id": plan, "verify_ids": first_ids, "deciding_fact": CHECKS[first_group]})
     resumed_queue = json.loads(checkpoint.read_bytes())
     resumed = fixture.owned("work", "--review-ids", ",".join(resumed_queue["verify_ids"]))["payload"]
     assert resumed["plan_id"] == resumed_queue["plan_id"]
-    assert all(resumed["expected_parents"][review] for review in shared)
-    result, status = fixture.batch("verify-shared", ["shared"], named_case=named_case if not other else None)
+    assert all(resumed["expected_parents"][review] for review in first_ids)
+    result, status = fixture.batch("verify-priority", [first_group])
     assert status["pending_review_ids"] == []
     if preset == "Standard":
-        # A concrete cue at each selected caller qualifies its exact deciding check.
-        # The backlog also has scanner IDs, including an in-scope ID in the delta.
-        actionable = {}
-        for group in other:
+        for group in ("Ordinary", "Deployment"):
             path = group + "Controller.cs"
             excerpt = fixture.run("investigate", "source", head, "--path", path,
-                                  "--start-line", "2", "--end-line", "3")
-            assert f"Update{group}" in excerpt["results"]["text"]
-            for review in fixture.ids([group]):
-                actionable[review] = {"path": path, "question": CHECKS[group],
-                                      "reason": "The selected handler calls the write helper."}
-        draft = fixture.promote(fixture.directory / "priority-plan.json", plan, actionable)
-        assert draft["policy"] == "value" and set(draft["selected_review_ids"]) == set(fixture.ids(expected))
-        assert set(fixture.ids(["Extra"])) <= draft["deferred_review_ids"].keys()
-        rejected = subprocess.run([scanner, "state", "work", "--project-run", fixture.project,
-                                   "--claim", fixture.claim_file, "--review-ids", fixture.ids(["Extra"])[0]],
-                                  env=fixture.env, capture_output=True, text=True, check=False)
-        assert rejected.returncode == 2 and "selected in the current plan" in rejected.stderr, rejected.stderr
+                                  "--start-line", "2", "--end-line", "4")["results"]["text"]
+            assert f"Update{group}" in excerpt and "selectedPreference = id" in excerpt
+        stub = fixture.run("investigate", "source", head, "--path", "ExtraController.cs",
+                           "--start-line", "2", "--end-line", "4")["results"]["text"]
+        assert "UpdateExtra" in stub and "Save(int id) { }" in stub
+        assert fixture.owned("work", "--review-ids", fixture.ids(["Extra"])[0])["payload"]["plan_id"] == plan
     elif preset == "Full":
-        fixture.plan("broader-plan", all_groups, scope, policy="full", parent=plan)
+        fixture.plan("broader-plan", None, scope, policy="full", parent=plan,
+                     modeling={"status": "not_applicable", "reason": "The fixture's explicit checks cover its source effects."})
+        fixture.reject("Account for remaining Full review work", "state", "end", "--project-run", result["project_run"],
+                       "--claim", fixture.claim_file, "--status", "auto", "--operation-key", "review-close")
     if other:
         result, status = fixture.batch("remaining", other, named_case=named_case)
     assert status["missing_or_conflicting_review_ids"] == []
@@ -262,25 +281,38 @@ def replay(scanner, root, base, head, preset, delta):
     outside = status.get("outside_scope_review_ids", [])
     assert outside == (fixture.ids(["Stable", "Backlog"]) if delta else [])
     first, verification = fixture.batches[:2]
-    assert first == verification == {review: SHARED_CHECK for review in shared}
+    assert first == verification == {review: CHECKS[first_group] for review in first_ids}
     checked = {review: question for batch in fixture.batches for review, question in batch.items()}
     assert checked == {review: CHECKS[group] for group in expected for review in fixture.groups[group]}
     close = fixture.close("review-close", result)
     report = fixture.run("report", "--close-receipt", close)
+    closed = fixture.run(*status_args)
+    assert closed["attempt_status"] == json.loads(close.read_bytes())["result"]["status"]
+    assert closed["attempt_id"] == planned["attempt_id"] and closed["sequence"] > checkpoint_status["sequence"]
     if pending:
         response, = (row["response"] for row in report["decision_records"] if row["response"]["review_id"] in pending)
         assert response["checks"] == [DEPLOYMENT_CHECK] and response["investigation"]["blockers"] == [DEPLOYMENT_BLOCKER]
     if delta:
         assert report["source_review_cases"] == [named_case]
+        if preset == "Full":
+            ids = fixture.ids(["Deployment"])
+            verify = fixture.run("state", "claim", "--close-receipt", close, "--verify-review-ids", ",".join(ids),
+                                 "--attempt-id", "verify-delta", "--operation-key", "verify-delta")
+            verify_claim = fixture.save("verify-delta-claim", verify)
+            work = fixture.run("state", "work", "--project-run", fixture.project, "--claim", verify_claim,
+                               "--review-ids", ",".join(ids))["payload"]
+            assert work["review_ids"] == ids and work["scoped_review_ids"] == comparison["affected_review_ids"]
+            assert fixture.status()["outside_scope_review_ids"] == outside and "modeling" not in fixture.status()
+            assert fixture.run("report", "--close-receipt", close) == report
     stop = "missing_prerequisite" if pending else "effort_complete"
-    outcome = {"scope": "delta" if delta else "repository", "preset": preset, "checked": checked, "verified": sorted(shared),
+    outcome = {"scope": "delta" if delta else "repository", "preset": preset, "checked": checked, "verified": first_ids,
                "pending": pending, "unassessed": unassessed, "outside_scope": outside, "stop": stop,
                "named_checks": report.get("source_review_cases", [])}
     fixture.save("outcome", outcome)
     return outcome
 
 
-def walkthrough(scanner, root):
+def walkthrough(scanner, root, *, closed_standard):
     root.mkdir()
     checkout = root / "source"
     checkout.mkdir()
@@ -298,7 +330,7 @@ def walkthrough(scanner, root):
     fixture.prepare(checkout, "initial")
     assert json.loads((fixture.inventory / "inventory.json").read_bytes())["entries"] == []
     fixture.claim("standard-start", 0)
-    fixture.plan("walkthrough-plan", [], None)
+    fixture.plan("walkthrough-plan", [], None, policy="comprehensive")
 
     plan = fixture.run("investigate", "source-review-plan", checkout, "--inventory", fixture.inventory)
     assignment, = plan["assignments"]
@@ -325,14 +357,16 @@ def walkthrough(scanner, root):
                        {"id": "staging-binding", "question": runtime_question, "status": "unresolved",
                         "next_deciding_fact": missing}]}
     batch, _ = fixture.batch("named-checkpoint", [], named_case=case)
-    original = fixture.close("standard-checkpoint", batch)
-    saved_report = fixture.run("report", "--close-receipt", original)
-    assert not saved_report.get("decision_records") and saved_report["source_review_cases"] == [case]
-
-    # Continue the named-only Standard review from its receipt and retain the new fact.
-    fixture.claim_file = fixture.save("standard-resume-claim", fixture.run("state", "claim", "--close-receipt", original,
-                                     "--attempt-id", "standard-resume", "--operation-key", "standard-resume"))
-    assert fixture.owned("work", "--review-ids", "")["payload"]["generation"] == 2
+    standard_attempt = "standard-start"
+    original = None
+    if closed_standard:
+        original = fixture.close("standard-checkpoint", batch)
+        saved_report = fixture.run("report", "--close-receipt", original)
+        assert not saved_report.get("decision_records") and saved_report["source_review_cases"] == [case]
+        standard_attempt = "standard-resume"
+        fixture.claim_file = fixture.save("standard-resume-claim", fixture.run("state", "claim", "--close-receipt", original,
+                                         "--attempt-id", standard_attempt, "--operation-key", standard_attempt))
+        assert fixture.owned("work", "--review-ids", "")["payload"]["generation"] == 2
     excerpt = fixture.run("investigate", "source", checkout, "--path", path, "--start-line", "3", "--end-line", "3")
     assert excerpt["results"]["text"].strip() == branch
     answer = "The false branch returns zero."
@@ -344,18 +378,26 @@ def walkthrough(scanner, root):
                        fixture.save("source-fact", {"key": "summary-gate", "author": "fixture", "origin": "source_observation",
                                     "statement": answer, "scope": {"path": path}, "source_paths": [path], "evidence": [path + ":3"]}))
     batch, _ = fixture.batch("named-resume", [], named_case=case)
-    standard_close = fixture.close("standard-close", batch)
-
-    # Upgrade this same review and preserve a source-only model in the Full receipt.
-    fixture.claim_file = fixture.save("full-claim", fixture.run("state", "claim", "--close-receipt", standard_close, "--policy", "full",
-                                     "--attempt-id", "full-resume", "--operation-key", "full-resume"))
+    full_attempt = standard_attempt
+    if closed_standard:
+        standard_close = fixture.close("standard-close", batch)
+        full_attempt = "full-resume"
+        fixture.claim_file = fixture.save("full-claim", fixture.run("state", "claim", "--close-receipt", standard_close,
+                                         "--attempt-id", full_attempt, "--operation-key", full_attempt))
     work = fixture.owned("work", "--review-ids", "")["payload"]
-    assert work["generation"] == 3 and work["review_ids"] == []
+    assert work["generation"] == (3 if closed_standard else 1) and work["review_ids"] == []
+    plan = fixture.plan("modeled-full-plan", [], None, policy="full", parent=work["plan_id"])
+    owned = ("--project-run", fixture.project, "--claim", fixture.claim_file)
+    fixture.reject("Save the planned model checkpoint", "state", "work", *owned, "--review-ids", "")
+    fixture.reject("Save the final model checkpoint", "state", "end", *owned,
+                   "--status", "auto", "--operation-key", "full-close")
+    assert fixture.status()["modeling"] == {"status": "required"}
+    assert not fixture.status()["overall_review_work_complete"]
     snapshot = fixture.run("memory", "snapshot", "--source-root", checkout, "--inventory", fixture.inventory)
     model = {"schema_version": 1, "repository_key": "fixture:preset-replay", "source_revision": snapshot["source_fingerprint"],
              "model_id": "summary-policy", "revision": "planned", "parent_revision": None,
-             "origin": {"kind": "comprehensive_follow_up", "author": "fixture", "run_id": "full-resume",
-                        "parent_attempt_id": "standard-resume", "plan_id": work["plan_id"], "checkpoint_id": "planned"},
+             "origin": {"kind": "comprehensive_follow_up", "author": "fixture", "run_id": full_attempt,
+                        "parent_attempt_id": standard_attempt, "plan_id": plan, "checkpoint_id": "planned"},
              "scope": {"description": "Summary display", "deployment": None, "coverage_limits": [], "state": "planned", "stop_reason": None},
              "flows": [{"id": "summary-flow", "actor": "Summary viewer", "authority": "Viewing flag", "entry_point": path,
                         "data": ["Total"], "trust_boundary": "Policy to presentation", "protected_effect": "Display the total",
@@ -372,6 +414,10 @@ def walkthrough(scanner, root):
     fixture.owned("model-checkpoint", "--input", fixture.save("planned-model", model), "--operation-key", "planned-model")
     status = fixture.run("state", "status", "--project-run", fixture.project)
     assert status["threat_model"]["pending_check_ids"] == ["summary-gate", "staging-binding"]
+    assert fixture.owned("work", "--review-ids", "")["payload"]["plan_id"] == plan
+    assert fixture.run("memory", "model-work", "--project-run", fixture.project, "--model", "summary-policy")["checks"]
+    fixture.reject("Save the final model checkpoint", "state", "end", *owned,
+                   "--status", "finished", "--operation-key", "full-close")
     model.update(revision="finished", parent_revision="planned")
     model["origin"]["checkpoint_id"] = "finished"
     model["scope"].update(state="finished", stop_reason=missing)
@@ -380,10 +426,13 @@ def walkthrough(scanner, root):
     fixture.owned("model-checkpoint", "--input", fixture.save("finished-model", model), "--operation-key", "finished-model")
     batch, _ = fixture.batch("modeled-walkthrough", [])
     full_close = fixture.close("full-close", batch)
+    completion = fixture.status()
+    assert completion["review_work_complete"] and not completion["verification_complete"]
     full_report = fixture.run("report", "--close-receipt", full_close)
     assert full_report["modeled_review"]["summary"]["satisfied"] == 1
     assert full_report["modeled_review"]["summary"]["deferred"] == 1
-    assert fixture.run("report", "--close-receipt", original) == saved_report
+    if original is not None:
+        assert fixture.run("report", "--close-receipt", original) == saved_report
 
     def applicable_fact():
         items = fixture.run("memory", "knowledge-list", "--source-root", fixture.checkout, "--inventory", fixture.inventory,
@@ -460,7 +509,7 @@ def marker_continuity(scanner, root):
     fixture.claim("marker-review", 0)
     priority = fixture.plan("marker-priority", ["priority"], None)
     record("marker-priority-batch", {priority_id})
-    fixture.plan("marker-full", ["priority", "broader"], None, policy="full", parent=priority)
+    fixture.plan("marker-full", ["priority", "broader"], None, policy="comprehensive", parent=priority)
     admission = record("marker-broader-batch", combined.keys() - {priority_id})
     assert fixture.status()["review_work_complete"]
     close = fixture.close("marker-close", admission)
@@ -494,9 +543,19 @@ def check(scanner, root):
     metadata = (skill / "agents" / "openai.yaml").read_text(encoding="utf-8")
     assert "static Standard review" in metadata and "pinned source and supplied evidence" in metadata
     host = (skill / "references" / "host-review.md").read_text(encoding="utf-8")
-    assert not re.search(r"\bcomprehensive\b", entry + rules + host, re.IGNORECASE)
+    assert "Fast covers the native Value selection" in entry and "Standard covers the native" in entry
     assert "For a Full review, finish the priority work" in host and "state plan-template --policy full" in host
     assert "--all-marker-pages true --memory-mode persistent" in host
+    assert "## Handle interruptions\n" in rules
+    assert f"references/package/docs/{guide.name}#handle-interruptions" in entry
+    assert f"package/docs/{guide.name}#handle-interruptions" in host
+    preparation = host.split("## Prepare a new review\n", 1)[1].split("## Plan checks from the source\n", 1)[0]
+    assert (preparation.index("--policy value --selection policy")
+            < preparation.index("--policy comprehensive --selection policy")
+            < preparation.index("state plan --project-run")
+            < preparation.index("state work --project-run"))
+    broader = host.split("For a Full review, finish the priority work", 1)[1].split("## Record and verify a batch", 1)[0]
+    assert broader.index("threat model checkpoint") < broader.index("request fresh work")
     base, head = root / "base", root / "head"
     source(base)
     shutil.copytree(base, head)
@@ -506,11 +565,12 @@ def check(scanner, root):
     (head / "Labels.cs").write_text('class Labels { public const string Title = "Summary"; }\n', encoding="utf-8")
     for delta in (False, True):
         fast, standard, full = (replay(scanner, root / f"{preset}-{delta}", base, head, preset, delta) for preset in PRESETS)
-        assert fast["checked"].keys() < standard["checked"].keys() < full["checked"].keys()
-        assert fast["verified"] == standard["verified"] == full["verified"]
-        assert fast["stop"] == "effort_complete" and standard["stop"] == full["stop"] == "missing_prerequisite"
+        assert fast["checked"].keys() < standard["checked"].keys() == full["checked"].keys()
+        assert standard["verified"] == full["verified"]
+        assert fast["stop"] == standard["stop"] == full["stop"] == "missing_prerequisite"
         print(json.dumps([fast, standard, full], sort_keys=True))
-    walkthrough(scanner, root / "walkthrough")
+    walkthrough(scanner, root / "walkthrough-open", closed_standard=False)
+    walkthrough(scanner, root / "walkthrough-closed", closed_standard=True)
     marker_continuity(scanner, root)
 
 

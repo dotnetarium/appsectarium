@@ -10,8 +10,8 @@ for all work, including exact-ID bundles, model checks, and audit.
 Use the saved queue, project receipt, and claim when continuing an open
 review. Read `state status --project-run "$PROJECT"`, reconcile it with the
 queue, and get fresh `state work` under the same claim for the next exact
-batch. If a write was interrupted, retry it with its original operation key
-and input before moving on. Keep the claim private.
+batch. Apply [interruption handling](../../../docs/review-effort.md#handle-interruptions)
+before retrying a write. Keep the claim private.
 
 Update the saved queue in place across batches and effort changes. Point it
 to the current plan, generation, and latest receipt. Save each stage's
@@ -20,8 +20,8 @@ that stage when needed.
 
 For a saved close, use the latest applicable receipt. Continue unfinished
 work with `state claim --close-receipt "$CLOSE" --attempt-id "$ATTEMPT"
---operation-key "$CLAIM_KEY"`. When Full is requested on a closed priority
-plan, add `--policy full`. Carry forward applicable decisions by re-admitting
+--operation-key "$CLAIM_KEY"`. When Standard or Full follows a closed Value
+plan, add `--policy comprehensive`. Carry forward applicable decisions by re-admitting
 their exact responses or revalidating them for the new work package. For new
 evidence on admitted decisions, use [targeted verification](#verify-after-close).
 Use the original scope and queue for each of these operations.
@@ -64,27 +64,36 @@ jq '.affected_review_ids' "$RUN/delta.json" > "$RUN/scope.json"
 Use `--scope-review-ids "$RUN/scope.json"` when building the initial and
 broader native plans for a PR or delta. The file is a JSON array and can be
 empty. For a repository-wide run, omit the option. Keep the same scope after
-the first plan. Start with a priority template. Before submitting it, edit
-`selected_review_ids` to contain the exact IDs eligible for the first work
-under the [preset rules](../../../docs/review-effort.md#decide-which-ids-enter-the-plan).
-Keep every other in-scope ID in `deferred_review_ids` with a reason. The
-template's selection supplies ranking hints. The queue supplies the deciding
-check and evidence location for each chosen ID.
+the first plan. Set `POLICY=value` for Fast and use `--policy value --selection policy`.
+Set `POLICY=comprehensive` for Standard or the initial Full plan and use
+`--policy comprehensive --selection policy`. Keep the template's selected
+IDs in the native plan. Fast uses Value priority and focused source checks.
+For Standard and Full, read source for a concrete protected effect before
+ranking the first batch, then use Value priority for the native queue. The
+queue supplies the deciding check and evidence location for each ID. See the
+[preset rules](../../../docs/review-effort.md#decide-which-ids-enter-the-plan).
 
 ```sh
 appsectarium state status --project-run "$PROJECT"
 appsectarium state claim --project-run "$PROJECT" --expected-generation "$GENERATION" \
   --attempt-id "$ATTEMPT" --operation-key "$CLAIM_KEY" > "$CLAIM"
 appsectarium state plan-template --project-run "$PROJECT" \
-  --scope-review-ids "$RUN/scope.json" --selection policy > "$RUN/plan.json"
+  --scope-review-ids "$RUN/scope.json" --policy "$POLICY" --selection policy > "$RUN/plan.json"
 ```
 
-Create the queue and seed it with the inventory and source walkthrough
-before requesting the first work. Save the edited draft and register it.
+Seed the queue with the pinned inventory, applicable saved checks, and the
+source orientation needed for the first batch. Save the active IDs or named
+checks and their first deciding fact. Register the scoped plan and
+request exact work for that batch. Set `IDS` to the comma-separated active
+review IDs, or to an empty string for named checks without native IDs.
+Standard continues its source walkthrough while taking answerable batches
+from this same queue.
 
 ```sh
 appsectarium state plan --project-run "$PROJECT" --claim "$CLAIM" \
   --input "$RUN/plan.json" --operation-key "$PLAN_KEY"
+appsectarium state work --project-run "$PROJECT" --claim "$CLAIM" \
+  --review-ids "$IDS" > "$RUN/first-work.json"
 ```
 
 Generation 0 starts a new stream. Replace a plan with `--expected-plan-id`
@@ -104,25 +113,32 @@ same queue.
 
 ## Add work to the current plan
 
-For Fast or Standard, keep the current plan policy. Record the promotion
-basis in the queue and move only those exact IDs from `deferred_review_ids`
-to `selected_review_ids` in the current draft. Keep earlier selections, the
-original scope and recorded change-pass entries. Register the update with
-the current parent plan ID, then request fresh work for the exact batch.
-Keep all other deferred IDs and their reasons in the same queue. The plan
-can close with those IDs deferred when the preset's work is done.
+For Fast, keep earlier selections when new source evidence justifies adding
+a deferred ID. Record the deciding fact in the queue, register the update
+with the current parent plan ID, and request fresh work for the exact batch.
+Keep the original scope and recorded change-pass entries. For Standard,
+continue through the Comprehensive selection and record the answer for each
+eligible ID. When resuming a Value-based Standard plan, register the scoped
+Comprehensive template as an update using the same claim, current parent plan
+ID and recorded change pass.
 
 For a Full review, finish the priority work, then generate the broader draft
 with `state plan-template --policy full` against the same project and
-original scope. Carry forward the change pass and register the draft with
-the current parent plan ID. Get a fresh work package. Rerank the queue for
-the broader stage. When the walkthrough identifies modeled checks, save the
-scoped flow plan as a [threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review)
-before investigating them. Update that model across
-batches and include dispositions for all modeled checks at the final
-checkpoint. The model can carry checks with zero native IDs. If the project
-uses temporary memory, retain the flow plan and check results in the queue
-and the named cases in the closing admission.
+original scope. Carry forward the change pass. The persistent template requires
+modeling by default. If the walkthrough establishes that modeling is inapplicable,
+set `modeling.status` to `not_applicable` and give the source-backed reason in
+`modeling.reason` before registering the draft. Register it with the current
+parent plan ID and rerank the queue. When modeling is required, save the scoped
+flow plan as a [threat model checkpoint](../../../docs/review-memory.md#checkpoint-a-full-review).
+Then request fresh work for the exact batch and load its modeled checks with
+`memory model-work --project-run "$PROJECT"`. Record the check IDs and basis IDs
+in the queue. Refresh both when the basis changes before admission. Preserve
+the plan's `modeling` field when updating the change pass or broader plan.
+Update the model across batches and give all modeled checks dispositions at
+the final checkpoint. Walk the remaining in-scope trust boundaries and add
+named checks for protected effects with zero native IDs. For
+temporary memory, retain the flow plan and check results in the queue and the
+named cases in the closing admission.
 
 ## Record and verify a batch
 
@@ -148,8 +164,15 @@ To include named checks in the native report, add them to the bundle manifest's
 next deciding facts, and checks with their own IDs, questions, statuses, and
 cited lines. For pending questions
 with new evidence, use [native pending and fact operations](../../../docs/review-cli.md#track-and-record-work)
-when they apply. Use fresh work and exact [supersession parents](#supersede-a-decision)
+when they apply. When a group depends on library behavior, read the pinned
+manifest, lockfile, and available source, existing tests, or supplied evidence
+for that exact dependency version. Queue the deciding fact once and check its
+applicability to each ID. Record the version and specific missing artifact if
+the behavior remains unresolved. Use fresh work and exact [supersession parents](#supersede-a-decision)
 for a changed decision. Save the updated queue after refreshing status.
+If the host blocks a check and permits other work, keep the affected IDs in
+the queue and request fresh `state work` for the next independent, permitted
+IDs. Preserve the original scope and any prior admitted decisions.
 
 ## Retain what the review learned
 
@@ -166,18 +189,23 @@ its queue and receipts beside the project for the next session.
 ## Close the review
 
 For an early report, summarize the queue and native status using the recorded
-batch results. Keep the claim open for remaining work. At a stopping point,
-close the latest admitted project with `state end --status auto` and its
+batch results. Before ending a turn, check both `attempt_status` in `state status`
+and the next eligible work in the queue. Native plan completion
+covers the current selection. Continue in the same turn while the queue has
+answerable work under the preset's remaining allowance. For Full, reconcile the
+pinned IDs, changed paths and named checks with native status and the queue.
+If the host ends the turn while `attempt_status` is `running`, report an open
+checkpoint with the counts, active IDs, and first unfinished check. On an
+authorized resume, reconcile the saved queue and claim against the latest
+committed status before requesting new work. At the preset's stopping point,
+record any pending verification with the exact IDs, missing evidence, and
+first resume check. Close the latest admitted project with `state end --status auto` and its
 matching claim and operation key. Render `report --close-receipt` for that
 frozen admission. A native report binds the admitted batch. Use the native
 status, earlier batch admissions, and queue to report across the entire
 review. Include the final state of the named checks in the closing admission
-or modeled checkpoint so the receipt can reproduce them. Save the close
+or modeled checkpoint so they appear in receipt replay. Save the close
 receipt, memory, and the queue's stop reason and resume check together.
-
-For a host policy interruption, preserve the last committed status and
-receipt, if available. Record the affected IDs in the active queue and
-report the interruption with any completed work.
 
 ## Verify after close
 
