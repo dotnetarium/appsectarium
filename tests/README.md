@@ -38,14 +38,15 @@ With JDK 17 or 21 and Maven 3.9, run the [Java and Kotlin examples](jvm-referenc
 mvn -f tests/jvm-reference/pom.xml clean test
 ```
 
-The examples use only cards, labels and formatters. They check the behavior of the languages and a local Spring context. They never invoke Appsectarium or start a server.
+The examples use only cards, labels and formatters. They include both Java compiler diagnostics and runtime assertions. They check the behavior of the languages and a local Spring context. They never invoke Appsectarium or start a server.
 
 | Test | Behavior |
 | --- | --- |
+| [JavaCompilerTest](jvm-reference/src/test/java/cards/JavaCompilerTest.java) | Compile-time constant versus a runtime initializer in an annotation, including the compiler diagnostic and source line |
 | [JavaValuesTest](jvm-reference/src/test/java/cards/JavaValuesTest.java) | Class and local constants, import precedence, records, copies and overloads |
 | [KotlinValuesTest](jvm-reference/src/test/kotlin/cards/KotlinValuesTest.kt) | Templates, aliases, different branch results, local returns, named arguments, defaults and copies |
 | [JavaWiringTest](jvm-reference/src/test/java/cards/JavaWiringTest.java) | Explicit bean name, profile-dependent availability and ambiguous qualifier |
-| [KotlinWiringTest](jvm-reference/src/test/kotlin/cards/KotlinWiringTest.kt) | A Java annotation constant names a Kotlin bean implementing a Java interface |
+| [KotlinWiringTest](jvm-reference/src/test/kotlin/cards/KotlinWiringTest.kt) | A Java annotation constant names a Kotlin bean implementing a Java interface. A qualifier selects its alias even with a different primary bean |
 
 ## Codex skill activation
 

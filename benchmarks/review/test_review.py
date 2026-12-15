@@ -88,6 +88,14 @@ class TimingTests(Files):
         rows = list(csv.DictReader(io.StringIO(output.getvalue())))
         self.assertEqual([r["status"] for r in rows], ["ok", "recheck"])
 
+    def test_new_spike_in_supplied_repeat_requires_recheck(self):
+        self.check(self.results(1), self.results(1100), 1, "recheck")
+
+    def test_unknown_recheck_workload_is_not_accepted(self):
+        other = ("other", "listing", "4", "", "")
+        with self.assertRaisesRegex(ValueError, "unknown workload"):
+            timing.report(self.results(1100), {other: self.results(10)[self.key]}, io.StringIO())
+
 
 class InventoryTests(Files):
     def page(self, name, entries, index=0, total=0, current=0, previous=0, **extra):
@@ -119,6 +127,19 @@ class InventoryTests(Files):
             with self.assertRaises(ValueError):
                 inventory.compare(before, inventory.read([self.page("other", [], **kwargs)]))
 
+    def test_first_page_cannot_claim_missing_entries(self):
+        with self.assertRaisesRegex(ValueError, "inconsistent marker pages"):
+            inventory.read([self.page("empty", [], total=1, current=1)])
+
+    def test_all_pages_flag_conflicts_with_outstanding_pages(self):
+        first = self.page("first", [{"review_id": "a"}], total=2, current=1)
+        data = json.loads(first.read_text())
+        data["marker_admission"]["all_pages"] = True
+        first.write_text(json.dumps(data))
+        last = self.page("last", [{"review_id": "b"}], index=1, total=2, current=1, previous=1)
+        with self.assertRaisesRegex(ValueError, "inconsistent marker pages"):
+            inventory.read([first, last])
+
     def test_movement_and_field_changes_are_visible(self):
         old = [{"review_id": "a"}, {"review_id": "b", "line": 1}]
         new = [{"review_id": "a", "value_hint": {}}, {"review_id": "b", "line": 2},
@@ -147,6 +168,17 @@ class InventoryTests(Files):
         result = inventory.compare(before, before)
         with self.assertRaises(ValueError):
             inventory.account(result, dict(result, source_fingerprint="different"))
+
+    def test_same_field_different_edit_invalidates_annotations(self):
+        def snapshot(line):
+            return inventory.read([self.page(str(line), [{"review_id": "a", "line": line}])])
+
+        before = snapshot(1)
+        annotated = inventory.compare(before, snapshot(2))
+        result = inventory.compare(before, snapshot(3))
+        self.assertEqual(annotated["changes"], result["changes"])
+        with self.assertRaisesRegex(ValueError, "annotations must match"):
+            inventory.account(result, annotated)
 
 
 if __name__ == "__main__":

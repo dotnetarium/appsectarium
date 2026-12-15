@@ -1,5 +1,6 @@
 """Compare complete saved inventory summaries, without reading project sources or changing reviews."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -30,6 +31,8 @@ def read(paths):
         total = number(marker, "recognized")
         if (number(marker, "page") != page or number(marker, "previously_admitted") != admitted
                 or admitted + current + number(marker, "budget_deferred") != total
+                or current > len(data["entries"])
+                or marker.get("all_pages") and (page or current != total)
                 or page and (not current or current != len(data["entries"]))):
             raise ValueError(f"{file}: inconsistent marker pages")
         admitted += current
@@ -66,6 +69,9 @@ def compare(before, after):
         raise ValueError("source fingerprint or scope differs")
     totals = {name: dict(before=0, after=0, added=0, removed=0) for name in POLICIES}
     changes = []
+    # Two edits to the same field look identical in the summary. Bind the labels to
+    # the actual changes while keeping entry contents out of the report.
+    digest = hashlib.sha256(json.dumps(source, sort_keys=True).encode())
     for rid in sorted(a.keys() | b.keys()):
         old, new = a.get(rid), b.get(rid)
         left, right = policies(old), policies(new)
@@ -76,13 +82,15 @@ def compare(before, after):
             counts["removed"] += name in left and name not in right
         if old == new:
             continue
+        digest.update(json.dumps([old, new], sort_keys=True).encode())
         kind = "added" if old is None else "removed" if new is None else "changed"
         row = dict(review_id=rid, change=kind, before=left, after=right, label=None, seconds=None)
         if kind == "changed":
             row["fields"] = sorted(k for k in old.keys() | new.keys()
                                    if k not in old or k not in new or old[k] != new[k])
         changes.append(row)
-    return dict(source_fingerprint=source[0], coverage_before=old_counts, coverage_after=new_counts,
+    return dict(source_fingerprint=source[0], comparison_sha256=digest.hexdigest(),
+                coverage_before=old_counts, coverage_after=new_counts,
                 policy_counts=totals, changed_review_count=len(changes), changes=changes)
 
 

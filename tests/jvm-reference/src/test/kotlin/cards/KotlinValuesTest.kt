@@ -18,6 +18,15 @@ class KotlinValuesTest {
         assertEquals("card-bold", caption(OtherLabels.STYLE))
     }
 
+    @Test
+    fun bracedTemplatesUseLocalValuesAndRespectEscapedDollarSigns() {
+        val STYLE = "local"
+        assertEquals("card-local!", "card-${STYLE}!")
+        assertEquals("card-plain", "card-${cards.STYLE}")
+        assertEquals("card-" + '$' + "STYLE", "card-\$STYLE")
+        assertEquals("card-local", """card-$STYLE""")
+    }
+
     private data class Card(val title: String, val color: String = "blue") {
         val caption get() = "$color $title"
     }
