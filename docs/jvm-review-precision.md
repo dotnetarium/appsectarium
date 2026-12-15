@@ -1,42 +1,63 @@
-# Java and Kotlin review precision — implementation plan
+# Java and Kotlin language understanding
 
-Based on `main` at `01e0085d`. The [comparison tools](../benchmarks/review/README.md) are available. JVM behavior changes and application benchmarks remain pending.
+**Start with exact strings and declaration identity, then use those facts to explain Spring wiring.** A formatter named by a constant is a useful first example. It exercises string evaluation, scope and registration lookup without requiring an application. The wider backlog covers calls, objects, control flow, project boundaries and framework context.
 
-**Start with one Java Spring MVC project and one question.** How often does a handler name lead to a state-change review when the handler only builds a response? Check existing reviews before adding diagnostics or changing behavior.
+This plan is based on [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef). It describes language semantics. The examples are proposed unit tests. No application scan, inventory, benchmark or new CLI is required.
 
-## 1. Find a recurring source of wasted review time
+## Implementation order
 
-Use a saved Spring MVC inventory if available. Start with Petclinic. Switch to a larger Spring application if it has too few examples. Inspect up to 10 relevant questions across the available pages. Count a review ID once even if both Value and Comprehensive include it.
+Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.
 
-Mark each question **valid**, **wrong premise** or **unresolved**. A real write with adequate controls is valid. A repeated question is duplicate work. Neither counts as a false positive.
+| Order | Work and rationale | First acceptance example | Cost |
+|---|---|---|---|
+| 1 | **Java string constants.** Preserve stable local expressions. Add same-class compile-time string fields to the general literal evaluator. This makes one frequently reused declaration available to more than one caller. | A class declares `static final String STYLE = "plain"`. A local variable also named `STYLE` takes precedence in its scope. An explicit class reference still means the field. A final field initialized from the environment has no known text. | Small |
+| 2 | **Kotlin strings and templates.** Give concatenation and simple interpolation the same exact-value and fragment behavior. Reuse existing constant lookup. | With `const val STYLE = "plain"`, both `"card-" + STYLE` and `"card-$STYLE"` yield `card-plain`. An unknown suffix leaves only the prefix known. | Small |
+| 3 | **Fixed choices and control flow.** Distinguish one exact result from several possible literal results. Account for the point where a value is read. | Two branches returning `"blue"` agree. Red versus blue has no single value. A copy of a name made before reassignment retains its earlier value. A return inside a lambda does not end its caller. | Medium |
+| 4 | **Declaration identity across files.** Resolve package, imports, aliases, visibility and module ownership before extending constants or registrations across files. | Two packages declare `Labels`. A Java explicit import and Kotlin import alias each select their own declaration. Two unresolved module candidates remain ambiguous. | Medium |
+| 5 | **Spring constructor injection.** Start with Java and repeat on Kotlin. Explain the distinction between a compatible class, a declared bean and the runtime instance. | Two formatters implement the same interface. A literal qualifier points to one compatible source declaration. Duplicate names, an unknown condition or a missing declaration leave the runtime choice open. | Medium |
+| 6 | **Call signatures and defaults.** Prioritize Kotlin named arguments and Java overloads of equal arity. Treat generic substitution as a later increment. | Reordering Kotlin arguments preserves which parameter supplies the title. An omitted argument uses its declared default. Java string and integer overloads remain distinct. | Medium |
+| 7 | **Simple helper results.** Cover direct string returns and immutable local copies before considering chains. Reuse Kotlin's existing top-level function summaries. | Calling the same label helper with `"A"` and `"B"` produces independent results. A recursive or overridable helper with no unique body stays unresolved. | Medium |
+| 8 | **Object members and copies.** Compare Java records, trivial getters and Kotlin data classes. Distinguish a stored field from a computed property. | A copied card with a new title retains its original color. An unrelated object's title and a custom getter are independent. | Medium |
+| 9 | **Mixed JVM declarations.** Verify Java and Kotlin references to the same declared interface before widening inheritance support. | A Kotlin class implements a Java formatter interface. The same short name in another package does not change its identity. | Larger |
+| 10 | **Explanations and incremental consistency.** Carry a declaration location or a short reason for uncertainty with each feature. Reuse existing reporting surfaces. | Opening the same example as a selected file or as a project gives the same answer when the same declarations are available. Missing supporting files yield an explicit unknown. | Small per change |
 
-Record the reason and roughly how long the unnecessary reviews took. If the same mistake recurs, pick the smallest change that addresses it. If it occurs only once, check another project before investing. Skip a separate explanation feature unless the existing review material makes the reason hard to determine.
+### First end-to-end example
 
-## 2. Make one change at a time
+Use two small files per language. A labels file defines a compile-time style name and a second file declares two formatter beans plus a constructor that requests one of them. Verify the style text, the constant declaration and the matching bean declaration as three separate assertions. Repeat with a shadowed name, two declarations sharing the same qualifier and a profile-controlled bean. A correct answer can have exact text and unresolved wiring at the same time.
 
-| Order | Scope | What to check |
+### Keep three questions separate
+
+- **Is there one text value?** A fixed prefix, a final reference and a choice between literals each convey less information than one exact string. The existing [LiteralFact](../Appsectarium.Core/Scanning/LiteralFact.cs#L21) supports known, partial and unknown results. Do not invent a single value for multiple choices.
+- **Which declaration does the name mean?** A successful type lookup alone says nothing about which bean is active. Record the declaring file and position when known.
+- **What is knowable from source?** A declaration guarded by a runtime profile remains conditional. A project index cannot establish the deployed configuration.
+
+## What the implementation already does
+
+The comparison covers the [C# implementation and templates](../Appsectarium.Core/Languages/Dotnet), [Java](../Appsectarium.Core/Languages/Java) and [Kotlin](../Appsectarium.Core/Languages/Kotlin). The entries below distinguish general language support from behavior available only in a particular subsystem.
+
+| Area | C# reference | JVM starting point and decision |
 |---|---|---|
-| 1 | Java Spring MVC | Compare a response-only handler, a real Spring Data write and a call whose behavior is unknown. Keep the last two questions open. |
-| 2 | Kotlin Spring on Komga | Check whether temporary response changes cause repeated unnecessary reviews. Preserve questions about shared state and service writes. |
-| 3 | Kotlin Ktor on Ktor samples or KotlinConf | Check the same premise independently. Skip implementation if the issue does not recur. |
+| Values | [C# literals](../Appsectarium.Core/Languages/Dotnet/CsharpLiterals.cs#L78) retain references, concatenate strings and render simple interpolations. | [Java Literal](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L107) already handles stable locals and partial concatenations. It excludes fields. [Kotlin FixedText and Literal](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) answer different questions. Preserve [companion constant lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L141). |
+| Branches and writes | [C# flow](../Appsectarium.Core/Languages/Dotnet/CsharpFlow.cs) recognizes terminating branches. [Reference handling](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffReferences.cs) distinguishes a copy from a later change. | [Java](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L92) recognizes constant conditions including loops and ternaries. [Kotlin](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L135) recognizes return and throw siblings. Keep these strengths. C# ref and out syntax has no direct port. |
+| Projects and imports | [Project boundaries](../Appsectarium.Core/Languages/Dotnet/DotnetProjects.cs) and [declaration scopes](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffBindings.cs#L11) keep same-named types separate. | [JavaProject](../Appsectarium.Core/Languages/Java/JavaProject.cs) already indexes qualified types. [Kotlin JVM inheritance](../Appsectarium.Core/Languages/Kotlin/KotlinJvmInheritance.cs) already reads selected Java declarations. Defer full Maven or Gradle evaluation. |
+| Dependency injection | [C# registrations](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffRegistrations.cs) distinguish explicit registration from a class implementing a contract. | [Java project lookup](../Appsectarium.Core/Languages/Java/JavaProject.cs#L40) checks uniqueness. [Kotlin WebClient](../Appsectarium.Core/Languages/Kotlin/KotlinWebClient.cs#L97) already matches a qualified constructor parameter to a source bean in a narrow context. Start with explicitly named beans. Leave primary selection, component scanning, profiles, auto-configuration and proxies for separate decisions. |
+| Arguments and helper results | [C# call tests](../tests/Appsectarium.Tests/Languages/Dotnet/CsharpHandoffTests.cs) cover named, optional and generic signatures. | [Kotlin functions](../Appsectarium.Core/Languages/Kotlin/KotlinFunctions.cs#L41) already summarize selected imported helpers. [Review calls](../Appsectarium.Core/Languages/Kotlin/KotlinReviewProject.cs#L205) handle some omitted defaults but reject named calls. Java's method lookup uses name and arity in the project linker. |
+| Models and persistence | C# indexes model metadata [across files](../Appsectarium.Core/Languages/Dotnet/CsharpScanner.cs#L105). | [Java accessors](../Appsectarium.Core/Languages/Java/JavaModelAccessors.cs), [Java stored values](../Appsectarium.Core/Languages/Java/JavaStoredValues.cs) and [Kotlin storage adapters](../Appsectarium.Core/Languages/Kotlin/KotlinStorageAdapters.cs) have JVM-specific support. Preserve it. A common property name alone does not establish object identity. |
+| Review and reporting | [C# grouping](cross-file-coverage.md#grouping-converging-calls) can present several sites together while preserving individual IDs. | Keep explanations separate from review decisions. Defer grouping changes until there is a concrete duplicate-reading problem. |
 
-Use Fineract for JAX-RS if shared Java code changes. Defer broader flow tracking and new framework support until the review data justifies them.
+## Framework and feature boundaries
 
-The [C# audit](dotnet-parity-audit.md#coverage-and-review-comparison) illustrates how to remove a redundant question while preserving raw evidence. The [Java audit](java-parity-audit.md#api-ownership-follow-up) and [Kotlin audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) document existing behavior. Their historical counts measure review volume. False positives require individual assessment.
+| Existing area | Decision |
+|---|---|
+| ASP.NET controllers, Minimal APIs, RPC and legacy web | Use Spring MVC for the first Java and Kotlin examples. Keep JAX-RS and Ktor as distinct registration models. Retain [Ktor module and route support](../Appsectarium.Core/Languages/Kotlin/KotlinKtorMounts.cs). No WCF or Web Forms port. |
+| EF, database APIs and model metadata | Keep Spring Data and JVM persistence semantics. Existing Java and Kotlin support merits regression coverage. A new ORM abstraction is outside the first changes. |
+| Razor, Blazor, Web Forms and response rendering | The [template pass](../Appsectarium.Core/Languages/Dotnet/Templates) is separate from ordinary C# analysis. JSP and Thymeleaf API recognition does not imply a full template parser. Defer template engines. |
+| Files, uploads, archives, process APIs, HTTP, redirects, logging and response output | These are API families with different platform contracts. Keep the existing adapters separate from general string and declaration semantics. |
+| Serialization, XML, directory services, identity, authorization, cookies, crypto and signing | Platform-specific behavior requires its own specification. No automatic mapping from .NET rules to JVM libraries. |
+| Broad multi-call traversal, generated code and runtime frameworks | Defer until a concrete language example needs these features. No universal hop target, build execution or framework startup. |
 
-## 3. Check correctness and runtime together
+## Definition of done
 
-For each change, use one representative project per affected framework. Save the inventories from the timed runs so they also serve as the correctness check.
+For each change, add small source-only tests alongside the [Java](../tests/Appsectarium.Tests/Languages/Java) or [Kotlin](../tests/Appsectarium.Tests/Languages/Kotlin) suites. Cover a known result, a same-name alternative and an unresolved case. Assert the exact result and source location when available. Use ordinary labels, colors, cards and formatters. No vulnerable application is needed.
 
-- **Compare outcomes.** Compare all review IDs across all pages of each policy separately. Inspect every added, removed or materially changed question once. Keep valid and unresolved questions, unrelated decisions and raw evidence intact. Check file coverage and parse failures. Run the affected regression tests.
-- **Time the affected workflow.** For review changes, time fresh inventory creation through the completed review listing. Record the inventory completion time during the same run. Time standalone scanning separately when scan code changes. At release, include standalone scanning and both policy workflows.
-- **Use three pairs.** A is the last accepted build and B is the proposed build. Use the same project revision, quiet host, Release Native AOT settings, four workers and output options. Warm each build once. Alternate A/B, B/A, A/B with fresh processes and empty output directories. Retain raw times. Repeat incomplete pairs after resolving failures.
-- **Recheck every slowdown over one second.** For each project and timed step, compare B minus A before rounding. If any pair exceeds 1,000 ms, inspect the implementation and host load, then repeat three pairs for that case only. Keep the original spike in the report even if the median looks fine. If it recurs, optimize or reduce scope and retest before shipping. If it clears, record the isolated spike and any known cause.
-
-## 4. Ship or defer
-
-At release, compare the combined changes with the original baseline on the affected projects and one additional application where possible. Apply the same one-second rule to catch cumulative cost. Reuse previous results when the builds, inputs and workflow are identical.
-
-Ship a reduction only if it saves review time, loses no valid or unresolved questions in the comparison and passes the runtime check. If the benefit is unclear, defer it.
-
-Record one line per project and workflow with before/after median time, worst paired slowdown, recheck outcome, confirmed unnecessary questions removed, estimated review minutes saved and decision. Keep the raw timings alongside it.
+The one-second rule still applies if a run is observed to slow down by more than one second. Recheck that case and simplify or narrow the change if it repeats. The [timing tools](../benchmarks/review/README.md) remain optional.
