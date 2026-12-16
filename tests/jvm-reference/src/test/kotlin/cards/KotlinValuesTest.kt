@@ -27,6 +27,13 @@ class KotlinValuesTest {
         assertEquals("card-local", """card-$STYLE""")
     }
 
+    @Test
+    fun ordinaryAndRawStringsTreatBackslashesDifferently() {
+        assertEquals("★\n\\n-plain", "\u2605\n\\n-$STYLE")
+        assertEquals("\\n-plain", """\n-$STYLE""")
+        assertEquals("\\plain", """\$STYLE""")
+    }
+
     private data class Card(val title: String, val color: String = "blue") {
         val caption get() = "$color $title"
     }

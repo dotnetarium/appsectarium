@@ -45,13 +45,13 @@ The scanner also follows an entity returned by an inherited helper into a typed 
 
 ## Kotlin status and remaining work
 
-**Start with exact string values in one Kotlin file.** This is row 2 of the [implementation order](#implementation-order). It can proceed independently of the Java field evaluator. The [Kotlin port audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) records earlier framework and project comparisons. The remaining work here concerns language behavior shared across those features.
+**Kotlin string expressions in one file are implemented (row 2).** Next, check branch results and writes in row 3. The [Kotlin port audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) records earlier framework and project comparisons.
 
-### First change for Kotlin string expressions
+### Implemented Kotlin string expressions
 
-Today `Literal` can recover plain string literals, selected immutable locals and visible constants, including a unique companion constant. `FixedText` can recognize some concatenations and literal alternatives even when `Literal` cannot supply a single resulting string. The first change should give concatenation and simple templates the same value and fragment semantics. [Value evaluation](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) · [Constant lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L141) · [Literal facts](../Appsectarium.Core/Scanning/LiteralFact.cs#L21)
+[Literal](../Appsectarium.Core/Languages/Kotlin/KotlinLiterals.cs) evaluates concatenation and simple templates using [visible constants and stable locals](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L141). It records referenced names and the source positions of resolved string declarations, including a unique companion constant. A missing substitution leaves any known [fragments](../Appsectarium.Core/Scanning/LiteralFact.cs#L21) available. [FixedText](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) can also recognize literal alternatives without choosing one value.
 
-Use `const val STYLE = "plain"` and a function parameter `suffix: String` in the first Appsectarium tests. Run each example in its own scope.
+The [source tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinLiteralTests.cs) use `const val STYLE = "plain"` and a function parameter `suffix: String`.
 
 | Kotlin expression | Expected result |
 |---|---|
@@ -59,6 +59,8 @@ Use `const val STYLE = "plain"` and a function parameter `suffix: String` in the
 | `"card-${STYLE}!"` after a local `val STYLE = "local"` | Yield `card-local!` and identify the local declaration. |
 | `"card-\$STYLE"` and `"""card-$STYLE"""` | The escaped dollar produces literal `card-$STYLE`. The raw string still interpolates to `card-plain`. |
 | `"card-" + suffix` and `"card-$suffix"` | Preserve the known prefix `card-` and the unresolved reference. Leave the complete text unknown. |
+
+Evaluation is bounded by nesting depth, expression visits and the size of expanded literals. Numeric arithmetic, arbitrary calls and cross-file constants remain unresolved. In a raw string such as `"""\$STYLE"""`, Kotlin keeps the backslash and interpolates the name. When the parser reports both as plain content, the evaluator leaves the value unknown. The [compiler test](../tests/jvm-reference/src/test/kotlin/cards/KotlinValuesTest.kt) records the runtime result.
 
 ### Subsequent Kotlin changes
 
@@ -87,12 +89,12 @@ For a project regression check, reuse the pinned [Spring Petclinic Kotlin](kotli
 
 ## Implementation order
 
-Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.
+Rows 1 and 2 are independent. Kotlin row 2 is complete. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.
 
 | Order | Work and rationale | First acceptance example | Cost |
 |---|---|---|---|
 | 1 | **Java string constants.** Preserve stable local expressions. Add same-class compile-time string fields to the general literal evaluator. This makes one frequently reused declaration available to more than one caller. | A class declares `static final String STYLE = "plain"`. A local variable also named `STYLE` takes precedence in its scope. An explicit class reference still means the field. A final field initialized from the environment has no known text. | Small |
-| 2 | **Kotlin strings and templates.** Give concatenation and simple interpolation the same exact-value and fragment behavior. Reuse existing constant lookup. | With `const val STYLE = "plain"`, both `"card-" + STYLE` and `"card-$STYLE"` yield `card-plain`. An unknown suffix leaves only the prefix known. | Small |
+| 2 | **Kotlin strings and templates (implemented).** Concatenation and simple interpolation share exact values, fragments and declaration lookup. | With `const val STYLE = "plain"`, both `"card-" + STYLE` and `"card-$STYLE"` yield `card-plain`. An unknown suffix leaves only the prefix known. | Small |
 | 3 | **Fixed choices and control flow.** Distinguish one exact result from several possible literal results. Account for the point where a value is read. | Two branches returning `"blue"` agree. Red versus blue has no single value. A copy of a name made before reassignment retains its earlier value. A return inside a lambda does not end its caller. | Medium |
 | 4 | **Declaration identity across files.** Resolve package, imports, aliases, visibility and module ownership before extending constants or registrations across files. | Two packages declare `Labels`. A Java explicit import and Kotlin import alias each select their own declaration. Two unresolved module candidates remain ambiguous. | Medium |
 | 5 | **Spring constructor injection.** Start with Java and repeat on Kotlin. Explain the distinction between a compatible class, a declared bean and the runtime instance. | Two formatters implement the same interface. A literal qualifier points to one compatible source declaration. Duplicate names, an unknown condition or a missing declaration leave the runtime choice open. | Medium |
@@ -118,7 +120,7 @@ The comparison covers the [C# implementation and templates](../Appsectarium.Core
 
 | Area | C# reference | JVM starting point and decision |
 |---|---|---|
-| Values | [C# literals](../Appsectarium.Core/Languages/Dotnet/CsharpLiterals.cs#L78) retain references, concatenate strings and render simple interpolations. | [Java Literal](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L107) already handles stable locals and partial concatenations. It excludes fields. [Kotlin FixedText and Literal](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) answer different questions. Preserve [companion constant lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L141). |
+| Values | [C# literals](../Appsectarium.Core/Languages/Dotnet/CsharpLiterals.cs#L78) retain references, concatenate strings and render simple interpolations. | [Java Literal](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L107) already handles stable locals and partial concatenations. It excludes fields. Kotlin [Literal](../Appsectarium.Core/Languages/Kotlin/KotlinLiterals.cs) resolves strings and retains fragments. [FixedText](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) also checks literal alternatives. |
 | Branches and writes | [C# flow](../Appsectarium.Core/Languages/Dotnet/CsharpFlow.cs) recognizes terminating branches. [Reference handling](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffReferences.cs) distinguishes a copy from a later change. | [Java](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L92) recognizes constant conditions including loops and ternaries. [Kotlin](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L135) recognizes return and throw siblings. Keep these strengths. C# ref and out syntax has no direct port. |
 | Projects and imports | [Project boundaries](../Appsectarium.Core/Languages/Dotnet/DotnetProjects.cs) and [declaration scopes](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffBindings.cs#L11) keep same-named types separate. | [JavaProject](../Appsectarium.Core/Languages/Java/JavaProject.cs) already indexes qualified types. [Kotlin JVM inheritance](../Appsectarium.Core/Languages/Kotlin/KotlinJvmInheritance.cs) already reads selected Java declarations. Defer full Maven or Gradle evaluation. |
 | Dependency injection | [C# registrations](../Appsectarium.Core/Languages/Dotnet/CsharpHandoffRegistrations.cs) distinguish explicit registration from a class implementing a contract. | [Java project lookup](../Appsectarium.Core/Languages/Java/JavaProject.cs#L22) checks qualified type uniqueness. [Kotlin WebClient](../Appsectarium.Core/Languages/Kotlin/KotlinWebClient.cs#L101) already matches a qualified constructor parameter to a source bean in a narrow context. Start with explicitly named beans. Leave primary selection, component scanning, profiles, auto-configuration and proxies for separate decisions. |

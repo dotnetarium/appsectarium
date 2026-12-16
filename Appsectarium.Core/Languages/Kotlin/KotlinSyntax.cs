@@ -138,18 +138,25 @@ internal sealed partial class KotlinDocument
         return best;
     }
 
-    private int ConstantValue(int n)
+    private int ConstantValue(int n) => LiteralBinding(n, includeLocals: false)?.Value ?? -1;
+
+    private Binding? LiteralBinding(int n, bool includeLocals)
     {
         if (Kind(n) is not ("simple_identifier" or "interpolated_identifier") ||
-            !bindings.TryGetValue(Text(n), out var candidates)) return -1;
+            !bindings.TryGetValue(Text(n), out var candidates)) return null;
         if (Lookup(n) is {} binding)
-            return binding.Value >= 0 && !binding.Mutable && ConstantDeclaration(binding.Declaration) ? binding.Value : -1;
+        {
+            if (binding.Value < 0 || binding.Mutable) return null;
+            if (ConstantDeclaration(binding.Declaration)) return binding;
+            return includeLocals && !binding.Member && Callable(binding.Declaration) == Callable(n) &&
+                !Changed(binding, n) ? binding : null;
+        }
         int owner = tree.Ancestors(n).FirstOrDefault(IsClass, -1);
-        if (owner < 0) return -1;
+        if (owner < 0) return null;
         var companions = candidates.Where(b => b.Value >= 0 && !b.Mutable && ConstantDeclaration(b.Declaration) &&
             tree.Ancestors(b.Declaration).FirstOrDefault(a => Kind(a) == "companion_object", -1) is >= 0 and var companion &&
             tree.Ancestors(companion).FirstOrDefault(IsClass, -1) == owner).ToArray();
-        return companions.Length == 1 ? companions[0].Value : -1;
+        return companions.Length == 1 ? companions[0] : null;
     }
 
     private bool ConstantDeclaration(int declaration) => Kind(declaration) == "property_declaration" &&

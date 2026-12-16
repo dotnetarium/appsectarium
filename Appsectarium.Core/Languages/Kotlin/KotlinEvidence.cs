@@ -60,8 +60,8 @@ internal sealed partial class KotlinDocument
     {
         var tags = rule.Tags.ToList();
         var captures = operands.ToDictionary(o => o.Key, o => Capture(o.Value), StringComparer.Ordinal);
-        var literals = operands.ToDictionary(k => k.Key, k => Literal(k.Value), StringComparer.Ordinal);
         List<OperandFact> facts = [];
+        var literals = operands.ToDictionary(k => k.Key, k => Literal(k.Value, role: k.Key, facts: facts), StringComparer.Ordinal);
         if (operationFact != null) facts.Add(operationFact);
         if (inheritedMethods.Remove(node, out var lineage))
             foreach (var declaration in lineage)
@@ -163,25 +163,5 @@ internal sealed partial class KotlinDocument
             return Named(n).All(c => Literal(c, depth + 1).State == "known");
         return Kind(n) == "if_expression" && FixedText(Child(tree.Field(n, "consequence"), "string_literal"), depth + 1) &&
             FixedText(Child(tree.Field(n, "alternative"), "string_literal"), depth + 1);
-    }
-
-    private LiteralFact Literal(int n, int depth = 0)
-    {
-        if (n < 0 || depth >= 8) return new("unknown");
-        if (Kind(n) == "boolean_literal") return new("known", new BooleanLiteral(Text(n) == "true"));
-        if (Kind(n) is "integer_literal" or "real_literal") return new("known", new NumberLiteral(Text(n).Replace("_", "", StringComparison.Ordinal)));
-        if (Kind(n) == "null_literal") return new("known", new NullLiteral());
-        if (Kind(n) == "string_literal" && !Named(n).Any(child => Kind(child) is "interpolated_identifier" or "interpolated_expression"))
-        {
-            string text = Text(n);
-            int quote = text.StartsWith("\"\"\"", StringComparison.Ordinal) ? 3 : 1;
-            if (text.Length >= 2 * quote && (quote == 3 || !text.Contains('\\')))
-                return new("known", new StringLiteral(text[quote..^quote]));
-        }
-        if (ConstantValue(n) is >= 0 and var constant) return Literal(constant, depth + 1);
-        if (Kind(n) == "parenthesized_expression") return Literal(Named(n).FirstOrDefault(-1), depth + 1);
-        if (Lookup(n) is { Mutable: false, Member: false, Value: >= 0 } b &&
-            Callable(b.Declaration) == Callable(n) && !Changed(b, n)) return Literal(b.Value, depth + 1);
-        return new("unknown");
     }
 }
