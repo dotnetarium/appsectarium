@@ -43,7 +43,7 @@ internal sealed partial class JavaDocument
             tree.Ancestors(use).LastOrDefault(n => TypeDeclaration(Kind(n)), -1) !=
             tree.Ancestors(owner).Prepend(owner).LastOrDefault(n => TypeDeclaration(Kind(n)), -1))) return false;
         if (target.RepositoryQueryText(target.Field(field, "value"), forProof: true) is not {} value) return false;
-        (analysis.Constants ??= []).Add(new("query", "semantic_definition", target.Location(field), value, []));
+        (analysis.Definitions ??= []).Add(new("query", "semantic_definition", target.Location(field), value, []));
         return true;
     }
 
@@ -74,14 +74,18 @@ internal sealed partial class JavaDocument
         if (fields is not [int field] || !Valid(field) || writes.ContainsKey(Field(field, "name"))) return -1;
         int declaration = tree[field].Parent;
         if (Kind(declaration) != "constant_declaration" && (!HasModifier(declaration, "static") || !HasModifier(declaration, "final"))) return -1;
+        return SqlStringType(declaration, context, ref budget) ? field : -1;
+    }
+
+    private bool SqlStringType(int declaration, JavaProject context, ref int budget)
+    {
         string type = FieldText(declaration, "type");
-        if (!TypeMatches(type, "java.lang.String", declaration, context.TypeNames)) return -1;
-        if (type == "String")
-        {
-            if (staticImports.Any(import => ShortName(import) == type)) return -1;
-            for (int enclosing = owner; enclosing >= 0; enclosing = SqlOwner(enclosing))
-                if (SqlTypeParameter(enclosing, type) || !SqlInheritedNameIsUnshadowed(enclosing, type, context, 16, ref budget)) return -1;
-        }
-        return field;
+        if (type == "java.lang.String") return true;
+        if (type != "String" || !TypeMatches(type, "java.lang.String", declaration, context.TypeNames) ||
+            staticImports.Any(import => ShortName(import) == type) ||
+            tree.Ancestors(declaration).Any(n => SqlTypeParameter(n, type))) return false;
+        for (int enclosing = SqlOwner(declaration); enclosing >= 0; enclosing = SqlOwner(enclosing))
+            if (!SqlInheritedNameIsUnshadowed(enclosing, type, context, 16, ref budget)) return false;
+        return true;
     }
 }

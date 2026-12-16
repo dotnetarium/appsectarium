@@ -6,6 +6,82 @@ namespace Appsectarium.Java.Tests;
 public sealed class JavaFixedSqlTests
 {
     [Fact]
+    public void LocalSqlWritesRequireFixedValuesAndBoundedAppends()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Catalog.java", """
+            import java.sql.Statement;
+            class Catalog {
+                private static final class Sections {
+                    static final String FICTION = "fiction_books";
+                    static final String TRAVEL = "travel_books";
+                }
+                void selected(Statement db, String section) throws Exception {
+                    String table = null;
+                    switch (section) {
+                        case "fiction": table = Sections.FICTION; break;
+                        case "travel": table = Sections.TRAVEL; break;
+                        default: throw new IllegalArgumentException(section);
+                    }
+                    db.executeQuery("select title from " + table);
+                }
+                void appended(Statement db, boolean sorted) throws Exception {
+                    String query = "select title from fiction_books";
+                    if (sorted) query += " order by title";
+                    db.executeQuery(query);
+                }
+                void runtimeWrite(Statement db, boolean selected, String table) throws Exception {
+                    String name = Sections.FICTION;
+                    if (selected) name = table;
+                    db.executeQuery("select title from " + name);
+                }
+                void parenthesizedWrite(Statement db, boolean selected, String table) throws Exception {
+                    String name = Sections.FICTION;
+                    if (selected) (name) = table;
+                    db.executeQuery("select title from " + name);
+                }
+                void repeatedAppend(Statement db, int repetitions) throws Exception {
+                    String query = "select title from fiction_books";
+                    while (repetitions-- > 0) query += " union select title from travel_books";
+                    db.executeQuery(query);
+                }
+                void forInitializer(Statement db, int repetitions) throws Exception {
+                    for (String query = "select title from fiction_books"; repetitions-- > 0;) {
+                        query += " union select title from travel_books";
+                        db.executeQuery(query);
+                    }
+                }
+                void runtimeInitializer(Statement db, String table, boolean selected) throws Exception {
+                    String name = table;
+                    if (selected) name = Sections.FICTION;
+                    db.executeQuery("select title from " + name);
+                }
+            }
+            """);
+
+        var queries = source.Evidence().Evidence.OfType<JavaEvidence>().Where(item => item.RuleId == "java-database-query").ToArray();
+        Assert.Equal(7, queries.Length);
+        var proved = queries.Where(item => item.Context.OperandFacts?.Any(fact =>
+            fact.RemainingChecks.SequenceEqual([JavaDocument.FixedSqlTextProof])) == true).ToArray();
+        Assert.Equal(["selected", "appended"], proved.Select(item => item.EnclosingSymbol));
+        Assert.Equal(["fiction_books", "travel_books", "null", "table = Sections.FICTION", "table = Sections.TRAVEL"],
+            proved[0].Context.OperandFacts!.Where(fact => fact.Kind == "semantic_definition").Select(fact => fact.Value));
+        Assert.Contains(proved[1].Context.OperandFacts!, fact => fact.Kind == "semantic_definition" &&
+            fact.Value == "query += \" order by title\"" && fact.Location.Path == "Catalog.java");
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))["entries"]!.AsArray();
+        Assert.Equal(["forInitializer", "parenthesizedWrite", "repeatedAppend", "runtimeInitializer", "runtimeWrite"],
+            reviews.Select(item => (string)item!["symbol"]!).Order(StringComparer.Ordinal));
+        var audit = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(proved.Select(item => item.Id).Order(StringComparer.Ordinal),
+            audit.Select(row => (string)row!["evidence_id"]!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void FixedQueriesResolveOnlyOwnedStaticStringDeclarations()
     {
         using var source = new TestRepository();

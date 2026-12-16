@@ -16,6 +16,10 @@ The Java SQL evaluator checks source-visible base types for member declarations 
 
 The Java SQL evaluator follows simple type-qualified references and explicit static imports to source-visible static final string declarations. It checks for shadowing and resolves literal and concatenated initializers. The proof records the declaring source location and exact string value. Missing or ambiguous types, receiver values, and runtime initializers keep the query review open. [Constant resolver](../Appsectarium.Core/Languages/Java/JavaSqlConstants.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaFixedSqlTests.cs)
 
+## Implemented fixed SQL choices through local assignments
+
+An initialized local Java string can contribute to the fixed SQL proof when its initializer and every replacement value are fixed. Appends qualify when the appended text is fixed and the append cannot repeat during the local variable's lifetime. The proof keeps the initializer, writes, and source constant declarations in evidence. Runtime values and potentially repeated appends keep the review open. [Fixed SQL evaluator](../Appsectarium.Core/Languages/Java/JavaFixedSql.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaFixedSqlTests.cs)
+
 ## Implementation order
 
 Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.

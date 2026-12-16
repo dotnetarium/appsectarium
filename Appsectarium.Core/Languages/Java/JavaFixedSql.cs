@@ -10,8 +10,8 @@ internal sealed partial class JavaDocument
     private sealed class FixedSqlAnalysis
     {
         internal int Budget = 768;
-        internal List<OperandFact>? Constants;
-        internal int ConstantCount => Constants?.Count ?? 0;
+        internal List<OperandFact>? Definitions;
+        internal int DefinitionCount => Definitions?.Count ?? 0;
     }
 
     private void RecordSqlShadow(int declaration, int name)
@@ -22,11 +22,11 @@ internal sealed partial class JavaDocument
     private bool SqlNameCanBeShadowed(int use) => Kind(use) == "identifier" &&
         sqlShadowNames?.Contains((Method(use), Text(use))) == true;
 
-    private bool FixedSqlText(int expression, out List<OperandFact>? constants)
+    private bool FixedSqlText(int expression, out List<OperandFact>? definitions)
     {
         var analysis = new FixedSqlAnalysis();
         bool fixedText = FixedSqlText(expression, 64, analysis);
-        constants = analysis.Constants;
+        definitions = analysis.Definitions;
         return fixedText;
     }
 
@@ -47,13 +47,14 @@ internal sealed partial class JavaDocument
             case "ternary_expression":
                 return FixedSqlText(Field(n, "consequence"), depth, analysis) && FixedSqlText(Field(n, "alternative"), depth, analysis);
             case "identifier" or "field_access":
-                return SqlBinding(n) is {} binding ? FixedSqlText(SqlInitializer(binding), depth, analysis) : FixedSqlConstant(n, analysis);
+                return SqlBinding(n) is {} binding ? FixedSqlText(SqlInitializer(binding), depth, analysis) :
+                    FixedSqlLocal(n, depth, analysis) || FixedSqlConstant(n, analysis);
             case "method_invocation" when Args(n).Length == 0:
                 if (Operation(n) == "toString")
                 {
-                    int checkpoint = analysis.ConstantCount;
+                    int checkpoint = analysis.DefinitionCount;
                     if (FixedSqlBuilder(Receiver(n), depth, analysis)) return true;
-                    analysis.Constants?.RemoveRange(checkpoint, analysis.ConstantCount - checkpoint);
+                    analysis.Definitions?.RemoveRange(checkpoint, analysis.DefinitionCount - checkpoint);
                 }
                 return FixedSqlHelper(SqlHelperTarget(n), depth, analysis);
             default:
@@ -61,12 +62,45 @@ internal sealed partial class JavaDocument
         }
     }
 
+    private bool FixedSqlLocal(int use, int depth, FixedSqlAnalysis analysis)
+    {
+        if (Kind(use) != "identifier" || SqlNameCanBeShadowed(use) || Lookup(use) is not { IsField: false, Value: >= 0 } local ||
+            !writes.TryGetValue(local.Name, out var assignments) || assignments.Count > 16 ||
+            Method(use) != Method(local.Name) || SqlOwner(use) != SqlOwner(local.Name) || !Valid(local.Scope)) return false;
+        int declarator = tree[local.Name].Parent;
+        if (!Valid(declarator) || Field(declarator, "dimensions") >= 0 ||
+            !SqlStringType(tree[declarator].Parent, project, ref analysis.Budget) ||
+            !FixedSqlLocalValue(local.Value, depth, analysis)) return false;
+
+        // Any replacement can reach the read. For appends, also bound the number of updates per local lifetime.
+        foreach (int write in assignments)
+        {
+            if (!Valid(write) || Method(write) != Method(use) || Kind(tree[write].Parent) != "expression_statement") return false;
+            string op = FieldText(write, "operator");
+            if (op != "=" && (op != "+=" || RepeatedSqlUpdate(write, local.Scope))) return false;
+            if (!FixedSqlLocalValue(Field(write, "right"), depth, analysis)) return false;
+        }
+        var definitions = analysis.Definitions ??= [];
+        var initializer = Capture(local.Value);
+        definitions.Add(new("query", "semantic_definition", initializer.Location, initializer.Text, []));
+        foreach (int write in assignments)
+        {
+            var assignment = Capture(write);
+            definitions.Add(new("query", "semantic_definition", assignment.Location, assignment.Text, []));
+        }
+        return true;
+    }
+
+    private bool FixedSqlLocalValue(int expression, int depth, FixedSqlAnalysis analysis) =>
+        Kind(expression) == "null_literal" || FixedSqlText(expression, depth, analysis);
+
     private Binding? SqlBinding(int use)
     {
         int owner = SqlOwner(use);
         if (owner < 0 || SqlNameCanBeShadowed(use) || Lookup(use) is not {} binding || owner != SqlOwner(binding.Name) || !Valid(tree[binding.Name].Parent))
             return null;
-        if (!binding.IsField) return Method(use) == Method(binding.Name) && !writes.ContainsKey(binding.Name) ? binding : null;
+        // A syntax error in the scope can hide a write from the binding index.
+        if (!binding.IsField) return Method(use) == Method(binding.Name) && Valid(binding.Scope) && !writes.ContainsKey(binding.Name) ? binding : null;
         return Contains(binding.Scope, use) && HasModifier(tree[tree[binding.Name].Parent].Parent, "final") ? binding : null;
     }
 
@@ -202,7 +236,7 @@ internal sealed partial class JavaDocument
         if (fixedSqlHelpers.Contains(method)) return true;
         int body = Field(method, "body");
         if (!Valid(body)) return false;
-        int checkpoint = analysis.ConstantCount;
+        int checkpoint = analysis.DefinitionCount;
         bool sawReturn = false;
         for (int n = body + 1; n < tree[body].Next; n++)
         {
@@ -215,7 +249,7 @@ internal sealed partial class JavaDocument
             if (!FixedSqlText(Named(n).FirstOrDefault(-1), depth, analysis)) return false;
             sawReturn = true;
         }
-        if (sawReturn && analysis.ConstantCount == checkpoint) fixedSqlHelpers.Add(method);
+        if (sawReturn && analysis.DefinitionCount == checkpoint) fixedSqlHelpers.Add(method);
         return sawReturn;
     }
 
@@ -233,7 +267,7 @@ internal sealed partial class JavaDocument
         {
             if (Kind(n) != "identifier" || Text(n) != name || Lookup(n) != binding) continue;
             int call = tree[n].Parent;
-            if (Receiver(call) != n || Method(call) != Method(receiver) || RepeatedSqlBuilderUse(call, binding.Scope)) return false;
+            if (Receiver(call) != n || Method(call) != Method(receiver) || RepeatedSqlUpdate(call, binding.Scope)) return false;
             while (Operation(call) == "append" && Args(call) is [int appended] && FixedSqlText(appended, depth, analysis))
             {
                 int parent = tree[call].Parent;
@@ -246,8 +280,9 @@ internal sealed partial class JavaDocument
         return true;
     }
 
-    private bool RepeatedSqlBuilderUse(int call, int scope) => tree.Ancestors(call).TakeWhile(parent => parent != scope).Any(parent =>
-        Kind(parent) is "lambda_expression" or "class_body" or "for_statement" or "enhanced_for_statement" or "while_statement" or "do_statement");
+    private bool RepeatedSqlUpdate(int update, int scope) => Kind(scope) == "for_statement" ||
+        tree.Ancestors(update).TakeWhile(parent => parent != scope).Any(parent =>
+            Kind(parent) is "lambda_expression" or "class_body" or "for_statement" or "enhanced_for_statement" or "while_statement" or "do_statement");
 
     private bool FixedBuilderCreation(int creation, int depth, FixedSqlAnalysis analysis)
     {
