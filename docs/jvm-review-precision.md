@@ -8,6 +8,10 @@ This plan uses [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tr
 
 Appsectarium closes the SQL-text review at a Spring Data `@Query` declaration when it can resolve the fixed query and match every named placeholder to a unique explicit `@Param`. Fixed parameterless queries can also qualify. The original operation, resolved text, and binding locations stay in evidence, and the inventory audit records the closure. Positional parameters, additional query or rewriter options, template expressions, and unresolved values stay reviewable. [Scanner implementation](../Appsectarium.Core/Languages/Java/JavaRepositoryDeclarations.cs) · [Inventory regression test](../tests/Appsectarium.Tests/Languages/Java/JavaFixedSqlTests.cs)
 
+## Implemented fixed SQL builder lookup
+
+The Java SQL evaluator checks source-visible base types for member declarations that could shadow `StringBuilder` or `StringBuffer`. A missing or ambiguous base keeps the proof open. A mapper reference typed as a final class can select that class’s helper even when the reference is reassigned. The helper still has to prove its return value from fixed expressions. [Fixed SQL evaluator](../Appsectarium.Core/Languages/Java/JavaFixedSql.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaFixedSqlTests.cs)
+
 ## Implementation order
 
 Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.

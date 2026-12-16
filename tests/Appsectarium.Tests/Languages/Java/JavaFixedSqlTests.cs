@@ -190,6 +190,145 @@ public sealed class JavaFixedSqlTests
     }
 
     [Fact]
+    public void FixedBuilderRequiresSourceProofThatInheritedTypesDoNotHideIt()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("catalog/api/Queries.java", """
+            package catalog.api;
+            public interface Queries extends ReadOperations {}
+            """);
+        source.Write("catalog/api/ReadOperations.java", """
+            package catalog.api;
+            interface ReadOperations {}
+            """);
+        source.Write("catalog/app/Queries.java", """
+            package catalog.app;
+            public interface Queries {
+                class StringBuilder {
+                    StringBuilder append(String value) { return this; }
+                    @Override public String toString() { return System.getenv("QUERY_TEXT"); }
+                }
+            }
+            """);
+        source.Write("catalog/api/OtherQueries.java", """
+            package catalog.api;
+            public interface OtherQueries extends catalog.app.Queries {}
+            """);
+        source.Write("catalog/api/Builders.java", """
+            package catalog.api;
+            public class Builders {
+                public static class StringBuilder {
+                    public StringBuilder append(String value) { return this; }
+                    @Override public String toString() { return System.getenv("QUERY_TEXT"); }
+                }
+            }
+            """);
+        source.Write("catalog/app/ImportedBuilder.java", """
+            package catalog.app;
+            import java.sql.Statement;
+            import static catalog.api.Builders.StringBuilder;
+            class ImportedBuilder implements catalog.api.Queries {
+                void importedType(Statement db) throws Exception {
+                    db.executeQuery(new StringBuilder().append("select title from books").toString());
+                }
+            }
+            """);
+        source.Write("catalog/app/Search.java", """
+            package catalog.app;
+            import java.sql.Statement;
+            import catalog.api.Queries;
+            import external.IncompleteQueries;
+            class Search implements Queries {
+                private static final class Projection {
+                    String select() {
+                        StringBuilder text = new StringBuilder(96);
+                        text.append("select title from books");
+                        return text.toString();
+                    }
+                }
+                void boundInterface(Statement db) throws Exception {
+                    Projection projection = new Projection();
+                    db.executeQuery(projection.select());
+                }
+            }
+            class Shadowed implements catalog.api.OtherQueries {
+                void inheritedType(Statement db) throws Exception {
+                    db.executeQuery(new StringBuilder().append("select title from books").toString());
+                }
+            }
+            class Unknown implements IncompleteQueries {
+                void missingType(Statement db) throws Exception {
+                    db.executeQuery(new StringBuilder().append("select title from books").toString());
+                }
+            }
+            """);
+
+        var queries = source.Evidence().Evidence.OfType<JavaEvidence>().Where(item => item.RuleId == "java-database-query").ToArray();
+        Assert.Equal(4, queries.Length);
+        var fixedQuery = Assert.Single(queries, item => item.Context.OperandFacts?.Any(
+            fact => fact.RemainingChecks.SequenceEqual([JavaDocument.FixedSqlTextProof])) == true);
+        Assert.Equal("boundInterface", fixedQuery.EnclosingSymbol);
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var queued = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))["entries"]!.AsArray();
+        Assert.Equal(["importedType", "inheritedType", "missingType"],
+            queued.Select(item => (string)item!["symbol"]!).Order(StringComparer.Ordinal));
+        var audit = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(fixedQuery.Id, (string?)Assert.Single(audit)!["evidence_id"]);
+    }
+
+    [Fact]
+    public void MutableMapperReferenceRequiresAFinalDeclaredType()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Catalog.java", """
+            import java.sql.Statement;
+            class Catalog {
+                private static final class FixedProjection {
+                    String columns() { return "title from books"; }
+                }
+                private static class OpenProjection {
+                    String columns() { return "title from books"; }
+                }
+                @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_PARAMETER)
+                @interface Marker {}
+                interface ProjectionSource { String columns(); }
+                private FixedProjection fixedProjection;
+                private OpenProjection openProjection;
+                void initialize(FixedProjection fixed, OpenProjection open) {
+                    this.fixedProjection = fixed;
+                    this.openProjection = open;
+                }
+                void fixedType(Statement db) throws Exception {
+                    db.executeQuery("select " + this.fixedProjection.columns());
+                }
+                void openType(Statement db) throws Exception {
+                    db.executeQuery("select " + this.openProjection.columns());
+                }
+                <@Marker FixedProjection extends ProjectionSource> void shadowedType(Statement db,
+                        FixedProjection selected, FixedProjection replacement) throws Exception {
+                    selected = replacement;
+                    db.executeQuery("select " + selected.columns());
+                }
+            }
+            """);
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var queued = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))["entries"]!.AsArray();
+        Assert.Equal(["openType", "shadowedType"], queued.Select(item => (string)item!["symbol"]!).Order(StringComparer.Ordinal));
+        var audit = JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
+        var fixedQuery = Assert.Single(source.Evidence().Evidence.OfType<JavaEvidence>(),
+            item => item.RuleId == "java-database-query" && item.EnclosingSymbol == "fixedType");
+        Assert.Equal(fixedQuery.Id, (string?)Assert.Single(audit)!["evidence_id"]);
+    }
+
+    [Fact]
     public void OpenDispatchAndMutableTextStayInComprehensive()
     {
         using var source = new TestRepository();

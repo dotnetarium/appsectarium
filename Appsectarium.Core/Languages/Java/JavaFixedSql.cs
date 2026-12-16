@@ -3,6 +3,7 @@ namespace Appsectarium;
 internal sealed partial class JavaDocument
 {
     internal const string FixedSqlTextProof = "fixed_java_sql_text";
+    private static readonly string[] SqlKnownBaseTypes = ["java.lang.Object", "org.springframework.jdbc.core.RowMapper"];
     private readonly HashSet<int> fixedSqlHelpers = [];
     private HashSet<(int Method, string Name)>? sqlShadowNames;
 
@@ -71,7 +72,8 @@ internal sealed partial class JavaDocument
 
     private int SqlLexicalType(string name, int use)
     {
-        if (name.Length == 0 || name.Contains('.') || localTypeNames.Contains(name) || SqlOwner(use) < 0) return -1;
+        if (name.Length == 0 || name.Contains('.') || localTypeNames.Contains(name) || SqlOwner(use) < 0 ||
+            tree.Ancestors(use).Any(n => (TypeDeclaration(Kind(n)) || MethodDeclaration(Kind(n))) && SqlTypeParameter(n, name))) return -1;
         for (int owner = SqlOwner(use); owner >= 0; owner = SqlOwner(owner))
         {
             if (FieldText(owner, "name") == name) return owner;
@@ -83,12 +85,51 @@ internal sealed partial class JavaDocument
         return Named(0).FirstOrDefault(n => TypeDeclaration(Kind(n)) && FieldText(n, "name") == name, -1);
     }
 
-    private bool SqlInheritedNames(int owner)
+    private IEnumerable<int> SqlBaseTypes(int owner) => Named(owner)
+        .Where(n => Kind(n) is "superclass" or "super_interfaces" or "extends_interfaces")
+        .SelectMany(Named).SelectMany(n => Kind(n) == "type_list" ? Named(n) : [n]);
+
+    private bool SqlInheritedNames(int owner) => SqlBaseTypes(owner).Any(type => !TypeAny(Text(type), SqlKnownBaseTypes, type));
+
+    private bool SqlTypeParameter(int declaration, string name) => Named(Field(declaration, "type_parameters"))
+        .Any(parameter => Text(Named(parameter).FirstOrDefault(n => Kind(n) == "type_identifier", -1)) == name);
+
+    private bool SqlBuilderNameIsUnshadowed(int owner, string name, JavaProject context, int depth, ref int budget)
     {
-        foreach (int clause in Named(owner).Where(n => Kind(n) is "superclass" or "super_interfaces" or "extends_interfaces"))
-        foreach (int type in Named(clause).SelectMany(n => Kind(n) == "type_list" ? Named(n) : [n]))
-            if (!TypeAny(Text(type), ["java.lang.Object", "org.springframework.jdbc.core.RowMapper"], type)) return true;
-        return false;
+        if (depth == 0 || budget < 0) return false;
+        foreach (int type in SqlBaseTypes(owner))
+        {
+            if (!Valid(type)) return false;
+            if (TypeAny(Text(type), SqlKnownBaseTypes, type, context.TypeNames)) continue;
+            if (--budget < 0 || SqlSourceBaseName(owner, type, context) is not {} canonical || context.Find(canonical) is not {} parent ||
+                parent.Document.Named(parent.Document.Field(parent.Node, "body")).Any(member =>
+                    TypeDeclaration(parent.Document.Kind(member)) && parent.Document.FieldText(member, "name") == name) ||
+                !parent.Document.SqlBuilderNameIsUnshadowed(parent.Node, name, context, depth - 1, ref budget)) return false;
+        }
+        return true;
+    }
+
+    private string? SqlSourceBaseName(int owner, int type, JavaProject context)
+    {
+        // Resolve source base names from top-level declarations. Nested base names can
+        // depend on enclosing and inherited members outside this lookup.
+        if (tree[owner].Parent != 0) return null;
+        if (Kind(type) == "generic_type") type = Named(type).FirstOrDefault(-1);
+        string reference = Text(type);
+        if (Kind(type) is not ("type_identifier" or "scoped_type_identifier")) return null;
+        int dot = reference.IndexOf('.');
+        string first = dot < 0 ? reference : reference[..dot];
+        if (SqlTypeParameter(owner, first) || staticImports.Any(import => ShortName(import) == "*" || ShortName(import) == first)) return null;
+        var matchingImports = imports.Where(import => ShortName(import) == first).Take(2).ToArray();
+        if (dot >= 0)
+            return matchingImports.Length == 0 && !DeclaresAt(first, type) && !context.ContainsType(Package, first) ? reference : null;
+        if (nestedTypes.TryGetValue(first, out var owners) && owners.Any(n => Contains(n, type))) return null;
+        return matchingImports.Length switch
+        {
+            0 => Qualify(reference),
+            1 => matchingImports[0],
+            _ => null
+        };
     }
 
     private int SqlHelperTarget(int call)
@@ -96,16 +137,25 @@ internal sealed partial class JavaDocument
         int receiver = Receiver(call), owner;
         bool exactInstance = false, typeQualifier = false;
         if (receiver < 0 || Kind(receiver) == "this") owner = SqlOwner(call);
-        else if (SqlBinding(receiver) is {} binding)
+        else if (!SqlNameCanBeShadowed(receiver) && Lookup(receiver) is {} binding &&
+            SqlOwner(receiver) == SqlOwner(binding.Name) && Valid(tree[binding.Name].Parent))
         {
             string declared = Text(binding.Type);
             owner = SqlLexicalType(declared, binding.Type);
-            int initializer = SqlInitializer(binding);
-            if (Kind(initializer) == "object_creation_expression" && !Named(initializer).Any(n => Kind(n) == "class_body"))
+            if (SqlBinding(receiver) == null)
             {
-                int allocated = SqlLexicalType(FieldText(initializer, "type"), initializer);
-                if (declared == "var") owner = allocated;
-                exactInstance = owner >= 0 && allocated == owner;
+                // Reassigning a reference to a final class cannot change its method dispatch.
+                if (!FinalClass(owner)) return -1;
+            }
+            else
+            {
+                int initializer = SqlInitializer(binding);
+                if (Kind(initializer) == "object_creation_expression" && !Named(initializer).Any(n => Kind(n) == "class_body"))
+                {
+                    int allocated = SqlLexicalType(FieldText(initializer, "type"), initializer);
+                    if (declared == "var") owner = allocated;
+                    exactInstance = owner >= 0 && allocated == owner;
+                }
             }
         }
         else if (Kind(receiver) == "identifier" && !SqlNameCanBeShadowed(receiver) && Lookup(receiver) == null)
@@ -192,8 +242,11 @@ internal sealed partial class JavaDocument
         if (!TypeAny(type, ["java.lang.StringBuilder", "java.lang.StringBuffer"], creation))
             return false;
         if (!type.Contains('.'))
+        {
+            if (staticImports.Any(import => ShortName(import) == type)) return false;
             for (int owner = SqlOwner(creation); owner >= 0; owner = SqlOwner(owner))
-                if (SqlInheritedNames(owner)) return false;
+                if (!SqlBuilderNameIsUnshadowed(owner, type, project, 16, ref budget)) return false;
+        }
         return Args(creation) switch
         {
             [] => true,

@@ -18,6 +18,7 @@ internal sealed class JavaProject
         servletRequests = ResolveServletRequests();
     }
 
+    internal FrozenSet<(string Package, string Name)> TypeNames => names;
     internal bool ContainsType(string package, string name) => names.Contains((package, name));
     internal JavaDocument.ProjectType? Find(string canonical) => types[canonical].SingleOrDefaultWhenUnique();
     internal bool IsServletRequest(string canonical) => servletRequests.Contains(canonical);
