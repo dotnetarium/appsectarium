@@ -11,8 +11,12 @@ internal sealed partial class KotlinDocument
         const int maxParts = 256;
         int visits = maxParts, bytes = 64 * 1024;
         HashSet<Binding>? definitions = null;
+        Dictionary<int, string>? alternatives = null;
         var value = Evaluate(n, depth);
         if (visits < 0 || bytes < 0) return new("unknown");
+        if (facts != null && alternatives != null)
+            foreach (var (branch, text) in alternatives)
+                facts.Add(new(role + "_alternative", "semantic_definition", Locate(branch), text, []));
         if (facts != null && definitions != null && value.State != "unknown")
             foreach (var binding in definitions)
                 facts.Add(new(role, "semantic_definition", Locate(binding.Name), Text(binding.Name), []));
@@ -31,6 +35,8 @@ internal sealed partial class KotlinDocument
                     return new("known", new NullLiteral());
                 case "parenthesized_expression":
                     return Evaluate(Named(node).FirstOrDefault(-1), level + 1);
+                case "if_expression":
+                    return Conditional(node, level + 1);
                 case "string_literal":
                     if (level > 0 && (bytes -= tree[node].End - tree[node].Start) < 0) return new("unknown");
                     return Template(node, level);
@@ -49,6 +55,29 @@ internal sealed partial class KotlinDocument
                 default:
                     return new("unknown");
             }
+        }
+
+        LiteralFact Conditional(int node, int level)
+        {
+            int yes = BranchExpression(tree.Field(node, "consequence"));
+            int no = BranchExpression(tree.Field(node, "alternative"));
+            var condition = Evaluate(tree.Field(node, "condition"), level);
+            if (condition.Value is BooleanLiteral test) return Evaluate(test.Value ? yes : no, level);
+            if (yes < 0 || no < 0) return new("unknown");
+
+            var left = Evaluate(yes, level);
+            var right = Evaluate(no, level);
+            if (left.Value != null && left.Value == right.Value)
+                return new("known", left.Value, References: ReferencesOf([left, right]));
+
+            // Alternatives are mutually exclusive. Neither is a fragment present in every result.
+            if (facts != null && left.Value is StringLiteral a && right.Value is StringLiteral b)
+            {
+                alternatives ??= [];
+                alternatives[yes] = a.Value;
+                alternatives[no] = b.Value;
+            }
+            return new("unknown", References: ReferencesOf([condition, left, right]));
         }
 
         LiteralFact Template(int node, int level)
@@ -86,11 +115,24 @@ internal sealed partial class KotlinDocument
         }
     }
 
+    private int BranchExpression(int body)
+    {
+        if (body < 0) return -1;
+        int expression = Named(body).FirstOrDefault(-1);
+        if (Kind(expression) != "statements") return expression;
+        return Named(expression).Take(2).ToArray() is [var single] ? single : -1;
+    }
+
+    private static string[]? ReferencesOf(IEnumerable<LiteralFact> parts)
+    {
+        var names = parts.SelectMany(p => p.References ?? []).Distinct(StringComparer.Ordinal).ToArray();
+        return names.Length == 0 ? null : names;
+    }
+
     private static LiteralFact JoinStrings(List<LiteralFact> parts)
     {
         if (parts.Count == 1 && parts[0].Value is StringLiteral) return parts[0];
-        var references = parts.SelectMany(p => p.References ?? []).Distinct(StringComparer.Ordinal).ToArray();
-        string[]? names = references.Length == 0 ? null : references;
+        var names = ReferencesOf(parts);
         List<string> fragments = [];
         bool complete = true;
         foreach (var part in parts)

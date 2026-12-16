@@ -60,6 +60,20 @@ class KotlinValuesTest {
     }
 
     @Test
+    fun copiedTitleSurvivesAWriteAndAShadowedName() {
+        var title = "A"
+        val copy = title
+        title = "B"
+        run {
+            var title = "inner"
+            title += "!"
+            assertEquals("inner!", title)
+        }
+        assertEquals("A", copy)
+        assertEquals("B", title)
+    }
+
+    @Test
     fun equalAndDifferentAlternativesAndLocalReturn() {
         assertEquals(listOf("blue", "red"), colors(true))
         assertEquals(listOf("blue", "blue"), colors(false))

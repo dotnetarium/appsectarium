@@ -4,7 +4,7 @@ namespace Appsectarium;
 
 internal static class KotlinScanner
 {
-    internal const string ReviewRevision = "kotlin-string-values-v7";
+    internal const string ReviewRevision = "kotlin-branches-and-snapshots-v8";
     private static readonly Lazy<PatternSet<RulePattern>> Catalog = new(() =>
         RuleCatalog.CompileEvidence(Language.Kotlin, includeSymbols: true));
 

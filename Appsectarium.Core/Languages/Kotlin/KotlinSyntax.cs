@@ -69,7 +69,9 @@ internal sealed partial class KotlinDocument
                 case "assignment" or "postfix_expression" or "prefix_expression":
                     if (Kind(i) != "assignment" && !tree.Children(i).Any(n => Text(n) is "++" or "--")) break;
                     int target = Named(i).FirstOrDefault(-1);
-                    string assigned = Kind(target) == "simple_identifier" ? Text(target) :
+                    if (Kind(target) == "directly_assignable_expression" && Named(target).Take(2).ToArray() is [var nameNode] &&
+                        Kind(nameNode) == "simple_identifier") target = nameNode;
+                    string assigned = Kind(target) == "simple_identifier" ? Text(target).Trim('`') :
                         Receiver(target) is >= 0 and var receiver && Kind(receiver) == "this_expression" ? Member(target) : "";
                     if (assigned.Length != 0)
                     {
@@ -146,10 +148,10 @@ internal sealed partial class KotlinDocument
             !bindings.TryGetValue(Text(n), out var candidates)) return null;
         if (Lookup(n) is {} binding)
         {
-            if (binding.Value < 0 || binding.Mutable) return null;
-            if (ConstantDeclaration(binding.Declaration)) return binding;
-            return includeLocals && !binding.Member && Callable(binding.Declaration) == Callable(n) &&
-                !Changed(binding, n) ? binding : null;
+            if (binding.Value < 0) return null;
+            if (ConstantDeclaration(binding.Declaration)) return binding.Mutable ? null : binding;
+            if (!includeLocals || binding.Member || Callable(binding.Declaration) != Callable(n)) return null;
+            return InitialValueAvailable(binding, n) ? binding : null;
         }
         int owner = tree.Ancestors(n).FirstOrDefault(IsClass, -1);
         if (owner < 0) return null;
@@ -164,6 +166,22 @@ internal sealed partial class KotlinDocument
 
     private bool Changed(Binding binding, int site) => writes.TryGetValue(Text(binding.Name), out var changed) &&
         changed.Any(n => n > binding.Declaration && n < site && Callable(n) == Callable(site) && Lookup(n)?.Name == binding.Name);
+
+    private bool InitialValueAvailable(Binding binding, int site)
+    {
+        if (!binding.Mutable) return !Changed(binding, site);
+        if (Kind(binding.Declaration) != "property_declaration" || Kind(binding.Scope) != "statements") return false;
+        if (!writes.TryGetValue(Text(binding.Name), out var targets)) return true;
+        foreach (int target in targets)
+        {
+            if (target <= binding.Declaration || Lookup(target)?.Name != binding.Name) continue;
+            // A nested callable can execute out of order. A later loop write can reach the next iteration.
+            if (target < site || Callable(target) != Callable(site)) return false;
+            if (tree.Ancestors(site).TakeWhile(a => a != binding.Scope).Any(a =>
+                Kind(a) is "for_statement" or "while_statement" or "do_while_statement" && Contains(a, target))) return false;
+        }
+        return true;
+    }
 
     private bool Exact(string observed, string canonical, int site, bool type = false, bool frameworkStars = false)
     {

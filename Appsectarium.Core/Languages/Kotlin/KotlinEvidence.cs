@@ -143,8 +143,8 @@ internal sealed partial class KotlinDocument
                 {
                     if (Kind(sibling) != "jump_expression") continue;
                     string terminal = Text(tree.Children(sibling).FirstOrDefault(-1));
-                    if (terminal is "return" or "throw")
-                        return new("unreachable", terminal == "return" ? "after_return" : "after_throw");
+                    if (terminal is "return" or "return@") return new("unreachable", "after_return");
+                    if (terminal == "throw") return new("unreachable", "after_throw");
                 }
             }
             if (Kind(parent) != "if_expression") continue;
