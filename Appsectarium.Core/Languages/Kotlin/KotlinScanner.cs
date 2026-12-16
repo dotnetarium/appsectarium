@@ -4,7 +4,7 @@ namespace Appsectarium;
 
 internal static class KotlinScanner
 {
-    internal const string ReviewRevision = "kotlin-spring-bean-names-v10";
+    internal const string ReviewRevision = "kotlin-named-arguments-v11";
     private static readonly Lazy<PatternSet<RulePattern>> Catalog = new(() =>
         RuleCatalog.CompileEvidence(Language.Kotlin, includeSymbols: true));
 

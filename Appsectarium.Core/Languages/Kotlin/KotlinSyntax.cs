@@ -15,7 +15,7 @@ internal sealed partial class KotlinDocument
     private IReadOnlySet<(string Package, string Name)> projectTypes = null!;
 
     private sealed record Binding(int Name, int Declaration, int Scope, int Annotation, int Value, bool Mutable, bool Member);
-    private readonly record struct Call(int Receiver, string Method, int[] Arguments, bool NamedArguments);
+    internal readonly record struct Call(int Receiver, string Method, int[] Arguments, bool NamedArguments);
 
     internal string Path { get; }
     private string Package { get; }
@@ -110,7 +110,7 @@ internal sealed partial class KotlinDocument
 
     private int Receiver(int n) => Kind(n) is "navigation_expression" or "directly_assignable_expression" ? Named(n).FirstOrDefault(-1) : -1;
     private string Member(int n) => Text(Child(Child(n, "navigation_suffix"), "simple_identifier"));
-    private Call? ReadCall(int n)
+    internal Call? ReadCall(int n)
     {
         if (Kind(n) != "call_expression") return null;
         int callee = Named(n).FirstOrDefault(-1);
@@ -219,9 +219,10 @@ internal sealed partial class KotlinDocument
             return !binding.Member && !binding.Mutable && Callable(binding.Declaration) == Callable(n) &&
                 binding.Value >= 0 && Is(binding.Value, canonical, depth + 1);
         }
-        if (ReadCall(n) is not {} call || call.NamedArguments) return false;
-        if (ResolveFunction(n, call) is { ReturnType: >= 0 } helper &&
+        if (ReadCall(n) is not {} call) return false;
+        if (ResolveFunction(n, call) is { Function: { ReturnType: >= 0 } helper } &&
             helper.Document.Exact(helper.Document.Text(helper.ReturnType), canonical, helper.Declaration, type: true)) return true;
+        if (call.NamedArguments) return false;
         int callee = Named(n).FirstOrDefault(-1);
         if (Exact(Text(callee), canonical, n) && (canonical != "java.net.URL" ||
             call.Arguments is [var arg] && !KnownNonString(arg))) return true;

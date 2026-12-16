@@ -49,6 +49,18 @@ class KotlinValuesTest {
         val caption get() = "$color $title"
     }
 
+    private fun label(color: String = STYLE, title: String, suffix: String = "!") =
+        "$color $title$suffix"
+
+    @Test
+    fun namedCallsFollowTheDeclarationIncludingNonTrailingDefaults() {
+        assertEquals("plain A!", label(title = "A"))
+        assertEquals("red B?", label(suffix = "?", title = "B", color = "red"))
+        assertEquals("blue C!", label(color = "blue", "C"))
+        assertEquals("blue D", Card(title = "D").caption)
+        assertEquals("red E", Card(color = "red", title = "E").caption)
+    }
+
     @Test
     fun namedArgumentsDefaultsAndCopy() {
         val first = Card(title = "A")
