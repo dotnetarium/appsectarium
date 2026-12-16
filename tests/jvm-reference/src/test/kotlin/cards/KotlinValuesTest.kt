@@ -9,8 +9,21 @@ import org.junit.jupiter.api.Test
 internal const val STYLE = "plain"
 internal const val CARD = "card-$STYLE"
 
+private fun cardLabel(title: String): String {
+    val copy = title
+    return "card-$copy"
+}
+
+private fun styledLabel(title: String, color: String = STYLE) = "$color $title"
+
 class KotlinValuesTest {
     private fun caption(style: String) = "card-$style"
+
+    @Test
+    fun helperResultsBelongToEachCall() {
+        assertEquals("card-A/card-B", cardLabel("A") + "/" + cardLabel(title = "B"))
+        assertEquals("plain A/red B", styledLabel("A") + "/" + styledLabel(color = "red", title = "B"))
+    }
 
     @Test
     fun qualifiedAndAliasedKotlinConstants() {

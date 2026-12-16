@@ -11,6 +11,12 @@ internal sealed partial class KotlinDocument
     {
         internal Location Location => Function.Location;
 
+        internal BoundArgument? ArgumentFor(int identifier)
+        {
+            int slot = Array.FindIndex(Function.Parameters!, p => p.Identifier == identifier);
+            return slot < 0 ? null : Arguments[slot];
+        }
+
         // A parameter slot belongs to the declaration. Its caller index can differ or be absent.
         internal int[]? ArgumentSlots
         {
@@ -70,6 +76,18 @@ internal sealed partial class KotlinDocument
         return new(function, arguments);
     }
 
+    private int StringResult(KotlinFunction function)
+    {
+        if (function.ReturnType >= 0)
+            return function.ParameterSlots == null ? -1 : ReturnExpression(function.Declaration, simpleLocals: true);
+
+        // Only expression bodies can infer a non-Unit return type. Check their shape on demand.
+        int body = Child(function.Declaration, "function_body");
+        if (body < 0 || !tree.Children(body).Any(n => Kind(n) == "=") ||
+            ReturnSlots(function.Declaration, function.Parameters!) == null) return -1;
+        return ReturnExpression(function.Declaration);
+    }
+
     private static string Qualified(string package, string name) => package.Length == 0 ? name : package + "." + name;
 
     private int[]? ReturnSlots(int declaration, KotlinParameter[] parameters)
@@ -104,13 +122,22 @@ internal sealed partial class KotlinDocument
         }
     }
 
-    private int ReturnExpression(int declaration)
+    private int ReturnExpression(int declaration, bool simpleLocals = false)
     {
         int expression = Named(Child(declaration, "function_body")).FirstOrDefault(-1);
         if (Kind(expression) != "statements") return expression;
         int[] statements = Named(expression).ToArray();
-        if (statements.Length == 0 || statements[..^1].Any(n => Kind(n) != "property_declaration") ||
-            Kind(statements[^1]) != "jump_expression" || !tree.Children(statements[^1]).Any(n => Text(n) == "return")) return -1;
+        if (statements.Length == 0 || Kind(statements[^1]) != "jump_expression" ||
+            !tree.Children(statements[^1]).Any(n => Text(n) == "return")) return -1;
+        foreach (int local in statements.AsSpan(..^1))
+        {
+            if (Kind(local) != "property_declaration") return -1;
+            if (!simpleLocals) continue;
+            // Even an unused initializer runs before the return and can recurse or exit early.
+            if (Text(Child(local, "binding_pattern_kind")) != "val") return -1;
+            for (int node = local + 1; node < tree[local].Next; node++)
+                if (Kind(node) is "call_expression" or "jump_expression" or "property_delegate") return -1;
+        }
         return Named(statements[^1]).ToArray() is [var returned] ? returned : -1;
     }
 }

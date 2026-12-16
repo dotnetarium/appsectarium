@@ -12,6 +12,7 @@ internal sealed partial class KotlinDocument
         int visits = maxParts, bytes = 64 * 1024;
         HashSet<(KotlinDocument Document, int Name)>? definitions = null;
         Dictionary<(KotlinDocument Document, int Node), string>? alternatives = null;
+        BoundFunction? activeHelper = null;
         var value = Evaluate(this, n, depth);
         if (visits < 0 || bytes < 0) return new("unknown");
         if (facts != null && alternatives != null)
@@ -37,6 +38,8 @@ internal sealed partial class KotlinDocument
                     return Evaluate(doc, doc.Named(node).FirstOrDefault(-1), level + 1);
                 case "if_expression":
                     return Conditional(doc, node, level + 1);
+                case "call_expression":
+                    return HelperResult(doc, node, level + 1);
                 case "string_literal":
                     if (level > 0 && (bytes -= doc.tree[node].End - doc.tree[node].Start) < 0) return new("unknown");
                     return Template(doc, node, level);
@@ -46,6 +49,9 @@ internal sealed partial class KotlinDocument
                     if (first.Value is not StringLiteral && first.State != "partial") return new("unknown");
                     return JoinStrings([first, Evaluate(doc, right, level + 1)]);
                 case "simple_identifier" or "interpolated_identifier" or "navigation_expression":
+                    if (activeHelper is {} helper && helper.Function.Document == doc &&
+                        doc.Lookup(node) is {} parameter && helper.ArgumentFor(parameter.Name) is {} argument)
+                        return Evaluate(argument.Document, argument.Expression, level + 1);
                     var owner = doc;
                     var binding = doc.LiteralBinding(node, includeLocals: true);
                     if (binding == null)
@@ -61,6 +67,28 @@ internal sealed partial class KotlinDocument
                 default:
                     return new("unknown");
             }
+        }
+
+        LiteralFact HelperResult(KotlinDocument caller, int site, int level)
+        {
+            // One top-level helper at a time. Sibling calls share the work budget, never their arguments.
+            if (activeHelper != null || caller.functions == null ||
+                caller.Kind(caller.Named(site).FirstOrDefault(-1)) != "simple_identifier" ||
+                caller.ReadCall(site) is not {} call ||
+                caller.ResolveFunction(site, call) is not {} bound) return new("unknown");
+            var function = bound.Function;
+            var owner = function.Document;
+            if (caller != owner && (caller.constants == null || caller.constants != owner.constants)) return new("unknown");
+            int expression = owner.StringResult(function);
+            if (expression < 0) return new("unknown");
+
+            activeHelper = bound;
+            var result = Evaluate(owner, expression, level);
+            activeHelper = null;
+            if (result.Value != null && result.Value is not StringLiteral) return new("unknown");
+            if (facts != null && result.State != "unknown")
+                (definitions ??= []).Add((owner, owner.Child(function.Declaration, "simple_identifier")));
+            return result with { References = [call.Method, .. result.References ?? []] };
         }
 
         LiteralFact Conditional(KotlinDocument doc, int node, int level)
