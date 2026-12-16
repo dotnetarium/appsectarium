@@ -26,6 +26,8 @@ The useful comparison is whether an expression has one value, which declaration 
 | Reassignment and control flow | [Java](../Appsectarium.Core/Languages/Java/JavaEvidence.cs#L92) handles selected constant branches and loops. [Kotlin](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L135) handles earlier returns and throws. | [ValueBinding](../Appsectarium.Core/Languages/JavaScript/JavaScriptValues.cs#L34) checks writes to the same binding. [Reach](../Appsectarium.Core/Languages/JavaScript/JavaScriptValues.cs#L147) handles selected branch exits. Neither check alone establishes that a nested object is immutable. |
 | Framework declarations | [Kotlin WebClient](../Appsectarium.Core/Languages/Kotlin/KotlinWebClient.cs#L101) has a specialized Spring qualifier lookup. The Java class index alone cannot establish the active Spring profile. | [JavaScriptNest](../Appsectarium.Core/Languages/JavaScript/JavaScriptNest.cs#L29) recognizes selected Nest decorators. This is separate from resolving the provider instances exercised by the NestJS tests. |
 
+The [Kotlin implementation checklist](jvm-review-precision.md#kotlin-status-and-remaining-work) maps the JVM reference examples to current Appsectarium behavior and the remaining tests, starting with string concatenation and interpolation.
+
 ## JS/TS priorities
 
 1. **Runtime values and copies.** Start with [JavaScript cases](../tests/js-reference/javascript.test.mjs) and [TypeScript cases](../tests/js-reference/typescript.test.ts). The distinction between an immutable binding and a mutable object matters across frameworks. The tests include a shared nested palette and an object mutated through a second reference despite `as const`.

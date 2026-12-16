@@ -2,7 +2,7 @@
 
 **Start with exact strings and declaration identity, then use those facts to explain Spring wiring.** A formatter named by a constant is a useful first example. It exercises string evaluation, scope and registration lookup without requiring an application. The wider backlog covers calls, objects, control flow, project boundaries and framework context.
 
-This plan uses [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef) as its baseline. The [optional JVM tests](../tests/README.md#optional-jvm-reference-tests) verify compiler and Spring runtime behavior independently of Appsectarium. The Spring Data query proof is the first scanner change from the Fineract review.
+This plan uses [main at 01e0085d](https://github.com/dotnetarium/appsectarium/tree/01e0085ddf89525832dae80f87e2c872e289d6d55e01508fbcf18d5d9ab496ef) as its baseline. The [optional JVM tests](../tests/README.md#optional-jvm-reference-tests) verify compiler and Spring runtime behavior independently of Appsectarium. The Java changes below began with the Spring Data query proof from the Fineract review. See [Kotlin status and remaining work](#kotlin-status-and-remaining-work) for the corresponding Kotlin plan.
 
 ## Implemented Spring Data query proof
 
@@ -42,6 +42,48 @@ appsectarium investigate review-inventory-list --inventory provider-review --cap
 Appsectarium attaches literal `hasAuthority` and `hasAnyAuthority` policies from `@PreAuthorize` to mutation reviews. The implementation view groups routes with the same authority set and candidate method-security configuration. Each group retains individual review IDs and source locations. Spring profiles and conditional registrations remain visible, and each route still requires a decision about effective configuration and caller authority. [Spring policy analysis](../Appsectarium.Core/Languages/Java/JavaSpringAuthorization.cs)
 
 The scanner also follows an entity returned by an inherited helper into a typed mutation call. It can follow a source-visible lookup method reference, recognize branches controlled by the requested operation, and cite the predicate and rejecting statement. Reassigned objects, incompatible operations, ambiguous declarations, and catches that return a fallback can leave the handoff unresolved. [Resource analysis](../Appsectarium.Core/Languages/Java/JavaSpringResourceGuards.cs) · [Inventory regressions](../tests/Appsectarium.Tests/Languages/Java/JavaSpringAuthorizationTests.cs)
+
+## Kotlin status and remaining work
+
+**Start with exact string values in one Kotlin file.** This is row 2 of the [implementation order](#implementation-order). It can proceed independently of the Java field evaluator. The [Kotlin port audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) records earlier framework and project comparisons. The remaining work here concerns language behavior shared across those features.
+
+### First change for Kotlin string expressions
+
+Today `Literal` can recover plain string literals, selected immutable locals and visible constants, including a unique companion constant. `FixedText` can recognize some concatenations and literal alternatives even when `Literal` cannot supply a single resulting string. The first change should give concatenation and simple templates the same value and fragment semantics. [Value evaluation](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L158) · [Constant lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L141) · [Literal facts](../Appsectarium.Core/Scanning/LiteralFact.cs#L21)
+
+Use `const val STYLE = "plain"` and a function parameter `suffix: String` in the first Appsectarium tests. Run each example in its own scope.
+
+| Kotlin expression | Expected result |
+|---|---|
+| `"card-" + STYLE`, `"card-$STYLE"`, `"card-${STYLE}"` | All yield `card-plain` and identify the same constant. |
+| `"card-${STYLE}!"` after a local `val STYLE = "local"` | Yield `card-local!` and identify the local declaration. |
+| `"card-\$STYLE"` and `"""card-$STYLE"""` | The escaped dollar produces literal `card-$STYLE`. The raw string still interpolates to `card-plain`. |
+| `"card-" + suffix` and `"card-$suffix"` | Preserve the known prefix `card-` and the unresolved reference. Leave the complete text unknown. |
+
+### Subsequent Kotlin changes
+
+| Plan row | Current support | Remaining acceptance check |
+|---|---|---|
+| 3. Branches and writes | [Reachability](../Appsectarium.Core/Languages/Kotlin/KotlinEvidence.cs#L135) checks earlier returns, throws and selected constant conditions. | Join equal alternatives to one value. Keep distinct choices separate. Preserve a value copied before reassignment and check that `return@forEach` leaves the caller running. |
+| 4. Declaration identity | [Name lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L123) handles lexical scope and selected import aliases. | Resolve a qualified or aliased constant to its declaring file, respecting visibility and module ownership. Test two packages declaring `Labels` and an ambiguous module boundary. |
+| 5. Spring constructor injection | [WebClient lookup](../Appsectarium.Core/Languages/Kotlin/KotlinWebClient.cs#L8) matches an explicit qualifier against a unique factory method name in the project. It skips `@Bean` declarations with arguments. | Start with an explicitly named formatter bean. Then match a constant name and alias to the same declaration. Keep duplicate names and unresolved activation conditions open. Test unqualified `@Primary` selection separately. |
+| 6–7. Calls and helper results | [Top-level helpers](../Appsectarium.Core/Languages/Kotlin/KotlinFunctions.cs#L41) track contributing parameter positions at exact arity. [Member review calls](../Appsectarium.Core/Languages/Kotlin/KotlinReviewProject.cs#L205) allow some omitted trailing defaults. Both resolvers skip named calls. | Bind reordered arguments by name and evaluate an omitted default. Then test two calls to the same string helper with different arguments. Each call needs its own result. |
+| 8. Objects and copies | [Stored property lookup](../Appsectarium.Core/Languages/Kotlin/KotlinStoredContent.cs) tracks selected string properties on persistent entities. | Verify that `first.copy(title = "B")` preserves the color, leaves the original title intact and evaluates a computed caption on the correct receiver. |
+| 9. Mixed JVM declarations | [JVM inheritance](../Appsectarium.Core/Languages/Kotlin/KotlinJvmInheritance.cs) follows selected source-visible class hierarchies. | Bind a Kotlin implementation to the Java `Formatter` interface and resolve Java `Labels.CARD` in a Kotlin qualifier. Include a same-named declaration from another package. |
+| 10. Every change | [Project scanning](../Appsectarium.Core/Languages/Kotlin/KotlinScanner.cs) indexes discovered files and reports selected files. | Compare project and selected-file results with the same supporting declarations. Remove a required file and check the explanation for the unresolved value. |
+
+### How to verify Kotlin progress
+
+[KotlinValuesTest](../tests/jvm-reference/src/test/kotlin/cards/KotlinValuesTest.kt) and [KotlinWiringTest](../tests/jvm-reference/src/test/kotlin/cards/KotlinWiringTest.kt) establish the compiler and Spring behavior. The wiring example combines several later steps. Check the resolved text, its declaration and the selected bean independently. Mark each step complete when a corresponding [Appsectarium test](../tests/Appsectarium.Tests/Languages/Kotlin) checks the result and its source or reason for uncertainty.
+
+Run both suites from the repository root with the [JVM prerequisites](../tests/README.md#optional-jvm-reference-tests).
+
+```sh
+dotnet test --project tests/Appsectarium.Tests/Appsectarium.Tests.csproj -c Release -- --filter-namespace Appsectarium.Kotlin.Tests
+mvn -f tests/jvm-reference/pom.xml clean test
+```
+
+For a project regression check, reuse the pinned [Spring Petclinic Kotlin](kotlin-parity-audit.md) and [KotlinConf and Komga snapshots](kotlin-parity-audit.md#additional-project-snapshots). Compare the same source, worker count and build type on both revisions. Record scan and inventory times separately and explain any changes to the saved results. [Paired timing and inventory tools](../benchmarks/review/README.md)
 
 ## Implementation order
 
