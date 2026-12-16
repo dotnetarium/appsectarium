@@ -69,6 +69,33 @@ public sealed class JavaSpringAuthorizationTests
         Assert.Contains(group["method_security"]!.AsArray(), fact => (string?)fact!["value"] == "conditional");
         Assert.Contains(group["method_security"]!.AsArray(), fact => (string?)fact!["location"]?["path"] == app + "WorkshopProfile.java");
         Assert.Contains(groups, row => (string?)row!["grouping_basis"] == JavaDocument.SpringAuthorityRole && (string?)row["symbol"] == "EDITOR");
+
+        string[] memberIds = group["review_ids"]!.AsArray().Select(id => (string)id!).ToArray();
+        string[] ids = [.. memberIds, (string)disabled["review_id"]!];
+        string request = Bundle(source, artifacts, inventory, ids);
+        var bundle = JsonNode.Parse(File.ReadAllText(request));
+        var clipped = Assert.Single(bundle!["reviews"]!.AsArray(), review => (string?)review!["id"] == memberIds[0])!;
+        var facts = clipped["facts"]!.AsArray();
+        facts.Remove(Assert.Single(facts, fact => (string?)fact!["role"] == "captured_definition_context" &&
+            (string?)fact["location"]?["path"] == app + "AccessConfiguration.java"));
+        File.WriteAllText(request, bundle.ToJsonString());
+        var individual = ReviewBundles.View(request, memberIds[0]);
+        Assert.DoesNotContain(individual["helper_context"]!.AsArray(), fact => (string?)fact!["location"]?["path"] == app + "AccessConfiguration.java");
+
+        var sweep = Sweep(request, ids);
+        var configuration = Excerpt(sweep, app + "AccessConfiguration.java", "@EnableMethodSecurity");
+        var condition = Excerpt(sweep, app + "WorkshopProfile.java", "@Profile(\"workshop\")");
+        var legacyConfiguration = Excerpt(sweep, other + "OtherConfiguration.java", "@EnableGlobalMethodSecurity");
+        foreach (string id in memberIds)
+        {
+            var card = Card(sweep, id);
+            Assert.True(References(card, configuration));
+            Assert.True(References(card, condition));
+            Assert.False(References(card, legacyConfiguration));
+        }
+        var legacy = Card(sweep, (string)disabled["review_id"]!);
+        Assert.False(References(legacy, configuration));
+        Assert.True(References(legacy, legacyConfiguration));
     }
 
     [Fact]
@@ -215,7 +242,8 @@ public sealed class JavaSpringAuthorizationTests
             }
             """);
         using var artifacts = new TestRepository();
-        var entries = Entries(Inventory(source, artifacts, routes + "CatalogRoutes.java"));
+        string inventory = Inventory(source, artifacts, routes + "CatalogRoutes.java");
+        var entries = Entries(inventory);
         Assert.Equal(9, entries.Count);
         Assert.Equal(new[] { "removeDelegated", "removeExact" }, entries.Where(entry => entry!["operand_facts"] != null)
             .Select(entry => (string)entry!["symbol"]!).Order(StringComparer.Ordinal));
@@ -227,6 +255,17 @@ public sealed class JavaSpringAuthorizationTests
         var delegated = Assert.Single(entries, entry => (string?)entry!["symbol"] == "removeDelegated")!;
         Assert.Equal("deleteRecord(record) · workshop.Action.DELETE", (string?)Fact(delegated, "java_resource_mutation_argument")["value"]);
         Assert.Contains(delegated["operand_facts"]!.AsArray(), fact => (string?)fact!["value"] == "store::find");
+
+        string exactId = (string)exact["review_id"]!, delegatedId = (string)delegated["review_id"]!;
+        string unresolvedId = (string)Assert.Single(entries, entry => (string?)entry!["symbol"] == "removeDifferent")!["review_id"]!;
+        string[] ids = [exactId, delegatedId, unresolvedId];
+        var sweep = Sweep(Bundle(source, artifacts, inventory, ids), ids);
+        var rejection = Excerpt(sweep, core + "CatalogGuard.java", "deny(verb, key, book);");
+        var directGuard = Excerpt(sweep, core + "CatalogSupport.java", "rules.verify(wanted, key, result);");
+        Assert.True(References(Card(sweep, exactId), rejection));
+        Assert.True(References(Card(sweep, exactId), directGuard));
+        Assert.False(References(Card(sweep, delegatedId), directGuard));
+        Assert.Null(Card(sweep, unresolvedId)["helper_context_ids"]);
     }
 
     private static string Inventory(TestRepository source, TestRepository artifacts, params string[] routes)
@@ -244,4 +283,28 @@ public sealed class JavaSpringAuthorizationTests
 
     private static JsonNode Fact(JsonNode entry, string role) =>
         Assert.Single(entry["operand_facts"]!.AsArray(), fact => (string?)fact!["role"] == role)!;
+
+    private static string Bundle(TestRepository source, TestRepository artifacts, string inventory, string[] ids)
+    {
+        string output = System.IO.Path.Combine(artifacts.Root, "bundles");
+        ReviewBundles.BuildRun(source.Root, output, 6, false, 1_000_000, 10, null, new(Inventory: inventory, ReviewIds: ids), null);
+        return Assert.Single(Directory.GetFiles(System.IO.Path.Combine(output, "requests"), "*.json"));
+    }
+
+    private static JsonObject Sweep(string request, string[] ids)
+    {
+        var sweep = ReviewBundles.View(request, null);
+        Assert.Equal(ids.Order(StringComparer.Ordinal), sweep["reviews"]!.AsArray().Select(card => (string)card!["review_id"]!).Order(StringComparer.Ordinal));
+        return sweep;
+    }
+
+    private static JsonNode Card(JsonObject sweep, string id) =>
+        Assert.Single(sweep["reviews"]!.AsArray(), card => (string?)card!["review_id"] == id)!;
+
+    private static JsonNode Excerpt(JsonObject sweep, string path, string text) =>
+        Assert.Single(sweep["source_contexts"]!.AsArray(), context => (string?)context!["location"]?["path"] == path &&
+            ((string?)context["excerpt"])?.Contains(text, StringComparison.Ordinal) == true)!;
+
+    private static bool References(JsonNode card, JsonNode excerpt) =>
+        card["helper_context_ids"] is JsonArray refs && refs.Any(id => JsonNode.DeepEquals(id, excerpt["id"]));
 }

@@ -34,6 +34,8 @@ appsectarium investigate review-bundle-diff --before previous-run --after curren
 
 Use a card to see the selected anchor, packed source, and suggested lookups. A sweep orders cards by source and shares repeated questions and excerpts. If excerpts disagree for the same range, inspect the individual cards. Each keeps its own ID and anchor.
 
+Java authorization cards include captured Spring configuration and guard excerpts when they match the selected review's operand facts. A sweep stores repeated excerpts in `source_contexts` and links each applicable review through `helper_context_ids`. Use the card's operand locations to look up any evidence that the bundle clipped or omitted.
+
 For a branch-dependent claim, `enclosing_if_branch` gives separate source locations for the nearest `if` condition and the selected operation, along with the `then` or `else` side. It is available when Appsectarium can place the selected operation in an explicit branch in C#, JavaScript, or TypeScript. Cite both locations when the claim depends on the condition. The cue describes source structure. Reachability and effective deployment policy still need evidence when they affect the verdict.
 
 ### Require specific proof for a claim
