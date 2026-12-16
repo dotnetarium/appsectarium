@@ -144,7 +144,7 @@ internal static partial class ReviewBundles
             {
                 var helper = Helper(f, IncompleteRange(f));
                 helper["provenance"] = Copy(f["provenance"]);
-                result.Add(helper);
+                result.Add((JsonNode)helper);
             }
         if (Str(review["language"]) != "python") return result;
         foreach (var f in present)
