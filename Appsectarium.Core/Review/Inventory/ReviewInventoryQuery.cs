@@ -254,10 +254,15 @@ internal static partial class ReviewBundles
             return (RazorFact(e, "output_context"), Str(origin?["value"]) ?? Str(e["review_id"]),
                 Num(origin?["location"]?["start"]?["byte_offset"]));
         }
-        var groups = entries.Select(e => (Entry: e, Loc: OperationLocation(e))).GroupBy(row =>
-            (Path: Str(row.Entry["path"]), Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
+        var groups = entries.Select(entry =>
+        {
+            var guard = CommandFact(entry, JavaDocument.CommandPermissionRole) != null
+                ? CommandFact(entry, JavaDocument.CommandGuardRole) : null;
+            return (Entry: entry, Loc: guard?["location"] ?? OperationLocation(entry), Guard: guard);
+        }).GroupBy(row =>
+            (Path: Str(row.Guard?["location"]?["path"]) ?? Str(row.Entry["path"]), Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
              Start: Num(row.Loc?["start"]?["byte_offset"]), End: Num(row.Loc?["end"]?["byte_offset"]),
-             Razor: RazorGroup(row.Entry), Capability: Str(row.Entry["capability"]), Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
+             Guard: Str(row.Guard?["value"]), Razor: RazorGroup(row.Entry), Capability: Str(row.Entry["capability"]), Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
             .Select(group => group.OrderBy(row => Num(row.Entry["line"]))
                 .ThenBy(row => Str(row.Entry["review_id"]) ?? "", order).ToArray())
             .OrderByDescending(rows => rows.Length).ThenBy(rows => Str(rows[0].Entry["path"]) ?? "", order)
@@ -267,16 +272,30 @@ internal static partial class ReviewBundles
             totals[group.Key] = new JsonObject { ["review_count"] = group.Sum(rows => rows.Length), ["implementation_count"] = group.Count() };
         var page = Page(groups, offset, limit).Select(rows =>
         {
-            var (first, loc) = rows[0];
+            var (first, loc, guard) = rows[0];
             var result = Pick(first, "path", "symbol", "capability", "cwe_candidates");
-            result["grouping_basis"] = loc == null ? "source_label" : "callable_range";
+            result["grouping_basis"] = guard != null ? "java_command_permission_guard" : loc == null ? "source_label" : "callable_range";
             result["source_location"] = Copy(loc);
             result["review_count"] = rows.Length;
             result["verified"] = false;
             result["representative_review_id"] = Copy(first["review_id"]);
             result["review_ids"] = new JsonArray(rows.Select(row => Copy(row.Entry["review_id"])).ToArray());
             result["contracts"] = JsonStrings(rows.SelectMany(row => Contracts(row.Entry)).Select(c => c.Key).Distinct().Order(order));
-            result["checks"] = JsonStrings(["shared_implementation_and_producer", "per_site_operand_context_guards_and_effects"]);
+            result["checks"] = JsonStrings(guard != null ? JavaDocument.CommandReviewChecks :
+                ["shared_implementation_and_producer", "per_site_operand_context_guards_and_effects"]);
+            if (guard != null)
+            {
+                result["path"] = Copy(loc?["path"]);
+                result["symbol"] = Copy(guard["value"]);
+                result["shared_guard"] = Copy(guard);
+                result["members"] = MapObjects(rows.Select(row =>
+                {
+                    var member = Pick(row.Entry, "review_id", "path", "line", "symbol");
+                    member["permission"] = Copy(CommandFact(row.Entry, JavaDocument.CommandPermissionRole));
+                    if (CommandFact(row.Entry, JavaDocument.CommandResourceRole) is {} selector) member["resource_selector"] = Copy(selector);
+                    return member;
+                }));
+            }
             return result;
         });
         var report = Queue(page, groups.Count, inventory, entries.Count, offset);
@@ -285,4 +304,10 @@ internal static partial class ReviewBundles
         report["by_capability"] = totals;
         return report;
     }
+
+    private static JsonObject? CommandFact(JsonObject entry, string role) => Str(entry["rule_id"]) == "framework-authorization-review-marker"
+        ? Objects(entry["operand_facts"]).Where(fact => Str(fact["role"]) == role && Str(fact["kind"]) == "semantic_definition" &&
+            Str(fact["location"]?["path"]) is { Length: > 0 } && Num(fact["location"]?["start"]?["byte_offset"]) is {} start &&
+            Num(fact["location"]?["end"]?["byte_offset"]) > start && Str(fact["value"]) is { Length: > 0 }).SingleOrDefaultWhenUnique()
+        : null;
 }

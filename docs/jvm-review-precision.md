@@ -24,6 +24,19 @@ An initialized local Java string can contribute to the fixed SQL proof when its 
 
 The Java scanner records a tree-read proof for `ObjectMapper.readTree(String)` when it can trace the receiver to a default mapper whose source-visible uses stay within text tree reads and permitted JSON syntax configuration. The inventory retains the original payload evidence and records why the object-deserialization review closed. The proof cites the mapper allocation and any observed setting for unescaped control characters. Calls through supplied mappers, custom modules, exposed mappers, caller-supplied parsers, and `readValue` stay reviewable. [Jackson scanner](../Appsectarium.Core/Languages/Java/JavaJackson.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaProvenanceTests.cs)
 
+## Implemented command permission tracing
+
+For the Fineract command API, Appsectarium traces direct JAX-RS mutation returns from the typed command service through a fresh command builder to the declared action permission. It cites the builder, the command wrapper's permission derivation, the shared permission check, and the resource argument when that argument is bound. The implementation view groups routes by their shared source guard and retains each route's review ID, permission, and selector. Review still covers the effective Spring binding, the own-user and maker-checker branches, and the caller's authority over the selected resource. [Command analyzer](../Appsectarium.Core/Languages/Java/JavaCommandAuthorization.cs) · [Inventory regression](../tests/Appsectarium.Tests/Languages/Java/JavaCommandAuthorizationTests.cs)
+
+Run from the Fineract worktree root to include `fineract-core` as source context and limit review anchors to `fineract-provider`.
+
+```sh
+provider_files=$(mktemp)
+git ls-files 'fineract-provider/**/*.java' > "$provider_files"
+appsectarium investigate review-inventory . --files-from "$provider_files" --diff-mode full --all-marker-pages true --output provider-review
+appsectarium investigate review-inventory-list --inventory provider-review --capability authorization --selection comprehensive --group-by implementation
+```
+
 ## Implementation order
 
 Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.
