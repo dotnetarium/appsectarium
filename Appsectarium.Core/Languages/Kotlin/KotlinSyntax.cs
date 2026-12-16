@@ -146,7 +146,7 @@ internal sealed partial class KotlinDocument
     {
         if (Kind(n) is not ("simple_identifier" or "interpolated_identifier") ||
             !bindings.TryGetValue(Text(n), out var candidates)) return null;
-        if (Lookup(n) is {} binding)
+        if (LiteralLookup(n) is {} binding)
         {
             if (binding.Value < 0) return null;
             if (ConstantDeclaration(binding.Declaration)) return binding.Mutable ? null : binding;

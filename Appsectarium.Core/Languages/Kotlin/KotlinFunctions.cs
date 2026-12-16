@@ -3,24 +3,20 @@ namespace Appsectarium;
 internal sealed partial class KotlinDocument
 {
     private IReadOnlyDictionary<string, KotlinFunction[]> functions = null!;
-    private ILookup<(string Project, string Name), KotlinWebClientBean> webClientBeans = null!;
 
     internal sealed record KotlinFunction(KotlinDocument Document, int Declaration, int Arity, bool FilePrivate,
         int ReturnType, int[]? ArgumentSlots, Location Location);
 
-    internal void SetProject(IReadOnlySet<(string Package, string Name)> types, IReadOnlyDictionary<string, KotlinFunction[]> definitions,
-        ILookup<(string Project, string Name), KotlinWebClientBean> beans, JavaProject java, ILookup<string, KotlinParent> inheritance)
+    internal void SetProject(IReadOnlyDictionary<string, KotlinFunction[]> definitions,
+        JavaProject java, ILookup<string, KotlinParent> inheritance)
     {
-        projectTypes = types;
         functions = definitions;
-        webClientBeans = beans;
         javaTypes = java;
         kotlinParents = inheritance;
     }
 
-    internal IEnumerable<(string Name, KotlinFunction Function)> TopLevelFunctions(IReadOnlySet<(string Package, string Name)> types)
+    internal IEnumerable<(string Name, KotlinFunction Function)> TopLevelFunctions()
     {
-        projectTypes = types;
         if (Path.EndsWith(".kts", StringComparison.OrdinalIgnoreCase)) yield break;
         foreach (int declaration in Named(0).Where(n => Kind(n) == "function_declaration"))
         {

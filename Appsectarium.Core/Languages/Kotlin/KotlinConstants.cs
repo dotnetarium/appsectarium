@@ -16,8 +16,10 @@ internal sealed partial class KotlinDocument
 
     private ConstantIndex? constants;
 
-    internal static void BindConstants(IEnumerable<KotlinDocument> documents)
+    internal static void BindDeclarations(IEnumerable<KotlinDocument> documents)
     {
+        var types = documents.SelectMany(d => d.TopLevelTypes).ToHashSet();
+        foreach (var doc in documents) doc.projectTypes = types;
         // A module can contain both main and jvmMain. Never infer a dependency on a sibling module.
         var modules = documents.Where(d => d.Path.EndsWith(".kt", StringComparison.Ordinal))
             .GroupBy(d => KotlinKtorConfiguration.Project(d.Path, "kotlin"), StringComparer.Ordinal);
@@ -36,6 +38,7 @@ internal sealed partial class KotlinDocument
                 doc.constants = index;
                 doc.IndexConstants(index, duplicates);
             }
+            BindSpringBeans(module);
         }
     }
 
@@ -87,7 +90,7 @@ internal sealed partial class KotlinDocument
             if (suffix < 0 || !tree.Children(suffix).Any(c => Kind(c) == ".")) return null;
             root = Receiver(root);
         }
-        if (Kind(root) is not ("simple_identifier" or "interpolated_identifier") || Lookup(root) != null) return null;
+        if (Kind(root) is not ("simple_identifier" or "interpolated_identifier") || LiteralLookup(root) != null) return null;
         string first = Text(root);
         if (declaredTypes.Any(t => t.Name == first && t.Owner != 0 && Contains(t.Owner, node))) return null;
 
@@ -106,5 +109,12 @@ internal sealed partial class KotlinDocument
         if (!constants.Values.TryGetValue(canonical, out var value)) return null;
         reference = observed;
         return value;
+    }
+
+    private Binding? LiteralLookup(int node)
+    {
+        // Explicit imports precede package-level declarations, including those in the same file.
+        var binding = Lookup(node);
+        return binding is { Scope: 0 } && imports.ContainsKey(Text(node)) ? null : binding;
     }
 }
