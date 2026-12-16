@@ -256,13 +256,21 @@ internal static partial class ReviewBundles
         }
         var groups = entries.Select(entry =>
         {
-            var guard = CommandFact(entry, JavaDocument.CommandPermissionRole) != null
-                ? CommandFact(entry, JavaDocument.CommandGuardRole) : null;
-            return (Entry: entry, Loc: guard?["location"] ?? OperationLocation(entry), Guard: guard);
+            var guard = JavaAuthorizationFact(entry, JavaDocument.CommandPermissionRole) != null
+                ? JavaAuthorizationFact(entry, JavaDocument.CommandGuardRole) : null;
+            var policy = JavaAuthorizationFact(entry, JavaDocument.SpringAuthorityRole);
+            var configs = policy == null ? [] : JavaAuthorizationFacts(entry, JavaDocument.SpringMethodSecurityRole)
+                .OrderBy(config => config["location"]!.ToJsonString(), StringComparer.Ordinal).ToArray();
+            if (configs.Length == 0 || configs.Any(config => Str(config["value"]) is not ("enabled" or "conditional"))) policy = null;
+            var location = policy != null ? configs[0]["location"] : guard?["location"] ?? OperationLocation(entry);
+            string? springKey = policy == null ? null : Str(policy["value"]) + "\n" + string.Join('\n', configs.Select(config => config.ToJsonString()));
+            return (Entry: entry, Loc: location, Guard: guard, SpringPolicy: policy, SpringKey: springKey);
         }).GroupBy(row =>
-            (Path: Str(row.Guard?["location"]?["path"]) ?? Str(row.Entry["path"]), Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
+            (Path: Str((row.Guard != null || row.SpringPolicy != null ? row.Loc : null)?["path"]) ?? Str(row.Entry["path"]),
+             Symbol: row.Loc == null ? Str(row.Entry["symbol"]) : null,
              Start: Num(row.Loc?["start"]?["byte_offset"]), End: Num(row.Loc?["end"]?["byte_offset"]),
-             Guard: Str(row.Guard?["value"]), Razor: RazorGroup(row.Entry), Capability: Str(row.Entry["capability"]), Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
+             Guard: Str(row.Guard?["value"]), row.SpringKey, Razor: RazorGroup(row.Entry), Capability: Str(row.Entry["capability"]),
+             Cwes: row.Entry["cwe_candidates"]?.ToJsonString()))
             .Select(group => group.OrderBy(row => Num(row.Entry["line"]))
                 .ThenBy(row => Str(row.Entry["review_id"]) ?? "", order).ToArray())
             .OrderByDescending(rows => rows.Length).ThenBy(rows => Str(rows[0].Entry["path"]) ?? "", order)
@@ -272,30 +280,48 @@ internal static partial class ReviewBundles
             totals[group.Key] = new JsonObject { ["review_count"] = group.Sum(rows => rows.Length), ["implementation_count"] = group.Count() };
         var page = Page(groups, offset, limit).Select(rows =>
         {
-            var (first, loc, guard) = rows[0];
+            var (first, loc, guard, policy, _) = rows[0];
             var result = Pick(first, "path", "symbol", "capability", "cwe_candidates");
-            result["grouping_basis"] = guard != null ? "java_command_permission_guard" : loc == null ? "source_label" : "callable_range";
+            result["grouping_basis"] = policy != null ? JavaDocument.SpringAuthorityRole : guard != null ? JavaDocument.CommandGuardRole :
+                loc == null ? "source_label" : "callable_range";
             result["source_location"] = Copy(loc);
             result["review_count"] = rows.Length;
             result["verified"] = false;
             result["representative_review_id"] = Copy(first["review_id"]);
             result["review_ids"] = new JsonArray(rows.Select(row => Copy(row.Entry["review_id"])).ToArray());
             result["contracts"] = JsonStrings(rows.SelectMany(row => Contracts(row.Entry)).Select(c => c.Key).Distinct().Order(order));
-            result["checks"] = JsonStrings(guard != null ? JavaDocument.CommandReviewChecks :
+            result["checks"] = JsonStrings(policy != null ? JavaDocument.SpringAuthorizationChecks : guard != null ? JavaDocument.CommandReviewChecks :
                 ["shared_implementation_and_producer", "per_site_operand_context_guards_and_effects"]);
             if (guard != null)
             {
                 result["path"] = Copy(loc?["path"]);
                 result["symbol"] = Copy(guard["value"]);
                 result["shared_guard"] = Copy(guard);
-                if (CommandFact(first, JavaDocument.CommandDenialRole) is {} denial) result["denial"] = Copy(denial);
+                if (JavaAuthorizationFact(first, JavaDocument.CommandDenialRole) is {} denial) result["denial"] = Copy(denial);
                 result["members"] = MapObjects(rows.Select(row =>
                 {
                     var member = Pick(row.Entry, "review_id", "path", "line", "symbol");
-                    member["permission"] = Copy(CommandFact(row.Entry, JavaDocument.CommandPermissionRole));
-                    var selectors = CommandFacts(row.Entry, JavaDocument.CommandResourceRole).ToArray();
+                    member["permission"] = Copy(JavaAuthorizationFact(row.Entry, JavaDocument.CommandPermissionRole));
+                    var selectors = JavaAuthorizationFacts(row.Entry, JavaDocument.CommandResourceRole).ToArray();
                     if (selectors is [var selector]) member["resource_selector"] = Copy(selector);
                     else if (selectors.Length > 1) member["resource_selectors"] = MapObjects(selectors.Select(fact => (JsonObject)fact.DeepClone()));
+                    return member;
+                }));
+            }
+            if (policy != null)
+            {
+                result["path"] = Copy(loc?["path"]);
+                result["symbol"] = Copy(policy["value"]);
+                result["method_security"] = MapObjects(JavaAuthorizationFacts(first, JavaDocument.SpringMethodSecurityRole)
+                    .Concat(JavaAuthorizationFacts(first, JavaDocument.SpringSecurityConditionRole))
+                    .DistinctBy(fact => fact["location"]!.ToJsonString()).Select(fact => (JsonObject)fact.DeepClone()));
+                result["members"] = MapObjects(rows.Select(row =>
+                {
+                    var member = Pick(row.Entry, "review_id", "path", "line", "symbol");
+                    member["authority_policy"] = Copy(row.SpringPolicy);
+                    var resourceFacts = Objects(row.Entry["operand_facts"]).Where(fact => JavaDocument.IsSpringResourceGuardRole(Str(fact["role"])))
+                        .Select(fact => (JsonObject)fact.DeepClone()).ToArray();
+                    if (resourceFacts.Length > 0) member["resource_check"] = MapObjects(resourceFacts);
                     return member;
                 }));
             }
@@ -308,9 +334,9 @@ internal static partial class ReviewBundles
         return report;
     }
 
-    private static JsonObject? CommandFact(JsonObject entry, string role) => CommandFacts(entry, role).SingleOrDefaultWhenUnique();
+    private static JsonObject? JavaAuthorizationFact(JsonObject entry, string role) => JavaAuthorizationFacts(entry, role).SingleOrDefaultWhenUnique();
 
-    private static IEnumerable<JsonObject> CommandFacts(JsonObject entry, string role) => Str(entry["rule_id"]) == "framework-authorization-review-marker"
+    private static IEnumerable<JsonObject> JavaAuthorizationFacts(JsonObject entry, string role) => Str(entry["rule_id"]) == "framework-authorization-review-marker"
         ? Objects(entry["operand_facts"]).Where(fact => Str(fact["role"]) == role && Str(fact["kind"]) == "semantic_definition" &&
             Str(fact["location"]?["path"]) is { Length: > 0 } && Num(fact["location"]?["start"]?["byte_offset"]) is {} start &&
             Num(fact["location"]?["end"]?["byte_offset"]) > start && Str(fact["value"]) is { Length: > 0 })

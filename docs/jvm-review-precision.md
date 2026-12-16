@@ -37,6 +37,12 @@ appsectarium investigate review-inventory . --files-from "$provider_files" --dif
 appsectarium investigate review-inventory-list --inventory provider-review --capability authorization --selection comprehensive --group-by implementation
 ```
 
+## Implemented Spring MVC authorization context
+
+Appsectarium attaches literal `hasAuthority` and `hasAnyAuthority` policies from `@PreAuthorize` to mutation reviews. The implementation view groups routes with the same authority set and candidate method-security configuration. Each group retains individual review IDs and source locations. Spring profiles and conditional registrations remain visible, and each route still requires a decision about effective configuration and caller authority. [Spring policy analysis](../Appsectarium.Core/Languages/Java/JavaSpringAuthorization.cs)
+
+The scanner also follows an entity returned by an inherited helper into a typed mutation call. It can follow a source-visible lookup method reference, recognize branches controlled by the requested operation, and cite the predicate and rejecting statement. Reassigned objects, incompatible operations, ambiguous declarations, and catches that return a fallback can leave the handoff unresolved. [Resource analysis](../Appsectarium.Core/Languages/Java/JavaSpringResourceGuards.cs) · [Inventory regressions](../tests/Appsectarium.Tests/Languages/Java/JavaSpringAuthorizationTests.cs)
+
 ## Implementation order
 
 Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.

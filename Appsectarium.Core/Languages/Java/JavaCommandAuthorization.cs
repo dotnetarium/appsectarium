@@ -207,8 +207,10 @@ internal sealed partial class JavaDocument
         string shortName = ShortName(resolved.QualifiedName);
         if (tree.Ancestors(type).Any(n => SqlTypeParameter(n, shortName)) ||
             nestedTypes.TryGetValue(shortName, out var owners) && owners.Any(owner => Contains(owner, type))) return null;
+        int generic = observed.IndexOf('<');
+        string rawType = generic < 0 ? observed : observed[..generic].TrimEnd();
         return TypeMatches(observed, resolved.QualifiedName, type, context.TypeNames) ||
-            observed == shortName && resolved.Document.Package == Package ? resolved : null;
+            rawType == shortName && resolved.Document.Package == Package ? resolved : null;
     }
 
     private Binding? CommandLocal(int use, int before) => Lookup(use) is { IsField: false } local && Stable(local, before) &&
