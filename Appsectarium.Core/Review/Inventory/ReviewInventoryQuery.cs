@@ -288,11 +288,14 @@ internal static partial class ReviewBundles
                 result["path"] = Copy(loc?["path"]);
                 result["symbol"] = Copy(guard["value"]);
                 result["shared_guard"] = Copy(guard);
+                if (CommandFact(first, JavaDocument.CommandDenialRole) is {} denial) result["denial"] = Copy(denial);
                 result["members"] = MapObjects(rows.Select(row =>
                 {
                     var member = Pick(row.Entry, "review_id", "path", "line", "symbol");
                     member["permission"] = Copy(CommandFact(row.Entry, JavaDocument.CommandPermissionRole));
-                    if (CommandFact(row.Entry, JavaDocument.CommandResourceRole) is {} selector) member["resource_selector"] = Copy(selector);
+                    var selectors = CommandFacts(row.Entry, JavaDocument.CommandResourceRole).ToArray();
+                    if (selectors is [var selector]) member["resource_selector"] = Copy(selector);
+                    else if (selectors.Length > 1) member["resource_selectors"] = MapObjects(selectors.Select(fact => (JsonObject)fact.DeepClone()));
                     return member;
                 }));
             }
@@ -305,9 +308,11 @@ internal static partial class ReviewBundles
         return report;
     }
 
-    private static JsonObject? CommandFact(JsonObject entry, string role) => Str(entry["rule_id"]) == "framework-authorization-review-marker"
+    private static JsonObject? CommandFact(JsonObject entry, string role) => CommandFacts(entry, role).SingleOrDefaultWhenUnique();
+
+    private static IEnumerable<JsonObject> CommandFacts(JsonObject entry, string role) => Str(entry["rule_id"]) == "framework-authorization-review-marker"
         ? Objects(entry["operand_facts"]).Where(fact => Str(fact["role"]) == role && Str(fact["kind"]) == "semantic_definition" &&
             Str(fact["location"]?["path"]) is { Length: > 0 } && Num(fact["location"]?["start"]?["byte_offset"]) is {} start &&
-            Num(fact["location"]?["end"]?["byte_offset"]) > start && Str(fact["value"]) is { Length: > 0 }).SingleOrDefaultWhenUnique()
-        : null;
+            Num(fact["location"]?["end"]?["byte_offset"]) > start && Str(fact["value"]) is { Length: > 0 })
+        : [];
 }

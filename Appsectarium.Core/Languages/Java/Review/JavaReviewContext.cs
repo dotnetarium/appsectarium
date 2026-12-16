@@ -44,7 +44,7 @@ internal static partial class ReviewBundles
             if (rule == "framework-authorization-review-marker")
                 foreach (var fact in Objects(anchor["context"]?["operand_facts"]).Where(f => Str(f["role"]) is
                     JavaDocument.CommandPermissionRole or JavaDocument.CommandGuardRole or JavaDocument.CommandResourceRole or
-                    JavaDocument.CommandBuilderRole or JavaDocument.CommandDerivationRole))
+                    JavaDocument.CommandBuilderRole or JavaDocument.CommandDerivationRole or JavaDocument.CommandDenialRole))
                 {
                     if (fact["location"] is not {} definition || Str(definition["path"]) is not {} definitionPath || !input.Files.ContainsKey(definitionPath)) continue;
                     facts.Add(SourceFact("captured_definition_context", V(fact, "value"), definition, Start(fact), End(fact), null,

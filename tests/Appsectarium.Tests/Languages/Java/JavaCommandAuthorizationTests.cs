@@ -11,116 +11,126 @@ public sealed class JavaCommandAuthorizationTests
         using var source = new TestRepository();
         using var artifacts = new TestRepository();
         const string route = "provider/src/main/java/catalog/CatalogResource.java";
-        const string domain = "core/src/main/java/org/apache/fineract/commands/domain/";
-        const string service = "core/src/main/java/org/apache/fineract/commands/service/";
+        const string domain = "core/src/main/java/catalog/records/";
+        const string service = "core/src/main/java/catalog/workflow/";
         source.Write(route, """
             package catalog;
             import jakarta.ws.rs.POST;
             import jakarta.ws.rs.PUT;
             import jakarta.ws.rs.Path;
             import jakarta.ws.rs.PathParam;
-            import org.apache.fineract.commands.domain.CommandWrapper;
-            import org.apache.fineract.commands.service.CommandWrapperBuilder;
-            import org.apache.fineract.commands.service.PortfolioCommandSourceWritePlatformService;
+            import catalog.records.BookRequest;
+            import catalog.workflow.BookRequestDraft;
+            import catalog.workflow.BookSubmission;
             @Path("books")
             public class CatalogResource {
-                private final PortfolioCommandSourceWritePlatformService commands;
-                public CatalogResource(PortfolioCommandSourceWritePlatformService commands) { this.commands = commands; }
+                private final BookSubmission commands;
+                public CatalogResource(BookSubmission commands) { this.commands = commands; }
                 @POST
                 public Object createBook(String data) {
-                    final CommandWrapper command = new CommandWrapperBuilder().createBook().withJson(data).build();
-                    return commands.logCommandSource(command);
+                    final BookRequest command = new BookRequestDraft().createBook().withJson(data).finish();
+                    return commands.submit(command);
                 }
-                @PUT @Path("{id}")
-                public Object updateBook(@PathParam("id") Long id) {
-                    return this.commands.logCommandSource(new CommandWrapperBuilder().updateBook(id).build());
+                @PUT @Path("{key}")
+                public Object updateBook(@PathParam("key") String catalogKey) {
+                    return this.commands.submit(new BookRequestDraft().updateBook(catalogKey).finish());
                 }
                 @POST @Path("drafts")
                 public Object createDraft(String action) {
-                    return commands.logCommandSource(new CommandWrapperBuilder().selectAction(action).build());
+                    return commands.submit(new BookRequestDraft().selectAction(action).finish());
                 }
             }
             """);
-        source.Write(domain + "CommandWrapperConstants.java", """
-            package org.apache.fineract.commands.domain;
-            public final class CommandWrapperConstants {
+        source.Write(domain + "BookTerms.java", """
+            package catalog.records;
+            public final class BookTerms {
                 public static final String CREATE = "CREATE";
                 public static final String UPDATE = "UPDATE";
                 public static final String BOOK = "BOOK";
             }
             """);
-        source.Write(domain + "CommandWrapper.java", """
-            package org.apache.fineract.commands.domain;
-            public class CommandWrapper {
-                private final String taskPermissionName;
-                private final Long entityId;
-                public CommandWrapper(String action, String entity, Long id) {
-                    this.taskPermissionName = action + "_" + entity;
-                    this.entityId = id;
+        source.Write(domain + "BookRequest.java", """
+            package catalog.records;
+            public class BookRequest {
+                private final String scopeToken;
+                private final String recordKey;
+                public BookRequest(String action, String entity, String id) {
+                    this.scopeToken = action + "/" + entity;
+                    this.recordKey = id;
                 }
-                public String getTaskPermissionName() { return this.taskPermissionName; }
+                public String readScope() { return this.scopeToken; }
             }
             """);
-        source.Write(service + "CommandWrapperBuilder.java", """
-            package org.apache.fineract.commands.service;
-            import static org.apache.fineract.commands.domain.CommandWrapperConstants.CREATE;
-            import static org.apache.fineract.commands.domain.CommandWrapperConstants.UPDATE;
-            import static org.apache.fineract.commands.domain.CommandWrapperConstants.BOOK;
-            import org.apache.fineract.commands.domain.CommandWrapper;
-            public class CommandWrapperBuilder {
-                private String actionName, entityName, json;
-                private Long entityId;
-                public CommandWrapperBuilder createBook() {
-                    this.actionName = CREATE;
-                    this.entityName = BOOK;
+        source.Write(service + "BookRequestDraft.java", """
+            package catalog.workflow;
+            import static catalog.records.BookTerms.CREATE;
+            import static catalog.records.BookTerms.UPDATE;
+            import static catalog.records.BookTerms.BOOK;
+            import catalog.records.BookRequest;
+            public class BookRequestDraft {
+                private String verb, catalogName, json;
+                private String recordKey;
+                public BookRequestDraft createBook() {
+                    this.verb = CREATE;
+                    this.catalogName = BOOK;
                     return this;
                 }
-                public CommandWrapperBuilder updateBook(Long id) {
-                    this.actionName = UPDATE;
-                    this.entityName = BOOK;
-                    this.entityId = id;
+                public BookRequestDraft updateBook(String id) {
+                    this.verb = UPDATE;
+                    this.catalogName = BOOK;
+                    this.recordKey = id;
                     return this;
                 }
-                public CommandWrapperBuilder selectAction(String action) {
-                    this.actionName = action;
-                    this.entityName = BOOK;
+                public BookRequestDraft selectAction(String action) {
+                    this.verb = action;
+                    this.catalogName = BOOK;
                     return this;
                 }
-                public CommandWrapperBuilder withJson(String text) { this.json = text; return this; }
-                public CommandWrapper build() { return new CommandWrapper(this.actionName, this.entityName, this.entityId); }
+                public BookRequestDraft withJson(String text) { this.json = text; return this; }
+                public BookRequest finish() { return new BookRequest(this.verb, this.catalogName, this.recordKey); }
             }
             """);
-        source.Write(service + "PortfolioCommandSourceWritePlatformService.java", """
-            package org.apache.fineract.commands.service;
-            import org.apache.fineract.commands.domain.CommandWrapper;
-            public interface PortfolioCommandSourceWritePlatformService {
-                Object logCommandSource(CommandWrapper wrapper);
+        source.Write(service + "BookSubmission.java", """
+            package catalog.workflow;
+            import catalog.records.BookRequest;
+            public interface BookSubmission {
+                Object submit(BookRequest wrapper);
             }
             """);
-        source.Write(service + "CommandService.java", """
-            package org.apache.fineract.commands.service;
-            import org.apache.fineract.commands.domain.CommandWrapper;
-            import org.apache.fineract.useradministration.domain.AppUser;
+        source.Write(service + "CatalogSubmissionService.java", """
+            package catalog.workflow;
+            import catalog.records.BookRequest;
+            import catalog.identity.Actor;
             import org.springframework.stereotype.Service;
             @Service
-            public class CommandService implements PortfolioCommandSourceWritePlatformService {
+            public class CatalogSubmissionService implements BookSubmission {
                 private final Context context;
                 private final Handler handler;
-                CommandService(Context context, Handler handler) { this.context = context; this.handler = handler; }
-                public Object logCommandSource(CommandWrapper wrapper) {
-                    final AppUser user = context.authenticatedUser(wrapper);
-                    final String permission = wrapper.getTaskPermissionName();
-                    user.validateHasPermissionTo(permission);
-                    return handler.executeCommand(wrapper);
+                CatalogSubmissionService(Context context, Handler handler) { this.context = context; this.handler = handler; }
+                public Object submit(BookRequest wrapper) {
+                    final Actor user = context.currentActor(wrapper);
+                    final String permission = wrapper.readScope();
+                    user.requireScope(permission);
+                    return handler.apply(wrapper);
                 }
-                interface Context { AppUser authenticatedUser(CommandWrapper wrapper); }
-                interface Handler { Object executeCommand(CommandWrapper wrapper); }
+                interface Context { Actor currentActor(BookRequest wrapper); }
+                interface Handler { Object apply(BookRequest wrapper); }
             }
             """);
-        source.Write("core/src/main/java/org/apache/fineract/useradministration/domain/AppUser.java", """
-            package org.apache.fineract.useradministration.domain;
-            public abstract class AppUser { public abstract void validateHasPermissionTo(String permission); }
-            """);
+        const string actorPath = "core/src/main/java/catalog/identity/Actor.java";
+        const string actor = """
+            package catalog.identity;
+            import java.util.Set;
+            import org.springframework.security.access.AccessDeniedException;
+            public class Actor {
+                private final Set<String> grants;
+                public Actor(Set<String> grants) { this.grants = grants; }
+                public void requireScope(String permission) {
+                    if (!grants.contains(permission)) throw new AccessDeniedException(permission);
+                }
+            }
+            """;
+        source.Write(actorPath, actor);
 
         string fileList = System.IO.Path.Combine(artifacts.Root, "provider-files.txt");
         File.WriteAllText(fileList, route);
@@ -134,10 +144,10 @@ public sealed class JavaCommandAuthorizationTests
         var update = Assert.Single(listed, entry => (string?)entry!["symbol"] == "updateBook")!;
         var draft = Assert.Single(listed, entry => (string?)entry!["symbol"] == "createDraft")!;
         Assert.Null(draft["operand_facts"]);
-        Assert.Equal("CREATE_BOOK", (string?)Fact(create, JavaDocument.CommandPermissionRole)["value"]);
-        Assert.Equal("UPDATE_BOOK", (string?)Fact(update, JavaDocument.CommandPermissionRole)["value"]);
-        Assert.Equal("id", (string?)Fact(update, JavaDocument.CommandResourceRole)["value"]);
-        Assert.Equal(service + "CommandService.java", (string?)Fact(update, JavaDocument.CommandGuardRole)["location"]!["path"]);
+        Assert.Equal("CREATE/BOOK", (string?)Fact(create, JavaDocument.CommandPermissionRole)["value"]);
+        Assert.Equal("UPDATE/BOOK", (string?)Fact(update, JavaDocument.CommandPermissionRole)["value"]);
+        Assert.Equal("catalogKey", (string?)Fact(update, JavaDocument.CommandResourceRole)["value"]);
+        Assert.Equal(service + "CatalogSubmissionService.java", (string?)Fact(update, JavaDocument.CommandGuardRole)["location"]!["path"]);
         var groups = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Grouping: "implementation"))["groups"]!.AsArray();
         Assert.Equal(2, groups.Count);
         var grouped = Assert.Single(groups, group => (string?)group!["grouping_basis"] == "java_command_permission_guard")!;
@@ -145,16 +155,23 @@ public sealed class JavaCommandAuthorizationTests
         Assert.False((bool)grouped["verified"]!);
         Assert.Equal(new[] { (string)create["review_id"]!, (string)update["review_id"]! }.Order(StringComparer.Ordinal),
             grouped["review_ids"]!.AsArray().Select(id => (string)id!).Order(StringComparer.Ordinal));
-        Assert.Contains(grouped["members"]!.AsArray(), member => (string?)member!["permission"]?["value"] == "UPDATE_BOOK" &&
-            (string?)member["resource_selector"]?["value"] == "id");
+        Assert.Contains(grouped["members"]!.AsArray(), member => (string?)member!["permission"]?["value"] == "UPDATE/BOOK" &&
+            (string?)member["resource_selector"]?["value"] == "catalogKey");
 
-        source.Write(service + "AlternateCommandService.java", """
-            package org.apache.fineract.commands.service;
-            import org.apache.fineract.commands.domain.CommandWrapper;
+        source.Write(actorPath, actor.Replace("new AccessDeniedException(permission)", "new IllegalArgumentException(permission)", StringComparison.Ordinal));
+        string unclassified = System.IO.Path.Combine(artifacts.Root, "unclassified");
+        ReviewBundles.CreateInventory(source.Root, unclassified, false, changes, null, null, out _, allMarkerPages: true);
+        Assert.All(ReviewBundles.InventoryList(unclassified, new(Selection: "comprehensive"))["entries"]!.AsArray(),
+            entry => Assert.Null(entry!["operand_facts"]));
+        source.Write(actorPath, actor);
+
+        source.Write(service + "SecondarySubmission.java", """
+            package catalog.workflow;
+            import catalog.records.BookRequest;
             import org.springframework.stereotype.Service;
             @Service
-            public class AlternateCommandService implements PortfolioCommandSourceWritePlatformService {
-                public Object logCommandSource(CommandWrapper wrapper) { return null; }
+            public class SecondarySubmission implements BookSubmission {
+                public Object submit(BookRequest wrapper) { return null; }
             }
             """);
         string ambiguous = System.IO.Path.Combine(artifacts.Root, "ambiguous");
