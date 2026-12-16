@@ -7,6 +7,13 @@ internal sealed partial class JavaDocument
     private readonly HashSet<int> fixedSqlHelpers = [];
     private HashSet<(int Method, string Name)>? sqlShadowNames;
 
+    private sealed class FixedSqlAnalysis
+    {
+        internal int Budget = 768;
+        internal List<OperandFact>? Constants;
+        internal int ConstantCount => Constants?.Count ?? 0;
+    }
+
     private void RecordSqlShadow(int declaration, int name)
     {
         if (Kind(name) == "identifier") (sqlShadowNames ??= []).Add((Method(declaration), Text(name)));
@@ -15,15 +22,17 @@ internal sealed partial class JavaDocument
     private bool SqlNameCanBeShadowed(int use) => Kind(use) == "identifier" &&
         sqlShadowNames?.Contains((Method(use), Text(use))) == true;
 
-    private bool FixedSqlText(int expression)
+    private bool FixedSqlText(int expression, out List<OperandFact>? constants)
     {
-        int budget = 768;
-        return FixedSqlText(expression, 64, ref budget);
+        var analysis = new FixedSqlAnalysis();
+        bool fixedText = FixedSqlText(expression, 64, analysis);
+        constants = analysis.Constants;
+        return fixedText;
     }
 
-    private bool FixedSqlText(int expression, int depth, ref int budget)
+    private bool FixedSqlText(int expression, int depth, FixedSqlAnalysis analysis)
     {
-        if (--budget < 0 || depth == 0 || !Valid(expression)) return false;
+        if (--analysis.Budget < 0 || depth == 0 || !Valid(expression)) return false;
         int n = Unwrap(expression);
         depth--;
         switch (Kind(n))
@@ -34,14 +43,19 @@ internal sealed partial class JavaDocument
                 "octal_integer_literal" or "decimal_floating_point_literal" or "hex_floating_point_literal" or "true" or "false":
                 return true;
             case "binary_expression" when FieldText(n, "operator") == "+":
-                return FixedSqlText(Field(n, "left"), depth, ref budget) && FixedSqlText(Field(n, "right"), depth, ref budget);
+                return FixedSqlText(Field(n, "left"), depth, analysis) && FixedSqlText(Field(n, "right"), depth, analysis);
             case "ternary_expression":
-                return FixedSqlText(Field(n, "consequence"), depth, ref budget) && FixedSqlText(Field(n, "alternative"), depth, ref budget);
+                return FixedSqlText(Field(n, "consequence"), depth, analysis) && FixedSqlText(Field(n, "alternative"), depth, analysis);
             case "identifier" or "field_access":
-                return SqlBinding(n) is {} binding && FixedSqlText(SqlInitializer(binding), depth, ref budget);
+                return SqlBinding(n) is {} binding ? FixedSqlText(SqlInitializer(binding), depth, analysis) : FixedSqlConstant(n, analysis);
             case "method_invocation" when Args(n).Length == 0:
-                return Operation(n) == "toString" && FixedSqlBuilder(Receiver(n), depth, ref budget) ||
-                    FixedSqlHelper(SqlHelperTarget(n), depth, ref budget);
+                if (Operation(n) == "toString")
+                {
+                    int checkpoint = analysis.ConstantCount;
+                    if (FixedSqlBuilder(Receiver(n), depth, analysis)) return true;
+                    analysis.Constants?.RemoveRange(checkpoint, analysis.ConstantCount - checkpoint);
+                }
+                return FixedSqlHelper(SqlHelperTarget(n), depth, analysis);
             default:
                 return false;
         }
@@ -94,7 +108,7 @@ internal sealed partial class JavaDocument
     private bool SqlTypeParameter(int declaration, string name) => Named(Field(declaration, "type_parameters"))
         .Any(parameter => Text(Named(parameter).FirstOrDefault(n => Kind(n) == "type_identifier", -1)) == name);
 
-    private bool SqlBuilderNameIsUnshadowed(int owner, string name, JavaProject context, int depth, ref int budget)
+    private bool SqlInheritedNameIsUnshadowed(int owner, string name, JavaProject context, int depth, ref int budget, bool includeFields = false)
     {
         if (depth == 0 || budget < 0) return false;
         foreach (int type in SqlBaseTypes(owner))
@@ -102,9 +116,8 @@ internal sealed partial class JavaDocument
             if (!Valid(type)) return false;
             if (TypeAny(Text(type), SqlKnownBaseTypes, type, context.TypeNames)) continue;
             if (--budget < 0 || SqlSourceBaseName(owner, type, context) is not {} canonical || context.Find(canonical) is not {} parent ||
-                parent.Document.Named(parent.Document.Field(parent.Node, "body")).Any(member =>
-                    TypeDeclaration(parent.Document.Kind(member)) && parent.Document.FieldText(member, "name") == name) ||
-                !parent.Document.SqlBuilderNameIsUnshadowed(parent.Node, name, context, depth - 1, ref budget)) return false;
+                parent.Document.SqlDeclaresMember(parent.Node, name, includeFields) ||
+                !parent.Document.SqlInheritedNameIsUnshadowed(parent.Node, name, context, depth - 1, ref budget, includeFields)) return false;
         }
         return true;
     }
@@ -183,12 +196,13 @@ internal sealed partial class JavaDocument
         return exactInstance || HasModifier(owner, "final") || HasModifier(resolved, "final") || HasModifier(resolved, "private") ? resolved : -1;
     }
 
-    private bool FixedSqlHelper(int method, int depth, ref int budget)
+    private bool FixedSqlHelper(int method, int depth, FixedSqlAnalysis analysis)
     {
-        if (method < 0 || depth == 0 || budget < 0) return false;
+        if (method < 0 || depth == 0 || analysis.Budget < 0) return false;
         if (fixedSqlHelpers.Contains(method)) return true;
         int body = Field(method, "body");
         if (!Valid(body)) return false;
+        int checkpoint = analysis.ConstantCount;
         bool sawReturn = false;
         for (int n = body + 1; n < tree[body].Next; n++)
         {
@@ -198,21 +212,21 @@ internal sealed partial class JavaDocument
                 continue;
             }
             if (Kind(n) != "return_statement") continue;
-            if (!FixedSqlText(Named(n).FirstOrDefault(-1), depth, ref budget)) return false;
+            if (!FixedSqlText(Named(n).FirstOrDefault(-1), depth, analysis)) return false;
             sawReturn = true;
         }
-        if (sawReturn) fixedSqlHelpers.Add(method);
+        if (sawReturn && analysis.ConstantCount == checkpoint) fixedSqlHelpers.Add(method);
         return sawReturn;
     }
 
-    private bool FixedSqlBuilder(int receiver, int depth, ref int budget)
+    private bool FixedSqlBuilder(int receiver, int depth, FixedSqlAnalysis analysis)
     {
         receiver = Unwrap(receiver);
-        if (Kind(receiver) == "object_creation_expression") return FixedBuilderCreation(receiver, depth, ref budget);
+        if (Kind(receiver) == "object_creation_expression") return FixedBuilderCreation(receiver, depth, analysis);
         if (Operation(receiver) == "append" && Args(receiver) is [int value] && depth > 0)
-            return FixedSqlText(value, depth - 1, ref budget) && FixedSqlBuilder(Receiver(receiver), depth - 1, ref budget);
+            return FixedSqlText(value, depth - 1, analysis) && FixedSqlBuilder(Receiver(receiver), depth - 1, analysis);
         if (Kind(receiver) != "identifier" || SqlBinding(receiver) is not { IsField: false } binding ||
-            !FixedBuilderCreation(binding.Value, depth, ref budget)) return false;
+            !FixedBuilderCreation(binding.Value, depth, analysis)) return false;
 
         string name = Text(binding.Name);
         for (int n = tree[binding.Name].Next; n < tree[binding.Scope].Next; n++)
@@ -220,7 +234,7 @@ internal sealed partial class JavaDocument
             if (Kind(n) != "identifier" || Text(n) != name || Lookup(n) != binding) continue;
             int call = tree[n].Parent;
             if (Receiver(call) != n || Method(call) != Method(receiver) || RepeatedSqlBuilderUse(call, binding.Scope)) return false;
-            while (Operation(call) == "append" && Args(call) is [int appended] && FixedSqlText(appended, depth, ref budget))
+            while (Operation(call) == "append" && Args(call) is [int appended] && FixedSqlText(appended, depth, analysis))
             {
                 int parent = tree[call].Parent;
                 if (Kind(parent) == "expression_statement") { call = parent; break; }
@@ -235,7 +249,7 @@ internal sealed partial class JavaDocument
     private bool RepeatedSqlBuilderUse(int call, int scope) => tree.Ancestors(call).TakeWhile(parent => parent != scope).Any(parent =>
         Kind(parent) is "lambda_expression" or "class_body" or "for_statement" or "enhanced_for_statement" or "while_statement" or "do_statement");
 
-    private bool FixedBuilderCreation(int creation, int depth, ref int budget)
+    private bool FixedBuilderCreation(int creation, int depth, FixedSqlAnalysis analysis)
     {
         if (Kind(creation) != "object_creation_expression") return false;
         string type = FieldText(creation, "type");
@@ -245,12 +259,12 @@ internal sealed partial class JavaDocument
         {
             if (staticImports.Any(import => ShortName(import) == type)) return false;
             for (int owner = SqlOwner(creation); owner >= 0; owner = SqlOwner(owner))
-                if (!SqlBuilderNameIsUnshadowed(owner, type, project, 16, ref budget)) return false;
+                if (!SqlInheritedNameIsUnshadowed(owner, type, project, 16, ref analysis.Budget)) return false;
         }
         return Args(creation) switch
         {
             [] => true,
-            [int initial] => FixedSqlText(initial, depth, ref budget),
+            [int initial] => FixedSqlText(initial, depth, analysis),
             _ => false
         };
     }

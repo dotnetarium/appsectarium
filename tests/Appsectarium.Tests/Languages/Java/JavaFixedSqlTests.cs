@@ -6,6 +6,100 @@ namespace Appsectarium.Java.Tests;
 public sealed class JavaFixedSqlTests
 {
     [Fact]
+    public void FixedQueriesResolveOnlyOwnedStaticStringDeclarations()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("catalog/shared/Clauses.java", """
+            package catalog.shared;
+            public final class Clauses {
+                public static final String FILTER = "where title = ?";
+                public static final String ORDER = "order by title";
+                public static final String RUNTIME = System.getenv("BOOK_FILTER");
+            }
+            """);
+        source.Write("catalog/app/Base.java", """
+            package catalog.app;
+            public interface Base {
+                QuerySource FILTER = new QuerySource();
+            }
+            class QuerySource {
+                String FILTER = System.getenv("BOOK_FILTER");
+                @Override public String toString() { return FILTER; }
+            }
+            """);
+        source.Write("catalog/app/Catalog.java", """
+            package catalog.app;
+            import java.sql.Statement;
+            import catalog.shared.Clauses;
+            import static catalog.shared.Clauses.FILTER;
+            import static catalog.shared.Clauses.ORDER;
+            class Catalog {
+                private static final class Projection {
+                    private static final String COLUMNS = "title from books ";
+                }
+                private String query() {
+                    return "select " + Projection.COLUMNS + Clauses.FILTER;
+                }
+                void qualified(Statement db) throws Exception {
+                    db.executeQuery(query());
+                }
+                void imported(Statement db) throws Exception {
+                    db.executeQuery("select title from books " + ORDER);
+                }
+                void runtime(Statement db) throws Exception {
+                    db.executeQuery("select title from books " + Clauses.RUNTIME);
+                }
+                void valueReceiver(Statement db, QuerySource Clauses) throws Exception {
+                    db.executeQuery("select title from books " + Clauses.FILTER);
+                }
+                void localShadow(Statement db, String ORDER) throws Exception {
+                    db.executeQuery("select title from books " + ORDER);
+                }
+                Base anonymous() {
+                    return new Base() {
+                        void anonymousShadow(Statement db) throws Exception {
+                            db.executeQuery("select title from books " + FILTER);
+                        }
+                    };
+                }
+            }
+            class Inherited implements Base {
+                void inheritedShadow(Statement db) throws Exception {
+                    db.executeQuery("select title from books " + FILTER);
+                }
+            }
+            enum CatalogKind {
+                ORDER;
+                void enumShadow(Statement db) throws Exception {
+                    db.executeQuery("select title from books " + ORDER);
+                }
+            }
+            record CatalogOrder(String ORDER) {
+                void recordShadow(Statement db) throws Exception {
+                    db.executeQuery("select title from books " + ORDER);
+                }
+            }
+            """);
+
+        var queries = source.Evidence().Evidence.OfType<JavaEvidence>().Where(item => item.RuleId == "java-database-query").ToArray();
+        var proved = queries.Where(item => item.Context.OperandFacts?.Any(fact =>
+            fact.RemainingChecks.SequenceEqual([JavaDocument.FixedSqlTextProof])) == true).ToArray();
+        Assert.Equal(["qualified", "imported"], proved.Select(item => item.EnclosingSymbol));
+        var declarations = proved.SelectMany(item => item.Context.OperandFacts!).Where(fact => fact.Kind == "semantic_definition").ToArray();
+        Assert.Equal(
+            [("catalog/app/Catalog.java", "title from books "), ("catalog/shared/Clauses.java", "where title = ?"),
+             ("catalog/shared/Clauses.java", "order by title")],
+            declarations.Select(fact => (fact.Location.Path, fact.Value)));
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var queued = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))["entries"]!.AsArray();
+        Assert.Equal(["anonymousShadow", "enumShadow", "inheritedShadow", "localShadow", "recordShadow", "runtime", "valueReceiver"],
+            queued.Select(item => (string)item!["symbol"]!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void RepositoryQueryProofClosesOnlyFixedAndCompletelyBoundDeclarations()
     {
         using var source = new TestRepository();

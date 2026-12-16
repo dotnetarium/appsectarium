@@ -20,11 +20,12 @@ internal sealed partial class JavaDocument
         }
         tags.Add("query-role:sql-text");
         bool knownLiteral = Literal(query).Value is StringLiteral;
-        if (singleSqlOperand ? FixedSqlText(query) : knownLiteral)
+        List<OperandFact>? constants = null;
+        if (singleSqlOperand ? FixedSqlText(query, out constants) : knownLiteral)
         {
             if (knownLiteral) return null;
             var capture = Capture(query);
-            return [new("query", "query_structure", capture.Location, capture.Text, [FixedSqlTextProof])];
+            return [new("query", "query_structure", capture.Location, capture.Text, [FixedSqlTextProof]), .. constants ?? []];
         }
         operands["dynamic_operand"] = query;
         tags.AddRange(["dynamic-query-operand", "review-origin:decision-critical", "query-operand:nonliteral", "dynamic-origin:unknown"]);
