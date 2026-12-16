@@ -142,16 +142,19 @@ internal sealed partial class JavaDocument
     private bool SqlTypeParameter(int declaration, string name) => Named(Field(declaration, "type_parameters"))
         .Any(parameter => Text(Named(parameter).FirstOrDefault(n => Kind(n) == "type_identifier", -1)) == name);
 
-    private bool SqlInheritedNameIsUnshadowed(int owner, string name, JavaProject context, int depth, ref int budget, bool includeFields = false)
+    private bool InheritedNameIsUnshadowed(int owner, string name, JavaProject context, int depth, ref int budget,
+        bool includeFields = false, string? additionalKnownBase = null)
     {
         if (depth == 0 || budget < 0) return false;
         foreach (int type in SqlBaseTypes(owner))
         {
             if (!Valid(type)) return false;
-            if (TypeAny(Text(type), SqlKnownBaseTypes, type, context.TypeNames)) continue;
+            string reference = Text(type);
+            if (TypeAny(reference, SqlKnownBaseTypes, type, context.TypeNames) || additionalKnownBase != null &&
+                TypeMatches(reference, additionalKnownBase, type, context.TypeNames)) continue;
             if (--budget < 0 || SqlSourceBaseName(owner, type, context) is not {} canonical || context.Find(canonical) is not {} parent ||
                 parent.Document.SqlDeclaresMember(parent.Node, name, includeFields) ||
-                !parent.Document.SqlInheritedNameIsUnshadowed(parent.Node, name, context, depth - 1, ref budget, includeFields)) return false;
+                !parent.Document.InheritedNameIsUnshadowed(parent.Node, name, context, depth - 1, ref budget, includeFields, additionalKnownBase)) return false;
         }
         return true;
     }
@@ -294,7 +297,7 @@ internal sealed partial class JavaDocument
         {
             if (staticImports.Any(import => ShortName(import) == type)) return false;
             for (int owner = SqlOwner(creation); owner >= 0; owner = SqlOwner(owner))
-                if (!SqlInheritedNameIsUnshadowed(owner, type, project, 16, ref analysis.Budget)) return false;
+                if (!InheritedNameIsUnshadowed(owner, type, project, 16, ref analysis.Budget)) return false;
         }
         return Args(creation) switch
         {

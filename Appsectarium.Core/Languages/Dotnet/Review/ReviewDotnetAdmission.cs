@@ -24,6 +24,7 @@ internal static partial class ReviewBundles
         else if (capability is "filesystem_read" or "filesystem_write" && Words(e,"cwe_candidates").SequenceEqual(["CWE-22"]) &&
             !Tagged(e,"file-root:unresolved-options") && e["captures"]?["filesystem_source"] == null) role = "path";
         else if (capability == "database_query" && Words(e,"cwe_candidates").SequenceEqual(["CWE-89"])) role = "query";
+        else if (capability == "deserialization" && rule == "java-jackson-object-deserialization" && Words(e,"cwe_candidates").SequenceEqual(["CWE-502"])) role = "payload";
         else return null;
         var capture = e["captures"]?[role];
         return Objects(e["context"]?["operand_facts"]).FirstOrDefault(f => Str(f["role"]) == role && JsonNode.DeepEquals(f["location"], capture?["location"]) &&
@@ -39,6 +40,7 @@ internal static partial class ReviewBundles
                     RazorPosition.ScriptCode => Words(f,"remaining_checks").ToArray() is [Razor.ScriptListProof, { Length: > 0 }],
                     _ => false
                 },
+                "operand_boundary" when role == "payload" => Words(f,"remaining_checks").SequenceEqual([JavaDocument.JacksonTreeProof]),
                 "operand_boundary" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.FixedOutputProof]),
                 "query_structure" when CsharpCommandTarget(e) => role == "query" &&
                     Tagged(e, "query-role:stored-procedure-name") && !Tagged(e, CsharpDocument.UnknownModeTag) &&

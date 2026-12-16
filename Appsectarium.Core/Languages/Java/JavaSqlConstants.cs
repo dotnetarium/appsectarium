@@ -53,7 +53,7 @@ internal sealed partial class JavaDocument
             Kind(n) == "class_body" && !TypeDeclaration(Kind(tree[n].Parent)))) return false;
         for (int owner = SqlOwner(use); owner >= 0; owner = SqlOwner(owner))
             if (SqlDeclaresValue(owner, name) ||
-                !SqlInheritedNameIsUnshadowed(owner, name, project, 16, ref analysis.Budget, includeFields: true)) return false;
+                !InheritedNameIsUnshadowed(owner, name, project, 16, ref analysis.Budget, includeFields: true)) return false;
         return true;
     }
 
@@ -85,7 +85,7 @@ internal sealed partial class JavaDocument
             staticImports.Any(import => ShortName(import) == type) ||
             tree.Ancestors(declaration).Any(n => SqlTypeParameter(n, type))) return false;
         for (int enclosing = SqlOwner(declaration); enclosing >= 0; enclosing = SqlOwner(enclosing))
-            if (!SqlInheritedNameIsUnshadowed(enclosing, type, context, 16, ref budget)) return false;
+            if (!InheritedNameIsUnshadowed(enclosing, type, context, 16, ref budget)) return false;
         return true;
     }
 }

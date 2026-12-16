@@ -63,7 +63,8 @@ internal sealed partial class JavaDocument
         return Kind(n) == "object_creation_expression" ? Named(Field(n, "arguments")).FirstOrDefault(-1) : -1;
     }
 
-    private void Deserialization(int n, string rule, string family, int payload, bool executable, int target = -1, string[]? related = null)
+    private void Deserialization(int n, string rule, string family, int payload, bool executable, int target = -1, string[]? related = null,
+        OperandFact[]? operandFacts = null)
     {
         List<string> tags = ["deserialization", family, executable ? "loader-capability:executable-object" : "loader-capability:structured-data", "deserialization-input:bytes-or-text"];
         if (executable && payload >= 0 && Literal(payload).State != "known") tags.AddRange(["review-origin:decision-critical", "review-language:java"]);
@@ -71,7 +72,8 @@ internal sealed partial class JavaDocument
         if (family == "jackson") tags.Insert(2, "typed-receiver");
         var operands = new Dictionary<string, int>();
         if (payload >= 0) operands.Add("payload", payload);
-        Add(n, "java-" + rule, "sink", "deserialization", operands, ["CWE-502"], [.. tags], "high", SerializationEngine, related: related);
+        Add(n, "java-" + rule, "sink", "deserialization", operands, ["CWE-502"], [.. tags], "high", SerializationEngine,
+            related: related, operandFacts: operandFacts);
         if (Kind(target) == "class_literal" && !IsJavaObject(target))
             SerializationControl(n, family + "-fixed-target-control", family, "fixed-target", new() { ["type"] = target });
     }
@@ -90,7 +92,8 @@ internal sealed partial class JavaDocument
         {
             int[] args = Args(n);
             if (args.Length != 0)
-                Deserialization(n, "jackson-object-deserialization", "jackson", args[0], executable: false, target: args.Length >= 2 ? args[1] : -1, related: MapperControls(n));
+                Deserialization(n, "jackson-object-deserialization", "jackson", args[0], executable: false, target: args.Length >= 2 ? args[1] : -1,
+                    related: MapperControls(n), operandFacts: method == "readTree" && args.Length == 1 ? JacksonTreeFacts(n, args[0]) : null);
         }
         else if (method == "registerSubtypes")
         {

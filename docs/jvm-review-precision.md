@@ -20,6 +20,10 @@ The Java SQL evaluator follows simple type-qualified references and explicit sta
 
 An initialized local Java string can contribute to the fixed SQL proof when its initializer and every replacement value are fixed. Appends qualify when the appended text is fixed and the append cannot repeat during the local variable's lifetime. The proof keeps the initializer, writes, and source constant declarations in evidence. Runtime values and potentially repeated appends keep the review open. [Fixed SQL evaluator](../Appsectarium.Core/Languages/Java/JavaFixedSql.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaFixedSqlTests.cs)
 
+## Implemented Jackson tree-read proof
+
+The Java scanner records a tree-read proof for `ObjectMapper.readTree(String)` when it can trace the receiver to a default mapper whose source-visible uses stay within text tree reads and permitted JSON syntax configuration. The inventory retains the original payload evidence and records why the object-deserialization review closed. The proof cites the mapper allocation and any observed setting for unescaped control characters. Calls through supplied mappers, custom modules, exposed mappers, caller-supplied parsers, and `readValue` stay reviewable. [Jackson scanner](../Appsectarium.Core/Languages/Java/JavaJackson.cs) · [Regression tests](../tests/Appsectarium.Tests/Languages/Java/JavaProvenanceTests.cs)
+
 ## Implementation order
 
 Start with rows 1–2 in separate changes. Rows 3–5 complete the first Spring example. Rows 6–10 are independent follow-ups, with a source location or uncertainty reason included from the first change. Cost is a relative estimate.
