@@ -85,7 +85,7 @@ internal sealed partial class JavaDocument
         string name = method ?? Operation(n);
         string canonical = constructor ? owner : owner + "." + name;
         string observed = constructor ? FieldText(n, "type") : Receiver(n) is int receiver && receiver >= 0 ? Text(receiver) + "." + name : name;
-        string binding = declaration ? "alias" : observed == canonical ? "exact" : "imported_namespace";
+        string binding = declaration ? "alias" : observed == canonical ? "fully_qualified" : "imported_namespace";
         return new(canonical, observed, binding, "high");
     }
 

@@ -6,6 +6,28 @@ namespace Appsectarium.Java.Tests;
 public sealed class JavaPolicyTests
 {
     [Fact]
+    public void FullyQualifiedJavaCallsSurviveInventoryValidation()
+    {
+        using var source = new TestRepository();
+        source.Write("BookFiles.java", """
+            import java.nio.file.Path;
+            class BookFiles {
+                String read(Path file) throws Exception {
+                    return java.nio.file.Files.readString(file);
+                }
+            }
+            """);
+
+        using var artifacts = new TestRepository();
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+
+        var evidence = Assert.Single(source.Evidence().Evidence.OfType<JavaEvidence>(), e => e.RuleId == "java-filesystem-read");
+        Assert.Equal("java.nio.file.Files.readString", evidence.SymbolResolution!.Canonical);
+        Assert.Equal("fully_qualified", evidence.SymbolResolution.Method);
+    }
+
+    [Fact]
     public void InventoryDefersUnresolvedSqlAndRetainsFixedSqlAsEvidence()
     {
         using var source = new TestRepository();
