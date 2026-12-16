@@ -13,6 +13,7 @@ internal sealed partial class KotlinDocument
         HashSet<(KotlinDocument Document, int Name)>? definitions = null;
         Dictionary<(KotlinDocument Document, int Node), string>? alternatives = null;
         BoundFunction? activeHelper = null;
+        DataInstance? activeData = null;
         var value = Evaluate(this, n, depth);
         if (visits < 0 || bytes < 0) return new("unknown");
         if (facts != null && alternatives != null)
@@ -49,6 +50,14 @@ internal sealed partial class KotlinDocument
                     if (first.Value is not StringLiteral && first.State != "partial") return new("unknown");
                     return JoinStrings([first, Evaluate(doc, right, level + 1)]);
                 case "simple_identifier" or "interpolated_identifier" or "navigation_expression":
+                    if (activeData is {} data && data.Type.Document == doc && doc.Lookup(node) is {} property)
+                    {
+                        int slot = Array.FindIndex(data.Type.Parameters, p => p.Identifier == property.Name);
+                        if (slot >= 0) return PropertyValue(data, slot, level + 1);
+                    }
+                    if (activeData == null && doc.moduleIndex?.DataClasses.Count > 0 && doc.DirectAccess(node) &&
+                        doc.DataReceiver(doc.Receiver(node)) is {} instance)
+                        return DataMember(doc, node, instance, level + 1);
                     if (activeHelper is {} helper && helper.Function.Document == doc &&
                         doc.Lookup(node) is {} parameter && helper.ArgumentFor(parameter.Name) is {} argument)
                         return Evaluate(argument.Document, argument.Expression, level + 1);
@@ -69,6 +78,37 @@ internal sealed partial class KotlinDocument
             }
         }
 
+        LiteralFact PropertyValue(DataInstance instance, int slot, int level)
+        {
+            var property = instance.Properties[slot];
+            // Arguments belong to their original call site, outside the getter's receiver scope.
+            var saved = activeData;
+            activeData = null;
+            var result = Evaluate(property.Document, property.Expression, level);
+            activeData = saved;
+            if (facts != null && result.State != "unknown")
+                (definitions ??= []).Add((instance.Type.Document, instance.Type.Parameters[slot].Identifier));
+            return result;
+        }
+
+        LiteralFact DataMember(KotlinDocument doc, int node, DataInstance instance, int level)
+        {
+            string name = doc.Member(node);
+            var type = instance.Type;
+            int slot = Array.FindIndex(type.Parameters, p => p.Name == name);
+            LiteralFact result;
+            if (slot >= 0) result = PropertyValue(instance, slot, level);
+            else if (type.Getters.TryGetValue(name, out var getter))
+            {
+                activeData = instance;
+                result = Evaluate(type.Document, getter.Expression, level);
+                activeData = null;
+                if (facts != null && result.State != "unknown") (definitions ??= []).Add((type.Document, getter.Name));
+            }
+            else return new("unknown");
+            return result with { References = [doc.Text(node), .. result.References ?? []] };
+        }
+
         LiteralFact HelperResult(KotlinDocument caller, int site, int level)
         {
             // One top-level helper at a time. Sibling calls share the work budget, never their arguments.
@@ -78,7 +118,7 @@ internal sealed partial class KotlinDocument
                 caller.ResolveFunction(site, call) is not {} bound) return new("unknown");
             var function = bound.Function;
             var owner = function.Document;
-            if (caller != owner && (caller.constants == null || caller.constants != owner.constants)) return new("unknown");
+            if (caller != owner && (caller.moduleIndex == null || caller.moduleIndex != owner.moduleIndex)) return new("unknown");
             int expression = owner.StringResult(function);
             if (expression < 0) return new("unknown");
 

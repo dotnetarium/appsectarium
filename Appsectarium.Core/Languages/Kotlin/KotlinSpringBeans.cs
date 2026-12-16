@@ -70,7 +70,7 @@ internal sealed partial class KotlinDocument
         int type = Type(declaration);
         if (Kind(type) != "user_type" || Child(type, "type_arguments") >= 0 || ExtensionReceiver(declaration) >= 0) return null;
         string name = Text(type);
-        if (!name.Contains('.') && !imports.ContainsKey(name) && constants?.Types.Contains(Qualified(Package, name)) != true)
+        if (!name.Contains('.') && !imports.ContainsKey(name) && moduleIndex?.Types.Contains(Qualified(Package, name)) != true)
             return stars.Count == 1 ? Qualified(stars.Single(), name) : null;
         return ProjectTypeName(name, declaration);
     }

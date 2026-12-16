@@ -3,18 +3,19 @@ namespace Appsectarium;
 internal sealed partial class KotlinDocument
 {
     private sealed record Constant(KotlinDocument Document, Binding Binding);
-    private sealed class ConstantIndex
+    private sealed class ModuleIndex
     {
         internal readonly HashSet<string> Types = new(StringComparer.Ordinal);
-        internal readonly Dictionary<string, Constant?> Values = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, DataClass> DataClasses = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Constant?> Constants = new(StringComparer.Ordinal);
 
-        internal void Add(string name, Constant value)
+        internal void AddConstant(string name, Constant value)
         {
-            if (!Values.TryAdd(name, value)) Values[name] = null;
+            if (!Constants.TryAdd(name, value)) Constants[name] = null;
         }
     }
 
-    private ConstantIndex? constants;
+    private ModuleIndex? moduleIndex;
 
     internal static void BindDeclarations(IEnumerable<KotlinDocument> documents)
     {
@@ -26,7 +27,7 @@ internal sealed partial class KotlinDocument
         foreach (var module in modules)
         {
             if (module.Key == null) continue;
-            var index = new ConstantIndex();
+            var index = new ModuleIndex();
             HashSet<string> duplicates = new(StringComparer.Ordinal);
             foreach (var (package, name) in module.SelectMany(d => d.TopLevelTypes))
             {
@@ -35,14 +36,15 @@ internal sealed partial class KotlinDocument
             }
             foreach (var doc in module)
             {
-                doc.constants = index;
+                doc.moduleIndex = index;
                 doc.IndexConstants(index, duplicates);
+                doc.IndexDataClasses(index, duplicates);
             }
             BindSpringBeans(module);
         }
     }
 
-    private void IndexConstants(ConstantIndex index, HashSet<string> duplicateTypes)
+    private void IndexConstants(ModuleIndex index, HashSet<string> duplicateTypes)
     {
         foreach (var binding in bindings.Values.SelectMany(group => group))
         {
@@ -54,7 +56,7 @@ internal sealed partial class KotlinDocument
             int body = tree[declaration].Parent;
             if (body == 0)
             {
-                index.Add(Qualified(Package, name), constant);
+                index.AddConstant(Qualified(Package, name), constant);
                 continue;
             }
             int owner = tree[body].Parent;
@@ -70,9 +72,9 @@ internal sealed partial class KotlinDocument
             if (tree[owner].Parent != 0 || !Valid(owner) || Restricted(owner)) continue;
             string type = Qualified(Package, Text(Child(owner, "type_identifier")));
             if (duplicateTypes.Contains(type)) continue;
-            index.Add(Qualified(type, name), constant);
+            index.AddConstant(Qualified(type, name), constant);
             if (companion != null)
-                index.Add(type + "." + (companion.Length == 0 ? "Companion" : companion) + "." + name, constant);
+                index.AddConstant(type + "." + (companion.Length == 0 ? "Companion" : companion) + "." + name, constant);
         }
 
         bool Restricted(int node) => Named(Child(node, "modifiers"))
@@ -82,7 +84,7 @@ internal sealed partial class KotlinDocument
     private Constant? ProjectConstant(int node, out string? reference)
     {
         reference = Kind(node) == "navigation_expression" ? null : Text(node);
-        if (constants == null) return null;
+        if (moduleIndex == null) return null;
         int root = node;
         while (Kind(root) == "navigation_expression")
         {
@@ -102,11 +104,11 @@ internal sealed partial class KotlinDocument
             canonical = imported + observed[first.Length..];
             if (first != Short(imported)) reference = observed;
         }
-        else if (root == node || constants.Types.Contains(Qualified(Package, first)))
+        else if (root == node || moduleIndex.Types.Contains(Qualified(Package, first)))
             canonical = Qualified(Package, observed);
         else
             canonical = observed;
-        if (!constants.Values.TryGetValue(canonical, out var value)) return null;
+        if (!moduleIndex.Constants.TryGetValue(canonical, out var value)) return null;
         reference = observed;
         return value;
     }

@@ -84,6 +84,18 @@ class KotlinValuesTest {
         assertEquals("red C", third.caption)
     }
 
+    @Test
+    fun successiveCopiesKeepValuesFromTheirOwnReceiver() {
+        val first = Card(title = "A", color = "red")
+        val second = first.copy(title = "B")
+        val third = second.copy(color = "green")
+        assertEquals("red A", first.caption)
+        assertEquals("red B", second.caption)
+        assertEquals("green B", third.caption)
+        assertEquals("red C", second.copy("C").caption)
+        assertEquals("red B", second.copy().caption)
+    }
+
     private fun colors(flag: Boolean): List<String> {
         val common = if (flag) "blue" else "blue"
         val choice = if (flag) "red" else "blue"

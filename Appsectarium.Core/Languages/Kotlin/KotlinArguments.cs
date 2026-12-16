@@ -44,7 +44,8 @@ internal sealed partial class KotlinDocument
     internal BoundArgument[]? BindArguments(int site, Call call, KotlinDocument owner, int declaration) =>
         owner.Signature(declaration) is {} signature ? BindArguments(site, call, owner, signature) : null;
 
-    private BoundArgument[]? BindArguments(int site, Call call, KotlinDocument owner, KotlinParameter[] signature)
+    private BoundArgument[]? BindArguments(int site, Call call, KotlinDocument owner, KotlinParameter[] signature,
+        BoundArgument[]? copyFrom = null)
     {
         if (call.Arguments.Length > signature.Length || !Valid(site) || TrailingLambda(site) >= 0) return null;
         int suffix = Child(site, "call_suffix");
@@ -72,6 +73,12 @@ internal sealed partial class KotlinDocument
         for (int slot = 0; slot < signature.Length; slot++)
         {
             if (result[slot].Document != null) continue;
+            if (copyFrom != null)
+            {
+                // Generated copy parameters default to the receiver's current properties.
+                result[slot] = copyFrom[slot];
+                continue;
+            }
             var parameter = signature[slot];
             if (parameter.Default < 0) return null;
             result[slot] = new(parameter.Name, owner, parameter.Default, -1);
