@@ -128,8 +128,9 @@ the deciding question, within the review allowance. Use the group's checks
 and member evidence to choose those IDs, then request their exact work as
 usual. Continue through the queue for remaining IDs and named checks.
 
-Open each multi-ID request with `investigate review-sweep`. Its cards refer to
-shared source excerpts using `helper_context_ids`. Save the verified shared
+Use `investigate review-card` for an individual check. Use
+`investigate review-sweep` when several IDs share a deciding question. Its cards
+refer to shared source excerpts using `helper_context_ids`. Save the verified
 fact, its citations, and the applicable IDs in the queue so it can be reused
 across requests and on continuation. Check each member's caller, branch,
 operand, and effect before using that fact. Give each member its own verdict
@@ -180,7 +181,9 @@ appsectarium state status --project-run "$PROJECT" > "$BATCH/status.json"
 ```
 
 Use exact batch IDs in both commands and the original request filename for the
-finalized response. For a batch with no native IDs, pass explicit `--review-ids ""`
+finalized response. For a pending decision, record the specific missing evidence
+in the draft's `blockers` field and in the queue. The finalizer carries it into
+`investigation.blockers`. For a batch with no native IDs, pass explicit `--review-ids ""`
 and record named source checks or change-pass accounting. Use
 `investigate source-review-check` to [validate source citations](../../../docs/review-cli.md#open-new-source-questions).
 To include named checks in the native report, add them to the bundle manifest's
