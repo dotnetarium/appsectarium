@@ -29,6 +29,7 @@ internal sealed partial class KotlinDocument
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
             }
+            BindConstants(documents.Values);
             var projectTypes = documents.Values.SelectMany(d => d.TopLevelTypes).ToHashSet();
             foreach (var doc in documents.Values) doc.projectTypes = projectTypes;
             types = documents.Values.Where(doc => doc.Path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase))

@@ -4,7 +4,7 @@ namespace Appsectarium;
 
 internal static class KotlinScanner
 {
-    internal const string ReviewRevision = "kotlin-branches-and-snapshots-v8";
+    internal const string ReviewRevision = "kotlin-project-constants-v9";
     private static readonly Lazy<PatternSet<RulePattern>> Catalog = new(() =>
         RuleCatalog.CompileEvidence(Language.Kotlin, includeSymbols: true));
 
@@ -34,6 +34,7 @@ internal static class KotlinScanner
         });
 
         var parsed = documents.OfType<KotlinDocument>().ToArray();
+        KotlinDocument.BindConstants(parsed);
         var projectTypes = parsed.SelectMany(d => d.TopLevelTypes).ToHashSet();
         var functions = parsed.SelectMany(d => d.TopLevelFunctions(projectTypes)).GroupBy(f => f.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(f => f.Function).ToArray(), StringComparer.Ordinal);

@@ -1,6 +1,8 @@
 package cards
 
 import cards.alternate.Labels as OtherLabels
+import cards.emphasis.Labels as Emphasis
+import cards.standard.Labels.CARD as DefaultCard
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
@@ -9,6 +11,15 @@ internal const val CARD = "card-$STYLE"
 
 class KotlinValuesTest {
     private fun caption(style: String) = "card-$style"
+
+    @Test
+    fun qualifiedAndAliasedKotlinConstants() {
+        assertEquals("card-plain", DefaultCard)
+        assertEquals("card-bold", Emphasis.CARD)
+        assertEquals("card-bold", cards.emphasis.Labels.CARD)
+        val DefaultCard = "local"
+        assertEquals("local", DefaultCard)
+    }
 
     @Test
     fun templatesConcatenationAndAlias() {

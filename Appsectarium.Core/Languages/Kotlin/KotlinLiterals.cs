@@ -10,63 +10,69 @@ internal sealed partial class KotlinDocument
         // Depth alone does not bound expansion when each template repeats a constant many times.
         const int maxParts = 256;
         int visits = maxParts, bytes = 64 * 1024;
-        HashSet<Binding>? definitions = null;
-        Dictionary<int, string>? alternatives = null;
-        var value = Evaluate(n, depth);
+        HashSet<(KotlinDocument Document, int Name)>? definitions = null;
+        Dictionary<(KotlinDocument Document, int Node), string>? alternatives = null;
+        var value = Evaluate(this, n, depth);
         if (visits < 0 || bytes < 0) return new("unknown");
         if (facts != null && alternatives != null)
             foreach (var (branch, text) in alternatives)
-                facts.Add(new(role + "_alternative", "semantic_definition", Locate(branch), text, []));
+                facts.Add(new(role + "_alternative", "semantic_definition", branch.Document.Locate(branch.Node), text, []));
         if (facts != null && definitions != null && value.State != "unknown")
             foreach (var binding in definitions)
-                facts.Add(new(role, "semantic_definition", Locate(binding.Name), Text(binding.Name), []));
+                facts.Add(new(role, "semantic_definition", binding.Document.Locate(binding.Name), binding.Document.Text(binding.Name), []));
         return value;
 
-        LiteralFact Evaluate(int node, int level)
+        LiteralFact Evaluate(KotlinDocument doc, int node, int level)
         {
-            if (node < 0 || level >= MaxDepth || --visits < 0 || tree[node].HasError || tree[node].Missing) return new("unknown");
-            switch (Kind(node))
+            if (node < 0 || level >= MaxDepth || --visits < 0 || doc.tree[node].HasError || doc.tree[node].Missing) return new("unknown");
+            switch (doc.Kind(node))
             {
                 case "boolean_literal":
-                    return new("known", new BooleanLiteral(Text(node) == "true"));
+                    return new("known", new BooleanLiteral(doc.Text(node) == "true"));
                 case "integer_literal" or "real_literal":
-                    return new("known", new NumberLiteral(Text(node).Replace("_", "", StringComparison.Ordinal)));
+                    return new("known", new NumberLiteral(doc.Text(node).Replace("_", "", StringComparison.Ordinal)));
                 case "null_literal":
                     return new("known", new NullLiteral());
                 case "parenthesized_expression":
-                    return Evaluate(Named(node).FirstOrDefault(-1), level + 1);
+                    return Evaluate(doc, doc.Named(node).FirstOrDefault(-1), level + 1);
                 case "if_expression":
-                    return Conditional(node, level + 1);
+                    return Conditional(doc, node, level + 1);
                 case "string_literal":
-                    if (level > 0 && (bytes -= tree[node].End - tree[node].Start) < 0) return new("unknown");
-                    return Template(node, level);
-                case "additive_expression" when tree.Children(node).Any(c => Kind(c) == "+"):
-                    if (Named(node).ToArray() is not [var left, var right]) return new("unknown");
-                    var first = Evaluate(left, level + 1);
+                    if (level > 0 && (bytes -= doc.tree[node].End - doc.tree[node].Start) < 0) return new("unknown");
+                    return Template(doc, node, level);
+                case "additive_expression" when doc.tree.Children(node).Any(c => doc.Kind(c) == "+"):
+                    if (doc.Named(node).ToArray() is not [var left, var right]) return new("unknown");
+                    var first = Evaluate(doc, left, level + 1);
                     if (first.Value is not StringLiteral && first.State != "partial") return new("unknown");
-                    return JoinStrings([first, Evaluate(right, level + 1)]);
-                case "simple_identifier" or "interpolated_identifier":
-                    var binding = LiteralBinding(node, includeLocals: true);
-                    if (binding == null) return new("unknown", References: [Text(node)]);
-                    var result = Evaluate(binding.Value, level + 1);
+                    return JoinStrings([first, Evaluate(doc, right, level + 1)]);
+                case "simple_identifier" or "interpolated_identifier" or "navigation_expression":
+                    var owner = doc;
+                    var binding = doc.LiteralBinding(node, includeLocals: true);
+                    if (binding == null)
+                    {
+                        if (doc.ProjectConstant(node, out var reference) is not {} constant)
+                            return new("unknown", References: reference == null ? null : [reference]);
+                        (owner, binding) = (constant.Document, constant.Binding);
+                    }
+                    var result = Evaluate(owner, binding.Value, level + 1);
                     if (facts != null && (result.Value is StringLiteral || result.State == "partial"))
-                        (definitions ??= []).Add(binding);
-                    return result with { References = [Text(node), .. result.References ?? []] };
+                        (definitions ??= []).Add((owner, binding.Name));
+                    return result with { References = [doc.Text(node), .. result.References ?? []] };
                 default:
                     return new("unknown");
             }
         }
 
-        LiteralFact Conditional(int node, int level)
+        LiteralFact Conditional(KotlinDocument doc, int node, int level)
         {
-            int yes = BranchExpression(tree.Field(node, "consequence"));
-            int no = BranchExpression(tree.Field(node, "alternative"));
-            var condition = Evaluate(tree.Field(node, "condition"), level);
-            if (condition.Value is BooleanLiteral test) return Evaluate(test.Value ? yes : no, level);
+            int yes = doc.BranchExpression(doc.tree.Field(node, "consequence"));
+            int no = doc.BranchExpression(doc.tree.Field(node, "alternative"));
+            var condition = Evaluate(doc, doc.tree.Field(node, "condition"), level);
+            if (condition.Value is BooleanLiteral test) return Evaluate(doc, test.Value ? yes : no, level);
             if (yes < 0 || no < 0) return new("unknown");
 
-            var left = Evaluate(yes, level);
-            var right = Evaluate(no, level);
+            var left = Evaluate(doc, yes, level);
+            var right = Evaluate(doc, no, level);
             if (left.Value != null && left.Value == right.Value)
                 return new("known", left.Value, References: ReferencesOf([left, right]));
 
@@ -74,36 +80,36 @@ internal sealed partial class KotlinDocument
             if (facts != null && left.Value is StringLiteral a && right.Value is StringLiteral b)
             {
                 alternatives ??= [];
-                alternatives[yes] = a.Value;
-                alternatives[no] = b.Value;
+                alternatives[(doc, yes)] = a.Value;
+                alternatives[(doc, no)] = b.Value;
             }
             return new("unknown", References: ReferencesOf([condition, left, right]));
         }
 
-        LiteralFact Template(int node, int level)
+        LiteralFact Template(KotlinDocument doc, int node, int level)
         {
-            var sourceBytes = tree.Text(node);
+            var sourceBytes = doc.tree.Text(node);
             bool raw = sourceBytes.StartsWith("\"\"\""u8);
             int quotes = raw ? 3 : 1;
             if (sourceBytes.Length < 2 * quotes) return new("unknown");
             if (sourceBytes.IndexOfAny((byte)'$', (byte)'\\') < 0)
-                return new("known", new StringLiteral(Text(node)[quotes..^quotes]));
+                return new("known", new StringLiteral(doc.Text(node)[quotes..^quotes]));
             List<LiteralFact> parts = [];
-            foreach (int child in Named(node))
+            foreach (int child in doc.Named(node))
             {
                 if (visits < 0 || bytes < 0 || parts.Count >= maxParts) return new("unknown");
-                switch (Kind(child))
+                switch (doc.Kind(child))
                 {
                     case "string_content":
-                        string? text = DecodeContent(Text(child), raw);
+                        string? text = DecodeContent(doc.Text(child), raw);
                         if (text == null) return new("unknown");
                         parts.Add(new("known", new StringLiteral(text)));
                         break;
                     case "interpolated_identifier":
-                        parts.Add(Evaluate(child, level + 1));
+                        parts.Add(Evaluate(doc, child, level + 1));
                         break;
                     case "interpolated_expression":
-                        parts.Add(Evaluate(Named(child).FirstOrDefault(-1), level + 1));
+                        parts.Add(Evaluate(doc, doc.Named(child).FirstOrDefault(-1), level + 1));
                         break;
                     case "interpolation_identifier_start" or "interpolation_expression_start" or "interpolation_expression_end":
                         break;
