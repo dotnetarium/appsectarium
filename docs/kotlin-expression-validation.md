@@ -61,6 +61,26 @@ The follow-up used four processes per version in balanced order, with one warmup
 
 A separate run reused the parsed documents and rebuilt the module and function indexes on each iteration. Median binding and evaluation time fell from 78.27 to 70.48 ms across 40 timed iterations per version. This isolates the work that changed. Keep the on-demand index for the allocation savings. The timings including parsing show no consistent overall speedup.
 
+## Parsing and Kotlin document setup
+
+The earlier parsing figure combined two operations. The shared parser constructs a syntax tree. Kotlin then collects declarations, imports, local bindings and writes. Splitting those measurements showed that syntax parsing used most of the time while Kotlin setup allocated most of the memory.
+
+| Version | Syntax tree | Kotlin setup | Bind and evaluate | Total | Setup allocations | Total allocations |
+|---|---:|---:|---:|---:|---:|---:|
+| `02aeafe` | 761 ms | 95 ms | 98 ms | 955 ms | 95.8 MB | 190.2 MB |
+| Binary range lookup | 745 ms | 57 ms | 96 ms | 899 ms | 48.5 MB | 142.9 MB |
+| Range lookup and direct tree traversal | 748 ms | 40 ms | 72 ms | 861 ms | 21.6 MB | 98.5 MB |
+
+These are independent medians over 12 timed iterations per version. Each version ran in four processes with one warmup and three measured iterations each. The single-worker harness alternated versions and evaluated the same 40,204 arguments. The combined change reduced managed allocations by 48% and median elapsed time by 9.8% in this workload. The baseline and combined time ranges overlapped at 876–1,117 ms and 799–931 ms.
+
+[Kotlin range lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L84) uses the existing rows ordered by start byte. Searching backward from the last row at that offset preserves the last named node when several nodes share a range. [Child and ancestor lookups](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L110) follow the existing subtree and parent links directly.
+
+The expression timings exclude repeated range lookups. In a separate stress test, looking up all 613,667 distinct named spans once per pass took a median 40.6 ms with binary search and 21.0 ms with the prebuilt dictionary. Those figures exclude dictionary construction. Repeated lookups of the same ranges can favor the dictionary.
+
+Every range lookup across 1,080,388 syntax rows matched the previous implementation. The [range tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinSyntaxTests.cs) cover shared spans, UTF-8 text, empty and incomplete files. All 40,204 argument and 6,539 initializer results matched, including references and definition locations.
+
+The shared parser is unchanged. In nine separate timed passes through the same files, the parser spent a median 573 ms in `ParseDocument`, 25 ms balancing subtrees, 44 ms building rows and 48 ms resetting state. Those measurements suggest profiling `ParseDocument` before changing shared code.
+
 ## Where to spend the next test cycle
 
 - All 47 explicit Spring `@Qualifier` uses found with a direct import were literal strings in Komga, which had no Java sources in the sampled roots. Tusky and Javalin do use Java declarations. A project combining a Java constant, Kotlin qualifier and competing beans would be a better test of row 9.

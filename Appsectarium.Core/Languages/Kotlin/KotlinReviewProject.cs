@@ -70,8 +70,9 @@ internal sealed partial class KotlinDocument
 
         internal IEnumerable<ReviewFact> Facts(Location anchor)
         {
-            if (Find(anchor.Path) is not {} doc || !doc.nodes.TryGetValue((anchor.Start.ByteOffset, anchor.End.ByteOffset), out int node) ||
-                !doc.Valid(node)) yield break;
+            if (Find(anchor.Path) is not {} doc) yield break;
+            int node = doc.NamedNodeAt(anchor.Start.ByteOffset, anchor.End.ByteOffset);
+            if (!doc.Valid(node)) yield break;
             foreach (var fact in MemberFacts(doc, node)) yield return fact;
             int method = doc.Kind(node) == "function_declaration" ? node :
                 doc.tree.Ancestors(node).FirstOrDefault(n => doc.Kind(n) == "function_declaration", -1);

@@ -11,7 +11,6 @@ internal sealed partial class KotlinDocument
     private readonly Dictionary<string, List<Binding>> bindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<int>> writes = new(StringComparer.Ordinal);
     private readonly List<(string Name, int Owner)> declaredTypes = [];
-    private readonly Dictionary<(int Start, int End), int> nodes = [];
     private IReadOnlySet<(string Package, string Name)> projectTypes = null!;
 
     private sealed record Binding(int Name, int Declaration, int Scope, int Annotation, int Value, bool Mutable, bool Member);
@@ -30,7 +29,6 @@ internal sealed partial class KotlinDocument
         Package = Text(Child(Child(0, "package_header"), "identifier"));
         for (int i = 1; i < tree.Count; i++)
         {
-            if (tree[i].Named) nodes[(tree[i].Start, tree[i].End)] = i;
             switch (Kind(i))
             {
                 case "import_header":
@@ -83,6 +81,22 @@ internal sealed partial class KotlinDocument
         }
     }
 
+    internal int NamedNodeAt(int start, int end)
+    {
+        // Depth-first rows are ordered by start byte. When wrappers share a span,
+        // keep the last named match and exclude the file root.
+        int lo = 1, hi = tree.Count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (tree[mid].Start <= start) lo = mid + 1;
+            else hi = mid;
+        }
+        for (int i = lo - 1; i > 0 && tree[i].Start == start; i--)
+            if (tree[i].Named && tree[i].End == end) return i;
+        return -1;
+    }
+
     private void AddBinding(int name, int declaration, int scope, int annotation, int value, bool mutable, bool member)
     {
         if (name < 0 || scope < 0) return;
@@ -93,10 +107,31 @@ internal sealed partial class KotlinDocument
     private string Kind(int n) => n < 0 ? "" : tree.KindName(n);
     private string Text(int n) => n < 0 ? "" : source.Preview(tree[n].Start, tree[n].End, boundText: false);
     private IEnumerable<int> Named(int n) => tree.Children(n).Where(c => tree[c].Named && !tree[c].Extra);
-    private int Child(int n, string kind) => Named(n).FirstOrDefault(c => Kind(c) == kind, -1);
-    private int Type(int n) => Named(n).FirstOrDefault(c => Kind(c) is "user_type" or "nullable_type" or "function_type", -1);
+    private int Child(int n, string kind)
+    {
+        if (n < 0) return -1;
+        for (int i = n + 1; i < tree[n].Next; i = tree[i].Next)
+            if (tree[i].Named && !tree[i].Extra && Kind(i) == kind) return i;
+        return -1;
+    }
+
+    private int Type(int n)
+    {
+        if (n < 0) return -1;
+        for (int i = n + 1; i < tree[n].Next; i = tree[i].Next)
+            if (tree[i].Named && !tree[i].Extra && Kind(i) is "user_type" or "nullable_type" or "function_type") return i;
+        return -1;
+    }
+
     private bool Contains(int n, int child) => n >= 0 && child >= n && child < tree[n].Next;
-    private bool Valid(int n) => n >= 0 && !tree[n].HasError && !tree[n].Missing && !tree.Ancestors(n).Any(a => tree[a].Kind == ushort.MaxValue);
+    private bool Valid(int n)
+    {
+        if (n < 0 || tree[n].HasError || tree[n].Missing) return false;
+        for (int i = tree[n].Parent; i >= 0; i = tree[i].Parent)
+            if (tree[i].Kind == ushort.MaxValue) return false;
+        return true;
+    }
+
     private Location Locate(int n) => source.Locate(tree[n].Start, tree[n].End);
     private SourceMatch Capture(int n) => source.Match(tree[n].Start, tree[n].End, true);
     private static string Short(string name) => name[(name.LastIndexOf('.') + 1)..];

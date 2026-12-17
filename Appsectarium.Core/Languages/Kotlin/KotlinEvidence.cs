@@ -30,7 +30,7 @@ internal sealed partial class KotlinDocument
             if (!Valid(site) || observations.ContainsKey((site, rule.Id))) continue;
             var operands = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var (role, variable) in hit.Rule.Captures)
-                if (hit.Matcher.Capture(variable) is {} range && nodes.TryGetValue((range.Start, range.End), out int captured))
+                if (hit.Matcher.Capture(variable) is {} range && NamedNodeAt(range.Start, range.End) is >= 0 and var captured)
                     operands[role] = captured;
             NormalizeOperands(site, rule.Id, operands);
             inheritedMethods.Remove(site);
