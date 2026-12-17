@@ -43,7 +43,25 @@ Times cover the argument pass on one worker with tiered compilation disabled. Ea
 
 The sample uses the seven archived revisions above and only `.kt` files under `src/{main,jvmMain}/{kotlin,java}`, including build logic in those directories. Other multiplatform layouts are out of scope. These measurements cannot establish a change in end-to-end scan time, candidate volume or AI review effort.
 
+## Data class indexing
+
+At `4533683`, binding eagerly built 356 data class descriptions. The [revised index](../Appsectarium.Core/Languages/Kotlin/KotlinDataClasses.cs) registers 370 distinct candidate names and checks the signature, property declarations and getters on first use. The difference in counts comes from deferring eligibility checks. The module shares the result for each name, including an unsupported declaration. Arguments and copies remain specific to each caller.
+
+Only one candidate needed inspection during the argument pass. The initializer pass needed none. Across the same 40,204 arguments and 6,539 initializers, the two versions produced identical values, fragments, references and definition locations. Two additional controls each declared 250 data classes. One used a single class and the other used all 250. Both versions produced all 500 expected captions. The [parallel caller test](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinArgumentTests.cs) checks that 16 callers can share the same declaration and retain their own values.
+
+| Median per seven-project argument pass | Eager | On demand |
+|---|---:|---:|
+| Time registering data classes | 5.32 ms | 1.68 ms |
+| Managed allocations registering data classes | 5.63 MB | 1.45 MB |
+| Managed allocations during binding | 14.59 MB | 10.41 MB |
+| Managed allocations including parsing and evaluation | 194.36 MB | 190.19 MB |
+| Elapsed time including parsing and evaluation | 990 ms | 1,004 ms |
+
+The follow-up used four processes per version in balanced order, with one warmup and three timed iterations per process. Registration is part of binding. On-demand work after registration counts toward evaluation. The full expression pass allocated 2.1% less managed memory. Its timing ranges overlapped at 911–1,118 ms and 887–1,144 ms.
+
+A separate run reused the parsed documents and rebuilt the module and function indexes on each iteration. Median binding and evaluation time fell from 78.27 to 70.48 ms across 40 timed iterations per version. This isolates the work that changed. Keep the on-demand index for the allocation savings. The timings including parsing show no consistent overall speedup.
+
 ## Where to spend the next test cycle
 
 - All 47 explicit Spring `@Qualifier` uses found with a direct import were literal strings in Komga, which had no Java sources in the sampled roots. Tusky and Javalin do use Java declarations. A project combining a Java constant, Kotlin qualifier and competing beans would be a better test of row 9.
-- Data class support changed no measured argument or initializer state, value type or string hash between `2ea61ba` and `805d9ca`. The [focused tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinDataClassTests.cs) establish the semantics. Measure the cost of indexing unused data classes before extending this feature.
+- Data class support changed no measured argument or initializer state, value type or string hash between `2ea61ba` and `805d9ca`. Keep the [focused tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinDataClassTests.cs) and look for a workload that exercises data class reads before expanding support.

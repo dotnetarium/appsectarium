@@ -6,7 +6,7 @@ internal sealed partial class KotlinDocument
     private sealed class ModuleIndex
     {
         internal readonly HashSet<string> Types = new(StringComparer.Ordinal);
-        internal readonly Dictionary<string, DataClass> DataClasses = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Lazy<DataClass?>> DataClasses = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Constant?> Constants = new(StringComparer.Ordinal);
 
         internal void AddConstant(string name, Constant value)

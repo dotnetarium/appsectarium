@@ -85,6 +85,30 @@ public sealed class KotlinArgumentTests
     }
 
     [Fact]
+    public void ParallelCallersShareTheDataClassButKeepTheirOwnCopyArguments()
+    {
+        var (model, _) = Parse("Card.kt", """
+            data class Card(val title: String, val color: String) {
+                val caption get() = "$color $title"
+            }
+            """);
+        var (display, declaration) = Parse("Display.kt", "fun display(text: String) = text");
+        int function = SingleNode(declaration, "function_declaration");
+        var callers = Enumerable.Range(0, 16).Select(i => Parse($"Caller{i}.kt", $$"""
+            fun render{{i}}() = display(Card("original", "color{{i}}").copy(title = "card{{i}}").caption)
+            """)).ToArray();
+        KotlinDocument.BindDeclarations([model, display, .. callers.Select(c => c.Document)]);
+
+        Parallel.For(0, callers.Length, i =>
+        {
+            var (caller, tree) = callers[i];
+            int site = Assert.Single(Enumerable.Range(0, tree.Count), n => caller.ReadCall(n)?.Method == "display");
+            var arguments = caller.BindArguments(site, caller.ReadCall(site)!.Value, display, function);
+            Assert.Equal(new StringLiteral($"color{i} card{i}"), Assert.Single(arguments!).Value.Value);
+        });
+    }
+
+    [Fact]
     public void DynamicDefaultNeverBecomesAnotherArgument()
     {
         var bound = Resolve("title = \"B\"", Label.Replace("= STYLE,", "= nextColor(),"))!.Value;
