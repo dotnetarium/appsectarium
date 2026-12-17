@@ -9,9 +9,10 @@ public sealed class KotlinConstantTests
     private const string DefaultLabels = Root + "cards/Labels.kt";
     private const string AlternateLabels = Root + "alternate/Labels.kt";
 
-    private static void WriteCards(TestRepository repo, string expression, string imports = "", string local = "")
+    private static void WriteCards(TestRepository repo, string expression, string imports = "", string local = "",
+        string caller = Caller)
     {
-        repo.Write(Caller, $$"""
+        repo.Write(caller, $$"""
             package cards
             import io.ktor.server.application.Application
             import io.ktor.server.response.respondText
@@ -31,10 +32,10 @@ public sealed class KotlinConstantTests
             """);
     }
 
-    private static KotlinEvidenceContext Caption(TestRepository repo, bool selected = false)
+    private static KotlinEvidenceContext Caption(TestRepository repo, bool selected = false, string caller = Caller)
     {
         var scope = selected ? ChangeRequest.Read(repo.Repository, null,
-            repo.Write("selected.txt", Caller + "\n"), null, false, "files", "full") : null;
+            repo.Write("selected.txt", caller + "\n"), null, false, "files", "full") : null;
         var report = repo.Evidence(scope, workers: 2);
         return Assert.Single(report.Evidence.OfType<KotlinEvidence>(),
             e => e.RuleId == "kotlin-ktor-html-output").Context;
@@ -138,14 +139,30 @@ public sealed class KotlinConstantTests
         Assert.Null(Caption(repo).Literals!["content"].Value);
     }
 
-    [Fact]
-    public void SameModuleMainAndJvmMainShareConstants()
+    [Theory]
+    [InlineData(Caller, "app/src/jvmMain/kotlin/cards/Title.kt")]
+    [InlineData(Caller, "app/src/main/java/cards/Title.kt")]
+    [InlineData("app/src/main/java/cards/Display.kt", DefaultLabels)]
+    [InlineData("app/src/main/java/cards/Display.kt", "app/src/main/java/cards/Title.kt")]
+    [InlineData("src/main/java/cards/Display.kt", "src/jvmMain/java/cards/Title.kt")]
+    public void KotlinSourceRootsShareConstantsWithinOneModule(string caller, string labels)
     {
         using var repo = new TestRepository();
-        const string labels = "app/src/jvmMain/kotlin/cards/Title.kt";
         repo.Write(labels, "package cards\nconst val TITLE = \"plain\"");
-        WriteCards(repo, "TITLE");
+        repo.Write("other/src/main/java/cards/Title.kt", "package cards\nconst val TITLE = \"other\"");
+        WriteCards(repo, "TITLE", caller: caller);
         AssertText(Caption(repo), "plain", ("TITLE", labels, 2));
+        AssertText(Caption(repo, selected: true, caller: caller), "plain", ("TITLE", labels, 2));
+    }
+
+    [Fact]
+    public void DuplicateConstantsAcrossSourceRootsStayAmbiguous()
+    {
+        using var repo = new TestRepository();
+        repo.Write(DefaultLabels, "package cards\nconst val TITLE = \"plain\"");
+        repo.Write("app/src/main/java/cards/Title.kt", "package cards\nconst val TITLE = \"bold\"");
+        WriteCards(repo, "TITLE");
+        Assert.Null(Caption(repo, selected: true).Literals!["content"].Value);
     }
 
     [Fact]

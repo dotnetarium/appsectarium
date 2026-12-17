@@ -22,8 +22,10 @@ internal sealed partial class KotlinDocument
         var types = documents.SelectMany(d => d.TopLevelTypes).ToHashSet();
         foreach (var doc in documents) doc.projectTypes = types;
         // A module can contain both main and jvmMain. Never infer a dependency on a sibling module.
+        // Kotlin files can also live alongside Java sources in the same source set.
         var modules = documents.Where(d => d.Path.EndsWith(".kt", StringComparison.Ordinal))
-            .GroupBy(d => KotlinKtorConfiguration.Project(d.Path, "kotlin"), StringComparer.Ordinal);
+            .GroupBy(d => KotlinKtorConfiguration.Project(d.Path, "kotlin") ??
+                KotlinKtorConfiguration.Project(d.Path, "java"), StringComparer.Ordinal);
         foreach (var module in modules)
         {
             if (module.Key == null) continue;

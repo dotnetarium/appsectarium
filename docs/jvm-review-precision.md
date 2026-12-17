@@ -45,7 +45,7 @@ The scanner also follows an entity returned by an inherited helper into a typed 
 
 ## Kotlin status and remaining work
 
-**Kotlin rows 2–8 are implemented within the limits below.** Row 9 covers references to Java declarations from Kotlin. The [Kotlin port audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) records earlier framework and project comparisons.
+**Kotlin rows 2–8 are implemented within the limits below.** The [seven-project expression comparison](kotlin-expression-validation.md) supports indexing Kotlin files in Java source directories. Defer row 9 until a mixed-language application exercises the proposed qualifier lookup. The [Kotlin port audit](kotlin-parity-audit.md#caller-context-spring-writes-and-nio-channels) records earlier framework and project comparisons.
 
 ### Implemented Kotlin string expressions
 
@@ -72,7 +72,7 @@ Evaluation is bounded by nesting depth, expression visits and the size of expand
 
 ### Implemented Kotlin constant lookup across files
 
-The [constant index](../Appsectarium.Core/Languages/Kotlin/KotlinConstants.cs) groups discovered Kotlin files by module before file selection. It includes top-level `const val` declarations and constants in top-level objects and class companions. [Lexical lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L124) keeps local declarations and parameters in scope. The evaluator follows explicit imports, aliases, same-package names and qualified names. It evaluates each initializer with the declaring file's imports and records the source location of each resolved string declaration.
+The [constant index](../Appsectarium.Core/Languages/Kotlin/KotlinConstants.cs) groups discovered Kotlin files by module before file selection. Both `java` and `kotlin` directories under `src/main` and `src/jvmMain` can contain `.kt` declarations. It includes top-level `const val` declarations and constants in top-level objects and class companions. [Lexical lookup](../Appsectarium.Core/Languages/Kotlin/KotlinSyntax.cs#L124) keeps local declarations and parameters in scope. The evaluator follows explicit imports, aliases, same-package names and qualified names. It evaluates each initializer with the declaring file's imports and records the source location of each resolved string declaration.
 
 For example, given `import alternate.Labels as Other`, `Other.CARD` selects the constant in `alternate.Labels`, while `Labels.CARD` can still use the caller's package. The [source tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinConstantTests.cs) compare both project and selected-file results. Removing the supporting file leaves the reference unresolved even if other modules declare the same name.
 
@@ -114,7 +114,7 @@ The [source tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinDataClassT
 
 | Plan row | Current support | Remaining acceptance check |
 |---|---|---|
-| 9. Mixed JVM declarations | [JVM inheritance](../Appsectarium.Core/Languages/Kotlin/KotlinJvmInheritance.cs) follows selected source-visible class hierarchies. | Bind a Kotlin implementation to the Java `Formatter` interface and resolve Java `Labels.CARD` in a Kotlin qualifier. Include a same-named declaration from another package. |
+| 9. Mixed JVM declarations (deferred) | [JVM inheritance](../Appsectarium.Core/Languages/Kotlin/KotlinJvmInheritance.cs) follows selected source-visible class hierarchies. | Bind a Kotlin implementation to the Java `Formatter` interface and resolve Java `Labels.CARD` in a Kotlin qualifier. Include a same-named declaration from another package. |
 | 10. Every change | [Project scanning](../Appsectarium.Core/Languages/Kotlin/KotlinScanner.cs) indexes discovered files and reports selected files. | Compare project and selected-file results with the same supporting declarations. Remove a required file and check the explanation for the unresolved value. |
 
 ### How to verify Kotlin progress
