@@ -79,7 +79,25 @@ The expression timings exclude repeated range lookups. In a separate stress test
 
 Every range lookup across 1,080,388 syntax rows matched the previous implementation. The [range tests](../tests/Appsectarium.Tests/Languages/Kotlin/KotlinSyntaxTests.cs) cover shared spans, UTF-8 text, empty and incomplete files. All 40,204 argument and 6,539 initializer results matched, including references and definition locations.
 
-The shared parser is unchanged. In nine separate timed passes through the same files, the parser spent a median 573 ms in `ParseDocument`, 25 ms balancing subtrees, 44 ms building rows and 48 ms resetting state. Those measurements suggest profiling `ParseDocument` before changing shared code.
+The Kotlin setup changes left the shared parser unchanged. In nine separate timed passes through the same files, the parser spent a median 573 ms in `ParseDocument`, 25 ms balancing subtrees, 44 ms building rows and 48 ms resetting state.
+
+## Shared parser follow-up
+
+**Keep the smaller stack reset.** The parser combines child nodes into parents during reductions. A separate instrumented build counted 1,568,961 reduction calls in Kotlin, 333,702 in Java and 3,006,351 in C#. Sampling every 61st call pointed to reductions and lexing as the two largest operations in all three samples. These counts depend on the grammar and inputs.
+
+The parser [reuses stack nodes](../AstGrep/Parsing/Stack/Stack.cs#L125) with space for eight links. Of 7,377,338 resets, 98.8% had one occupied link. Clearing just the occupied slots reduces the number of slots cleared from 59,018,704 to 7,464,026 per pass over the three samples. The parser appends links in order and only resets the count after clearing them. All eight slots were occupied on nine resets in the C# sample.
+
+| Language | Files | Syntax rows | Files with parse errors, both builds | Median paired time change | Faster pairs |
+|---|---:|---:|---:|---:|---:|
+| Kotlin | 1,239 | 1,080,388 | 13 | −0.05% | 4/8 |
+| Java | 600 | 397,249 | 0 | −1.41% | 5/8 |
+| C# | 495 | 1,554,800 | 17 | −2.37% | 7/8 |
+
+The baseline was `252d5d3`. Kotlin used the seven projects above. Java used the first 600 tracked Java files under `src/main/java` in bytewise path order from Fineract `417d1835`. C# used all tracked C# files in `Appsectarium.Core` at the baseline. SHA-256 hashes of the complete ordered syntax rows matched for each language. The [parser reuse tests](../tests/AstGrep.Tests/ManagedSyntaxTests.cs) also compare valid input before and after malformed input.
+
+The comparison used .NET 11 Release, one worker, tiered compilation disabled and preloaded source bytes. Two isolated builds alternated first position on batches of 32 files. The table reports the median percentage change for eight paired passes after one warmup. C# showed the clearest small improvement. Kotlin was flat and the Java result varied. These are parser timings only.
+
+A separate experiment skipped zero-length array copies when removing a stack version. Although those calls were frequent in sampled stacks, the untraced medians showed no improvement in any language. The array code stays unchanged.
 
 ## Where to spend the next test cycle
 

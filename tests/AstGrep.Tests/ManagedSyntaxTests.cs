@@ -264,7 +264,11 @@ public sealed class ManagedSyntaxTests
     [InlineData(Language.Ruby, "note(<<~BODY)\ncafé #{name\n", "note(%Q{café #{name}})\n")]
     [InlineData(Language.Python, "def title(value):\n    return f\"{value!r\n",
         "def title(value):\n    return f\"{value!r}\"\n")]
-    public void RecoveryDiscardsExternalScannerState(Language language, string incomplete, string valid)
+    [InlineData(Language.Java, "class Broken { void f() { call(a, ",
+        "class Box { List<List<String>> items = new ArrayList<>(); }")]
+    [InlineData(Language.Csharp, "class Broken { void F() { Call(a, ",
+        "class Box { List<List<string>> Items { get; } = new(); }")]
+    public void RecoveryDiscardsPreviousParserState(Language language, string incomplete, string valid)
     {
         var bytes = Encoding.UTF8.GetBytes(valid);
         var first = new SyntaxTree(language, bytes);
