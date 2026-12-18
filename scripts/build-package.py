@@ -109,6 +109,29 @@ def make_skill_portable(stage, files):
     return checked_files([*files, *(target for name, target in targets.items() if name != target)])
 
 
+def link_unpacked_docs(stage, files):
+    """Point packaged README links to repository docs that are outside the ZIP."""
+    readme = stage / "docs/README.md"
+    included = set(files)
+
+    def rewrite(match):
+        link = match["link"]
+        if link is None:
+            return match[0]
+        url = urlsplit(link.strip("<>"))
+        if url.scheme or url.netloc or not url.path:
+            return match[0]
+        linked = posixpath.normpath(posixpath.join("docs", unquote(url.path)))
+        if linked in included or not linked.startswith("docs/") or PurePosixPath(linked).suffix != ".md" or not (ROOT / linked).is_file():
+            return match[0]
+        remote = urlunsplit(("https", "github.com", f"/dotnetarium/appsectarium/blob/main/{linked}", url.query, url.fragment))
+        if link.startswith("<"):
+            remote = f"<{remote}>"
+        return match[0][:-len(link)] + remote
+
+    readme.write_bytes(LINK_OR_CODE.sub(rewrite, readme.read_text(encoding="utf-8")).encode("utf-8"))
+
+
 def invoke(binary, *arguments, env=None):
     return subprocess.run([str(binary), *map(str, arguments)], check=True, capture_output=True,
                           text=True, encoding="utf-8", timeout=120, env=env).stdout.strip()
@@ -254,6 +277,7 @@ def create_package(publish, reviewer, output, rid, catalog=None, cross_version=N
         copy_payload(ROOT / "Appsectarium.Core" / "Contracts", stage / "schemas", contracts)
         files = checked_files([*runtime, *sorted(set(reviewer_files) | set(LOCAL_SKILL)), *local_docs,
                                *(f"schemas/{name}" for name in contracts)])
+        link_unpacked_docs(stage, files)
         files = checked_files([manifest, *make_skill_portable(stage, files)])
         (stage / manifest).write_text(json.dumps({"schema_version": "1.0", "product": "appsectarium",
             "version": version, "platform": system, "architecture": architecture, "files": files}, indent=2) + "\n", encoding="utf-8")

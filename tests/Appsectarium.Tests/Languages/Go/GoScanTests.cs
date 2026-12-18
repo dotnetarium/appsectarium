@@ -5,6 +5,104 @@ namespace Appsectarium.Go.Tests;
 public sealed class GoScanTests
 {
     [Fact]
+    public void DecimalOnlySqlFormattingAcceptsIntegerSlotsButNotRequestStrings()
+    {
+        using var source = new TestRepository();
+        source.Write("query.go", """
+            package books
+            import ("database/sql"; "fmt"; "net/http")
+            func search(db *sql.DB, r *http.Request, args []any, limit int) {
+                db.Query(fmt.Sprintf("select * from books where id = $%d", len(args)+1), args...)
+                db.Query(fmt.Sprintf("select * from books limit %d", limit))
+                db.Query(fmt.Sprintf("select * from books where %d", r.FormValue("clause")))
+                db.Query(fmt.Sprintf("select * from books where %s", r.FormValue("clause")))
+            }
+            """);
+        var queries = source.Evidence().Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(4, queries.Length);
+        Assert.All(queries.Take(2), e => Assert.Contains(e.Context.OperandFacts!,
+            f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof)));
+        Assert.All(queries.Skip(2), e => Assert.DoesNotContain(e.Context.OperandFacts!,
+            f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof)));
+    }
+
+    [Fact]
+    public void FixedClauseSliceRequiresEveryPackageWriteToBeFixed()
+    {
+        using var source = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("builder.go", """
+            package books
+            import ("database/sql"; "fmt"; "strings")
+            type FixedBuilder struct { clauses []string; args []any; db *sql.DB }
+            type MutableBuilder struct { clauses []string; db *sql.DB }
+            type AliasBuilder struct { clauses []string; db *sql.DB }
+            func (b *FixedBuilder) Add(id int64) {
+                b.clauses = append(b.clauses, fmt.Sprintf("id = $%d", len(b.args)+1))
+                b.args = append(b.args, id)
+            }
+            func (b *FixedBuilder) condition() string { return strings.Join(b.clauses, " AND ") }
+            func (b *FixedBuilder) Search() { b.db.Query(fmt.Sprintf("select * from books where %s", b.condition()), b.args...) }
+            func (b *MutableBuilder) Search() { b.db.Query(fmt.Sprintf("select * from books where %s", strings.Join(b.clauses, " AND "))) }
+            func (b *AliasBuilder) Search() { b.db.Query(fmt.Sprintf("select * from books where %s", strings.Join(b.clauses, " AND "))) }
+            """);
+        source.Write("mutate.go", """
+            package books
+            func (b *MutableBuilder) Add(clause string) { b.clauses = append(b.clauses, clause) }
+            type Alias = AliasBuilder
+            func mutate(b *Alias, clause string) { b.clauses = append(b.clauses, clause) }
+            """);
+        var queries = source.Evidence().Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(3, queries.Length);
+        Assert.Single(queries, e => e.Captures!["query"].Text.Contains("b.condition()", StringComparison.Ordinal) &&
+            e.Context.OperandFacts!.Any(f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof)));
+        Assert.Equal(2, queries.Count(e => !e.Context.OperandFacts!.Any(f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof))));
+    }
+
+    [Fact]
+    public void InPlaceSqlFormattingUsesPreviousValueAndStillChecksTheNewWrite()
+    {
+        using var source = new TestRepository();
+        source.Write("query.go", """
+            package books
+            import ("database/sql"; "fmt"; "net/http")
+            func search(db *sql.DB, r *http.Request) {
+                safe := "select * from books where %s"
+                safe = fmt.Sprintf(safe, "id = ?")
+                db.Query(safe, 7)
+                unsafe := "select * from books where %s"
+                unsafe = fmt.Sprintf(unsafe, r.FormValue("clause"))
+                db.Query(unsafe)
+            }
+            """);
+        var queries = source.Evidence().Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(2, queries.Length);
+        Assert.Contains(queries[0].Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.DoesNotContain(queries[1].Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+    }
+
+    [Fact]
+    public void DynamicBuilderQuestionShowsLocalFragmentProducerWithoutClosingIt()
+    {
+        using var source = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", """
+            package books
+            import ("database/sql"; "fmt")
+            type Builder struct { clause string }
+            func (b *Builder) fragment() string { return b.clause }
+            func (b *Builder) search(db *sql.DB) {
+                part := b.fragment()
+                db.Query(fmt.Sprintf("select * from books where %s", part))
+            }
+            """);
+        var query = Assert.Single(source.Evidence().Evidence.OfType<GoEvidence>(), e => e.RuleId == "go-database-query");
+        Assert.DoesNotContain(query.Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, f => f.Kind == "semantic_definition" &&
+            f.RemainingChecks.Contains("query_fragment_producer") && f.Value.Contains("return b.clause", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void FollowsAliasedPackagesAndRequiresTheActualReceiver()
     {
         using var source = new TestRepository();
@@ -86,6 +184,118 @@ public sealed class GoScanTests
         Assert.Equal(3, rows["entries"]!.AsArray().Count);
         var groups = ReviewBundles.InventoryList(inventory, new(Selection: "deferred", Grouping: "contract", Cwe: "CWE-89"))["groups"]!.AsArray();
         Assert.Contains(groups, group => (string?)group!["kind"] == "bound_producer" && group["review_ids"]!.AsArray().Count == 2);
+    }
+
+    [Fact]
+    public void ResolvesUniquePackageSqlConstantAcrossFiles()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", "package books\nconst titles = \"select title from books where author = ?\"\n");
+        source.Write("other/query.go", "package other\nconst titles = \"different\"\n");
+        source.Write("use.go", """
+            package books
+            import ("database/sql"; "net/http")
+            func read(db *sql.DB, r *http.Request) {
+                db.Query(titles, r.FormValue("author"))
+            }
+            """);
+
+        var scan = source.Evidence();
+        var query = Assert.Single(scan.Evidence.OfType<GoEvidence>(), e => e.RuleId == "go-database-query");
+        Assert.Contains(query.Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, fact => fact.Kind == "semantic_definition" && fact.Location.Path == "query.go");
+        Assert.Contains(scan.SecurityPaths!, path => path.SinkEvidenceId == query.Id && path.State == "protected");
+
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        Assert.Empty(ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray());
+    }
+
+    [Fact]
+    public void FixedSqlFragmentsAcrossBranchesCloseOnlyTheFixedQuery()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("queries.go", """
+            package books
+            import ("database/sql"; "net/http")
+            func read(db *sql.DB, r *http.Request, alphabetical bool) {
+                query := "select title from books"
+                if alphabetical { query += " order by title" } else { query += " order by date" }
+                db.Query(query, r.FormValue("title"))
+                dynamic := "select title from books"
+                if alphabetical { dynamic += r.FormValue("sort") }
+                db.Query(dynamic)
+            }
+            """);
+        var scan = source.Evidence();
+        var queries = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(2, queries.Length);
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.Kind == "semantic_definition" && fact.Location.Start.Line == 5);
+        Assert.DoesNotContain(queries[1].Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Single(reviews);
+        Assert.Equal((long)9, (long)reviews[0]!["line"]!);
+    }
+
+    [Fact]
+    public void ProvesSourceOwnedFormatWrapperOnlyWithFixedArgumentsAndBody()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("dialect/config.go", "package dialect\nvar Quoted bool\nvar Table string\n");
+        source.Write("format/quote.go", """
+            package format
+            import ("fmt"; "example.test/books/dialect")
+            func Safe(template string, names ...string) string {
+                values := make([]any, len(names))
+                for index := range names {
+                    if dialect.Quoted {
+                        values[index] = `"` + names[index] + `"`
+                    } else {
+                        values[index] = names[index]
+                    }
+                }
+                return fmt.Sprintf(template, values...)
+            }
+            func Unsafe(template string, names ...string) string {
+                values := make([]any, len(names))
+                for index := range names {
+                    if dialect.Quoted {
+                        values[index] = dialect.Table
+                    } else {
+                        values[index] = names[index]
+                    }
+                }
+                return fmt.Sprintf(template, values...)
+            }
+            """);
+        source.Write("queries.go", """
+            package books
+            import ("database/sql"; "net/http"; fmtx "example.test/books/format")
+            func read(db *sql.DB, r *http.Request) {
+                db.Query(fmtx.Safe("select * from %s", "books"))
+                db.Query(fmtx.Safe("select * from %s", r.FormValue("table")))
+                db.Query(fmtx.Unsafe("select * from %s", "books"))
+            }
+            """);
+
+        var scan = source.Evidence();
+        var queries = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(3, queries.Length);
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.Kind == "semantic_definition" && fact.Location.Path == "format/quote.go");
+        Assert.All(queries[1..], query => Assert.DoesNotContain(query.Context.OperandFacts!,
+            fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof)));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        Assert.Equal(2, ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray().Count);
     }
 
     [Fact]

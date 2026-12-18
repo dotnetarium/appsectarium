@@ -248,6 +248,7 @@ internal sealed partial class GoDocument(string path, string fullPath, SourceTex
             "unary_expression" when Name(n, "operator") is "&" or "*" => Type(Field(n, "operand"), depth + 1),
             "interpreted_string_literal" or "raw_string_literal" => "string",
             "selector_expression" => SelectorType(n, depth),
+            "index_expression" when Type(Field(n, "operand"), depth + 1) is "[]string" => "string",
             "call_expression" => CallType(Site(n), depth),
             _ => null
         };
@@ -317,6 +318,8 @@ internal sealed partial class GoDocument(string path, string fullPath, SourceTex
             "html/template.New" or "html/template.ParseFiles" or "html/template.ParseGlob" => "html/template.Template",
             "text/template.New" or "text/template.ParseFiles" or "text/template.ParseGlob" => "text/template.Template",
             "fmt.Sprintf" or "html.EscapeString" or "html/template.HTMLEscapeString" or "path/filepath.Clean" or "path/filepath.Base" => "string",
+            "strings.Split" or "strings.SplitN" => "[]string",
+            "time.Now" => "time.Time",
             _ => IsLdap(call.Module) && call.Method is "Dial" or "DialURL" or "DialTLS" ? GoApi.Ldap + ".Conn" :
                  IsLdap(call.Module) && call.Method == "NewSearchRequest" ? GoApi.Ldap + ".SearchRequest" :
                  Family(call.Module, GoApi.Mongo) && call.Method == "Connect" ? GoApi.Mongo + ".Client" :
@@ -325,11 +328,12 @@ internal sealed partial class GoDocument(string path, string fullPath, SourceTex
         };
         if (known != null) return known;
         string? receiver = MethodReceiver(call, depth + 1);
-        return (receiver, call.Method) switch
+        string? modeled = (receiver, call.Method) switch
         {
             ("net/http.Request", "Cookie") => "net/http.Cookie",
             ("net/http.ResponseWriter", "Header") => "net/http.Header",
             ("net/url.URL", "Query") => "net/url.Values",
+            ("time.Time", "UTC" or "Local" or "Add" or "AddDate") => "time.Time",
             ("database/sql.DB", "Begin" or "BeginTx") => "database/sql.Tx",
             ("database/sql.DB", "Conn") => "database/sql.Conn",
             ("database/sql.DB" or "database/sql.Tx" or "database/sql.Conn", "Prepare" or "PrepareContext") => "database/sql.Stmt",
@@ -343,6 +347,16 @@ internal sealed partial class GoDocument(string path, string fullPath, SourceTex
             (_, "Search") when IsLdap(receiver) => GoApi.Ldap + ".SearchResult",
             _ => null
         };
+        if (modeled != null || projectContext == null) return modeled;
+        if (InvocationTarget(projectContext, call.Node) is not {} target) return null;
+        int result = target.Document.Field(target.Node, "result");
+        if (target.Document.Kind(result) == "parameter_list")
+        {
+            var fields = target.Document.Children(result).ToArray();
+            if (fields is not [var single]) return null;
+            result = target.Document.Field(single, "type");
+        }
+        return target.Document.DeclaredType(result);
     }
 
     private static bool Family(string? value, string root) => value != null && value.StartsWith(root, StringComparison.Ordinal) &&

@@ -157,7 +157,7 @@ internal static partial class ReviewBundles
                 else open.Add("What is the effective runtime or deployed control value at the authoritative layer?");
             }
             if (kind == "sensitive_operation" && !conditionalNoSql)
-                open.Add(RustBoundaryQuestion(anchor) ?? NativeObservationQuestion(anchor) ?? "Does the observed sensitive operation establish a concrete weakness in this context?");
+                open.Add(GoMongoObservationQuestion(anchor) ?? RustBoundaryQuestion(anchor) ?? NativeObservationQuestion(anchor) ?? "Does the observed sensitive operation establish a concrete weakness in this context?");
             bool HasHelper(string name) => facts.Any(f => Str(f["symbol"]) == name &&
                 Str(f["role"]) is "helper_definition_context" or "captured_definition_context" or "imported_member_definition_context");
             if (Tagged(anchor, "review-invariant:authoritative-value-binding") && CaptureText(anchor, "authority_helper") is {} authority && !HasHelper(authority))
@@ -263,6 +263,22 @@ internal static partial class ReviewBundles
             if (Words(e, "related_evidence").Contains(V(anchor, "id")) || Words(anchor, "related_evidence").Contains(V(e, "id"))) return !ReviewBoundary(e);
             return V(e, "kind") is "source" or "entrypoint" or "guard" or "sanitizer" or "validation" or "literal" or "resource" &&
                 Start(e) <= End(anchor) + 8 && Start(anchor) <= End(e) + 8;
+        }
+
+        private static string? GoMongoObservationQuestion(JsonObject evidence)
+        {
+            if (V(evidence, "rule_id") != "go-mongodb-query") return null;
+            if (Tagged(evidence, "mongo-pipeline"))
+                return "Which source constructs each aggregation or watch pipeline stage, especially $match, $lookup, $where, and $function? Can caller data choose stage or field names rather than only scalar values?";
+            if (Tagged(evidence, "mongo-bulk"))
+                return "Which source creates the bulk write models and their filter, update, or replacement documents? Can caller data choose document keys or operators rather than only scalar values?";
+            bool fixedFilter = Objects(evidence["context"]?["operand_facts"]).Any(f =>
+                Str(f["role"]) == "filter" && Words(f, "remaining_checks").Contains("fixed_mongo_filter_shape"));
+            if (Tagged(evidence, "mongo-distinct"))
+                return "Is the Distinct field name chosen from fixed application values, and are the filter field and operator keys fixed? Trace both the field choice and filter producer.";
+            if (Tagged(evidence, "mongo-update") && fixedFilter)
+                return "The filter keys are fixed. Can the update document producer or any caller add field names, operators, or executable predicates, or are all update keys fixed with scalar values?";
+            return "Which producer chooses the MongoDB filter field and operator keys, including nested documents? Can request or decoded data change that shape, or only scalar value slots?";
         }
 
         private static JsonNode? OperationInvariant(JsonObject e)

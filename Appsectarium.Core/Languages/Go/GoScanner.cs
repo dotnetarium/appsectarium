@@ -43,6 +43,8 @@ internal static class GoScanner
         var parsed = documents.OfType<GoDocument>().ToArray();
         GoProject project;
         using (context.Profile?.Measure("go_project_context")) project = new(parsed);
+        foreach (var doc in parsed) doc.BindProject(project);
+        using (context.Profile?.Measure("go_project_context")) project.PrecomputeSqlFields();
         Parallel.For(0, documents.Length, context.Workers, i =>
         {
             if (documents[i] is not {} doc) return;

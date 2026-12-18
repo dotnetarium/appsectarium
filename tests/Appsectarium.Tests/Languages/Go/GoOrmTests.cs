@@ -5,6 +5,106 @@ namespace Appsectarium.Go.Tests;
 public sealed class GoOrmTests
 {
     [Fact]
+    public void KeepsDynamicXormOrderAndShowsSourceOwnedStringMethod()
+    {
+        using var source = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("sort/order.go", """
+            package sort
+            type Order string
+            func (o Order) String() string { return string(o) }
+            """);
+        source.Write("query.go", """
+            package books
+            import ("xorm.io/xorm"; "example.test/books/sort")
+            func search(s *xorm.Session, order sort.Order) { s.OrderBy(order.String()) }
+            """);
+
+        var query = Assert.Single(source.Evidence().Evidence.OfType<GoEvidence>(),
+            e => e.RuleId == "go-xorm-query");
+        Assert.DoesNotContain(query.Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, f => f.Kind == "semantic_definition" &&
+            f.Location.Path == "sort/order.go" && f.Value.Contains("return string(o)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ProvesFixedXormComparisonMapKeysOnlyForImportedBuilderTypes()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", """
+            package books
+            import ("net/http"; "xorm.io/xorm"; "xorm.io/builder")
+            type Eq map[string]any
+            func search(s *xorm.Session, r *http.Request, since int64) {
+                s.And(builder.Gte{"updated_unix": since})
+                s.And(builder.Eq{"active": r.FormValue("active")})
+                fixed := builder.Lte{"created_unix": since}
+                s.And(fixed)
+                s.And(builder.Eq{r.FormValue("field"): true})
+                s.And(builder.Eq{"id": builder.Select("id").From("books")})
+                s.And(Eq{"active": true})
+            }
+            """);
+        var conditions = source.Evidence().Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-xorm-query").ToArray();
+        Assert.Equal(6, conditions.Length);
+        Assert.All(conditions.Take(3), e => Assert.Contains("query-role:structured-filter", e.Tags));
+        Assert.All(conditions.Skip(3), e => Assert.DoesNotContain("query-role:structured-filter", e.Tags));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Equal(3, reviews.Count);
+    }
+
+    [Fact]
+    public void ProvesOnlyFixedNestedGormAndXormBuilderConditions()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("filters.go", """
+            package books
+            import (
+                "net/http"
+                "gorm.io/gorm"
+                "xorm.io/xorm"
+                "xorm.io/builder"
+            )
+            func search(db *gorm.DB, x *xorm.Session, r *http.Request, ids []int64, id int64) {
+                db.Where(db.Where("id = ?", id).Or("name = ?", r.FormValue("name")))
+                db.Where(db.Where(r.FormValue("column"), id).Or("name = ?", "fixed"))
+                db.Where(db.Where("id = ?", gorm.Expr(r.FormValue("sql"))))
+                x.And(builder.Or(builder.Expr("private = ?", false), builder.In("id", ids)))
+                x.And(builder.Expr(r.FormValue("sql"), id))
+                x.And(builder.In(r.FormValue("column"), ids))
+            }
+            """);
+
+        var scan = source.Evidence();
+        var outerGorm = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-gorm-query" &&
+            e.Captures!["query"].Text.StartsWith("db.Where(", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(3, outerGorm.Length);
+        Assert.Contains("query-role:structured-filter", outerGorm[0].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", outerGorm[1].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", outerGorm[2].Tags);
+
+        var xorm = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-xorm-query").ToArray();
+        Assert.Equal(3, xorm.Length);
+        Assert.Contains("query-role:structured-filter", xorm[0].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", xorm[1].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", xorm[2].Tags);
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.DoesNotContain(reviews, entry => (long?)entry?["line"] is 9 or 12);
+        Assert.Contains(reviews, entry => (long?)entry?["line"] == 10);
+        Assert.Contains(reviews, entry => (long?)entry?["line"] == 11);
+        Assert.Contains(reviews, entry => (long?)entry?["line"] == 13);
+        Assert.Contains(reviews, entry => (long?)entry?["line"] == 14);
+    }
+
+    [Fact]
     public void ResolvesGormThroughAnEmbeddedTypeFromAnotherPackage()
     {
         using var source = new TestRepository();
@@ -144,5 +244,85 @@ public sealed class GoOrmTests
         Assert.Equal("order", order.Captures!["query"].Text);
         Assert.DoesNotContain(order.Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
         Assert.Contains(GoDocument.SqlResearchTag, order.Tags);
+    }
+
+    [Fact]
+    public void ClosesOnlySourceVisibleStructuredOrmKeys()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("filter.go", """
+            package books
+            import (
+                "net/http"
+                "gorm.io/gorm"
+                "xorm.io/xorm"
+            )
+            type Filter struct { Title string }
+            func search(db *gorm.DB, session *xorm.Session, r *http.Request) {
+                db.Where(map[string]any{"title": r.FormValue("title")})
+                fixed := map[string]any{"title": r.FormValue("title")}
+                db.Where(fixed)
+                dynamic := map[string]any{"title": r.FormValue("title")}
+                dynamic[r.FormValue("field")] = "other"
+                db.Where(dynamic)
+                db.Where(map[string]any{r.FormValue("field"): "other"})
+                db.Where(map[string]any{"$where": r.FormValue("code")})
+                db.Where(Filter{Title: r.FormValue("title")})
+                db.Where(map[string]any{"title": gorm.Expr(r.FormValue("sql"))})
+                session.Where(map[string]any{"title": r.FormValue("title")})
+                session.Table(map[string]any{"title": r.FormValue("title")})
+            }
+            """);
+
+        var scan = source.Evidence();
+        var gorm = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-gorm-query").ToArray();
+        Assert.Equal(7, gorm.Length);
+        Assert.Contains("query-role:structured-filter", gorm[0].Tags);
+        Assert.Contains("query-role:structured-filter", gorm[1].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", gorm[2].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", gorm[3].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", gorm[4].Tags);
+        Assert.Equal("r.FormValue(\"field\")", gorm[2].Captures!["dynamic_operand"].Text);
+        Assert.Equal("r.FormValue(\"field\")", gorm[3].Captures!["dynamic_operand"].Text);
+        Assert.Contains("query-role:structured-filter", gorm[5].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", gorm[6].Tags);
+        Assert.Contains(gorm[1].Context.OperandFacts!, f => f.Kind == "query_structure" && f.Location.Start.Line == 10);
+        var xorm = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-xorm-query").ToArray();
+        Assert.Contains("query-role:structured-filter", xorm[0].Tags);
+        Assert.DoesNotContain("query-role:structured-filter", xorm[1].Tags);
+
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var entries = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Contains(entries, entry => (long?)entry?["line"] == 15);
+        Assert.Contains(entries, entry => (long?)entry?["line"] == 16);
+    }
+
+    [Fact]
+    public void FixedOrderChoicesCloseButRequestOrderRemainsReviewable()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("sort.go", """
+            package books
+            import ("gorm.io/gorm"; "net/http")
+            func sort(db *gorm.DB, r *http.Request, newest bool) {
+                order := "title"
+                if newest { order = "created_at" }
+                db.Order(order)
+                db.Order(r.FormValue("order"))
+            }
+            """);
+        var scan = source.Evidence();
+        var orders = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-gorm-query").ToArray();
+        Assert.Equal(2, orders.Length);
+        Assert.Contains(orders[0].Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.DoesNotContain(orders[1].Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Single(reviews);
+        Assert.Equal((long)7, (long)reviews[0]!["line"]!);
     }
 }
