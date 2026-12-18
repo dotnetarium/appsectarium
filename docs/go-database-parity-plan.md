@@ -65,3 +65,9 @@ For the typed MongoDB collection calls already recognized, distinguish fixed fie
 3. Run at least three paired fresh-process scan and inventory timings with identical sources, worker count, build and effort, alternating order. Record medians and the largest per-pair increase. Any increase **over 1,000 ms** needs a repeat and an implementation or scope recheck if it recurs. Stop expanding a row when it does not improve a real candidate/question cohort or costs disproportionate runtime.
 
 The deliverable for each row is a short before/after table, source-checked examples, focused tests and timing samples. There is no Go parity percentage target. The strongest success is fewer demonstrably fixed-query questions, clearer dynamic-query questions, and no lost unsafe or authorization candidates.
+
+## Implementation status
+
+Rows 1–3 now cover the source-visible forms that changed the pinned Go cohorts: exact GORM/XORM map and struct keys, nested GORM conditions, XORM builder expression trees, stable SQL constants and writes, fixed ORM identifier choices, and a verified source-owned SQL formatter. Dynamic SQL evidence includes local fragment method definitions without closing the question. The [validation](go-database-validation.md) records twenty-two removed database questions and the final timing gate.
+
+The remaining Miniflux builders mutate clause slices across receiver methods, including a caller-selected sorting clause. Proving a safe subset would need a whole-type write and call-site check; treating the builder name as safe would lose valid questions. Gogs' remaining order, schema-derived table, and test database identifiers similarly lack a fixed-choice proof. MongoDB filter admission remains a gated future item because neither pinned app has a typed Mongo cohort. These are explicit review questions rather than incomplete instances of the bounded proofs above.

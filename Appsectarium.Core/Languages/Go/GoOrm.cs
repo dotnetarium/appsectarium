@@ -41,7 +41,7 @@ internal sealed partial class GoDocument
     private void CollectGorm(Call call)
     {
         if (!GormQuery(call.Method) || call.Arg(0) < 0) return;
-        int structure = call.Method is "Where" or "Or" or "Not" ? StructuredCondition(call.Arg(0)) : -1;
+        int structure = call.Method is "Where" or "Or" or "Not" ? OrmCondition(call.Arg(0), "gorm", 0) : -1;
         bool bindsValues = call.Method is "Where" or "Or" or "Not" or "Raw" or "Exec" or "Having" or "Joins" or "InnerJoins" or "Select";
         CollectOrmQuery(call, "gorm", 0, structure, bindsValues);
     }
@@ -53,7 +53,7 @@ internal sealed partial class GoDocument
         if (call.Arg(slot) < 0) return;
         bool canUseObject = call.Method is "Where" or "And" or "Or";
         bool bindsValues = call.Method is "Where" or "And" or "Or" or "SQL" or "Sql" or "Join" or "Exec" or "Query" or "QueryString" or "QueryInterface";
-        int structure = canUseObject ? StructuredCondition(call.Arg(slot)) : -1;
+        int structure = canUseObject ? OrmCondition(call.Arg(slot), "xorm", 0) : -1;
         CollectOrmQuery(call, "xorm", slot, structure, bindsValues);
     }
 
@@ -69,12 +69,79 @@ internal sealed partial class GoDocument
         if (dynamicKey >= 0) operands.Add("dynamic_operand", dynamicKey);
         if (parameter >= 0)
             for (int i = slot + 2; i < call.Args.Length; i++) operands.Add("bound_argument_" + (i - slot - 1), call.Args[i]);
-        OperandFact[]? facts = structured ? [new("query", "query_structure", Location(structure), Text(structure), ["fixed_go_orm_keys"])] :
+        OperandFact[]? facts = structured ? [new("query", "query_structure", Location(structure), Text(structure), ["fixed_go_orm_condition"])] :
             dynamicKey >= 0 ? [new("query", "local_operand_origin", Location(dynamicKey), Text(dynamicKey), ["dynamic_orm_key"])] : null;
         Synthetic(call.Node, "go-" + orm + "-query", "sink", "database_query", Cwes("CWE-89"), [.. tags], operands,
             facts: facts);
         if (!structured && parameter >= 0 && FixedQuery(query, 0))
             Catalog(call.Node, "go-sql-parameterization", Operands(("parameter", parameter), ("query", query)));
+    }
+
+    // ORM condition objects are API data, not a SQL string. Only close a direct,
+    // source-visible tree whose SQL fragments and identifier slots are fixed.
+    private int OrmCondition(int n, string orm, int depth)
+    {
+        if (depth >= 8) return -1;
+        int literal = StructuredCondition(n);
+        if (literal >= 0) return literal;
+        n = Unwrap(n);
+        if (Kind(n) != "call_expression") return -1;
+        var call = Site(n);
+        if (orm == "xorm")
+        {
+            if (call.Canonical is "xorm.io/builder.And" or "xorm.io/builder.Or" &&
+                call.Args.Length > 0 && call.Args.All(arg => OrmCondition(arg, orm, depth + 1) >= 0)) return n;
+            if (call.Canonical == "xorm.io/builder.Expr" && call.Args.Length > 0 && FixedQuery(call.Arg(0), 0) &&
+                call.Args.Skip(1).All(arg => SafeGormBoundValue(arg, depth + 1))) return n;
+            if (call.Canonical == "xorm.io/builder.In" && call.Args.Length > 1 && FixedQuery(call.Arg(0), 0) &&
+                call.Args.Skip(1).All(arg => SafeXormInValue(arg, depth + 1))) return n;
+            return -1;
+        }
+        if (MethodReceiver(call) != "gorm.io/gorm.DB" || call.Receiver < 0) return -1;
+        if (call.Method is "Where" or "Or" or "Not")
+        {
+            if (call.Args.Length == 0 ||
+                OrmCondition(call.Arg(0), orm, depth + 1) < 0 && !FixedQuery(call.Arg(0), 0) ||
+                call.Args.Skip(1).Any(arg => !SafeGormBoundValue(arg, depth + 1))) return -1;
+        }
+        else if (call.Method is not ("WithContext" or "Debug" or "Table" or "Select" or "Joins" or "Order" or "Limit" or "Offset"))
+            return -1;
+        else if (call.Method is "Table" or "Select" or "Joins" or "Order" &&
+            (call.Args.Length == 0 || !FixedQuery(call.Arg(0), 0) ||
+                call.Args.Skip(1).Any(arg => !SafeGormBoundValue(arg, depth + 1)))) return -1;
+        int receiver = Unwrap(call.Receiver);
+        return Kind(receiver) == "call_expression" ? OrmCondition(receiver, orm, depth + 1) >= 0 ? n : -1 :
+            n;
+    }
+
+    private bool SafeGormBoundValue(int n, int depth)
+    {
+        if (depth >= 8) return false;
+        n = Unwrap(n);
+        if (Kind(n) is "interpreted_string_literal" or "raw_string_literal" or "int_literal" or
+            "float_literal" or "true" or "false" or "nil") return true;
+        if (Kind(n) == "unary_expression" && Name(n, "operator") is "!" or "+" or "-")
+            return SafeGormBoundValue(Field(n, "operand"), depth + 1);
+        if (Kind(n) == "binary_expression" && Name(n, "operator") is "==" or "!=" or "<" or ">" or "<=" or ">=" or "&&" or "||" or "+" or "-" or "*" or "/" or "%")
+            return SafeGormBoundValue(Field(n, "left"), depth + 1) && SafeGormBoundValue(Field(n, "right"), depth + 1);
+        if (Kind(n) == "call_expression")
+        {
+            if (OrmCondition(n, "gorm", depth + 1) >= 0) return true;
+            var call = Site(n);
+            if (call.Canonical == "gorm.io/gorm.Expr") return false;
+            if (MethodReceiver(call) == "net/http.Request" && call.Method is "FormValue" or "PostFormValue" or "PathValue") return true;
+        }
+        // A scalar expression is passed as a bound value, never as SQL syntax.
+        return Type(n) is "string" or "bool" or "int" or "int8" or "int16" or "int32" or "int64" or
+            "uint" or "uint8" or "uint16" or "uint32" or "uint64" or "float32" or "float64";
+    }
+
+    private bool SafeXormInValue(int n, int depth)
+    {
+        if (SafeGormBoundValue(n, depth)) return true;
+        string? type = Type(n);
+        return type is "[]string" or "[]bool" or "[]int" or "[]int8" or "[]int16" or "[]int32" or "[]int64" or
+            "[]uint" or "[]uint8" or "[]uint16" or "[]uint32" or "[]uint64";
     }
 
     // A map or struct type says nothing about how its query keys were chosen.

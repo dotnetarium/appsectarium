@@ -5,6 +5,27 @@ namespace Appsectarium.Go.Tests;
 public sealed class GoScanTests
 {
     [Fact]
+    public void DynamicBuilderQuestionShowsLocalFragmentProducerWithoutClosingIt()
+    {
+        using var source = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", """
+            package books
+            import ("database/sql"; "fmt")
+            type Builder struct { clause string }
+            func (b *Builder) fragment() string { return b.clause }
+            func (b *Builder) search(db *sql.DB) {
+                part := b.fragment()
+                db.Query(fmt.Sprintf("select * from books where %s", part))
+            }
+            """);
+        var query = Assert.Single(source.Evidence().Evidence.OfType<GoEvidence>(), e => e.RuleId == "go-database-query");
+        Assert.DoesNotContain(query.Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, f => f.Kind == "semantic_definition" &&
+            f.RemainingChecks.Contains("query_fragment_producer") && f.Value.Contains("return b.clause", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void FollowsAliasedPackagesAndRequiresTheActualReceiver()
     {
         using var source = new TestRepository();
