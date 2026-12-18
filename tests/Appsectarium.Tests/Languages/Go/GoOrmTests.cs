@@ -5,6 +5,59 @@ namespace Appsectarium.Go.Tests;
 public sealed class GoOrmTests
 {
     [Fact]
+    public void KeepsDynamicXormOrderAndShowsSourceOwnedStringMethod()
+    {
+        using var source = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("sort/order.go", """
+            package sort
+            type Order string
+            func (o Order) String() string { return string(o) }
+            """);
+        source.Write("query.go", """
+            package books
+            import ("xorm.io/xorm"; "example.test/books/sort")
+            func search(s *xorm.Session, order sort.Order) { s.OrderBy(order.String()) }
+            """);
+
+        var query = Assert.Single(source.Evidence().Evidence.OfType<GoEvidence>(),
+            e => e.RuleId == "go-xorm-query");
+        Assert.DoesNotContain(query.Context.OperandFacts!, f => f.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, f => f.Kind == "semantic_definition" &&
+            f.Location.Path == "sort/order.go" && f.Value.Contains("return string(o)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ProvesFixedXormComparisonMapKeysOnlyForImportedBuilderTypes()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", """
+            package books
+            import ("net/http"; "xorm.io/xorm"; "xorm.io/builder")
+            type Eq map[string]any
+            func search(s *xorm.Session, r *http.Request, since int64) {
+                s.And(builder.Gte{"updated_unix": since})
+                s.And(builder.Eq{"active": r.FormValue("active")})
+                fixed := builder.Lte{"created_unix": since}
+                s.And(fixed)
+                s.And(builder.Eq{r.FormValue("field"): true})
+                s.And(builder.Eq{"id": builder.Select("id").From("books")})
+                s.And(Eq{"active": true})
+            }
+            """);
+        var conditions = source.Evidence().Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-xorm-query").ToArray();
+        Assert.Equal(6, conditions.Length);
+        Assert.All(conditions.Take(3), e => Assert.Contains("query-role:structured-filter", e.Tags));
+        Assert.All(conditions.Skip(3), e => Assert.DoesNotContain("query-role:structured-filter", e.Tags));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Equal(3, reviews.Count);
+    }
+
+    [Fact]
     public void ProvesOnlyFixedNestedGormAndXormBuilderConditions()
     {
         using var source = new TestRepository();

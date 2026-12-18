@@ -236,14 +236,14 @@ internal sealed partial class GoDocument
                 {
                     tags.AddRange(["dynamic-query-composition", expression == query ? "query-composition:inline-expression" : "query-composition:bounded-local-alias", "dynamic-origin:local-expression"]);
                     captures["query_composition"] = Capture(expression);
-                    foreach (var definition in DynamicQueryMethods(expression))
-                    {
-                        string body = definition.Document.Text(definition.Node);
-                        facts.Add(new("query", "semantic_definition", definition.Document.Location(definition.Node),
-                            body.Length <= 1600 ? body : body[..1600], ["query_fragment_producer", "verify_all_writes_and_callers"]));
-                    }
                 }
                 else tags.AddRange(["dynamic-query-operand", "query-operand:nonliteral", "dynamic-origin:unknown"]);
+                foreach (var definition in DynamicQueryMethods(expression))
+                {
+                    string body = definition.Document.Text(definition.Node);
+                    facts.Add(new("query", "semantic_definition", definition.Document.Location(definition.Node),
+                        body.Length <= 1600 ? body : body[..1600], ["query_fragment_producer", "verify_all_writes_and_callers"]));
+                }
             }
             observations[key] = observation with { Item = item with { Tags = [.. tags], Context = item.Context with { OperandFacts = [.. facts] } } };
         }
@@ -257,9 +257,7 @@ internal sealed partial class GoDocument
         {
             int node = Kind(part) == "identifier" ? OriginValue(part) : part;
             if (Kind(node) != "call_expression") continue;
-            var call = Site(node);
-            if (call.Receiver < 0 || call.Module != null || Type(call.Receiver) is not {} owner) continue;
-            if (projectContext.Resolve(this, null, owner, call.Method) is not {} definition ||
+            if (Site(node).Receiver < 0 || InvocationTarget(projectContext, node) is not {} definition ||
                 !seen.Add((definition.Document, definition.Node))) continue;
             yield return definition;
             if (seen.Count == 3) yield break;

@@ -84,6 +84,11 @@ internal sealed partial class GoDocument
         if (depth >= 8) return -1;
         int literal = StructuredCondition(n);
         if (literal >= 0) return literal;
+        if (orm == "xorm")
+        {
+            int builderMap = StructuredXormBuilderMap(n, depth);
+            if (builderMap >= 0) return builderMap;
+        }
         n = Unwrap(n);
         if (Kind(n) != "call_expression") return -1;
         var call = Site(n);
@@ -112,6 +117,34 @@ internal sealed partial class GoDocument
         int receiver = Unwrap(call.Receiver);
         return Kind(receiver) == "call_expression" ? OrmCondition(receiver, orm, depth + 1) >= 0 ? n : -1 :
             n;
+    }
+
+    // xorm.io/builder's comparison maps are condition syntax, not raw SQL text.
+    // Accept only source-visible keys and scalar bound values at this use.
+    private int StructuredXormBuilderMap(int n, int depth)
+    {
+        if (depth >= 8) return -1;
+        n = Unwrap(n);
+        if (Kind(n) == "identifier")
+        {
+            if (Lookup(n) is not { Scope: > 0, Value: >= 0, Slot: 0 } binding ||
+                !Stable(binding, n, future: true) || OtherUsesOfFilter(binding, n)) return -1;
+            n = Unwrap(binding.Value);
+        }
+        if (Kind(n) != "composite_literal" || Type(n) is not ("xorm.io/builder.Eq" or "xorm.io/builder.Ne" or
+            "xorm.io/builder.Gt" or "xorm.io/builder.Gte" or "xorm.io/builder.Lt" or "xorm.io/builder.Lte")) return -1;
+        var entries = Children(Field(n, "body")).ToArray();
+        if (entries.Length == 0) return -1;
+        foreach (int entry in entries)
+        {
+            int pair = Kind(entry) == "literal_element" ? Children(entry).FirstOrDefault(-1) : entry;
+            if (Kind(pair) != "keyed_element") return -1;
+            int key = Field(pair, "key"), value = Field(pair, "value");
+            if (Kind(key) == "literal_element") key = Children(key).FirstOrDefault(-1);
+            if (Kind(value) == "literal_element") value = Children(value).FirstOrDefault(-1);
+            if (String(key) is not { Length: > 0 } || !SafeGormBoundValue(value, depth + 1)) return -1;
+        }
+        return n;
     }
 
     private bool SafeGormBoundValue(int n, int depth)
