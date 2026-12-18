@@ -92,6 +92,10 @@ def make_skill_portable(stage, files):
                 return match[0]
             linked = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(url.path)))
             if linked not in included:
+                if (name == "docs/README.md" and linked.startswith("docs/") and
+                        PurePosixPath(linked).suffix == ".md" and (ROOT / linked).is_file()):
+                    remote = f"https://github.com/dotnetarium/appsectarium/blob/main/{linked}"
+                    return match[0][:-len(link)] + remote
                 raise ValueError(f"Skill document {name} refers to an unpackaged file: {link}")
             if linked not in targets:
                 companion = linked
