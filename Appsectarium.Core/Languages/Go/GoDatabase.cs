@@ -106,6 +106,7 @@ internal sealed partial class GoDocument
         var call = Site(n);
         if (call.Canonical == "fmt.Sprintf")
             return call.Args.Length > 0 && call.Args.All(arg => Literal(arg).State == "known" || FixedQuery(arg, depth + 1, project));
+        if (FixedFormattingWrapper(call, depth, project) != null) return true;
         if (call.Receiver >= 0 || call.Args.Length != 0 || Lookup(call.Function) != null ||
             !Functions.TryGetValue(call.Method, out var candidates) || candidates is not [var target]) return false;
         var body = Field(target, "body");
@@ -151,6 +152,9 @@ internal sealed partial class GoDocument
                 foreach (var definition in FixedQueryDefinitions(query))
                     facts.Add(new("query", "semantic_definition", definition.Document.Location(definition.Node),
                         definition.Document.Text(definition.Node), ["fixed_query_producer"]));
+                if (Kind(Unwrap(query)) == "call_expression" && FixedFormattingWrapper(Site(Unwrap(query)), 0, null) is { } helper)
+                    facts.Add(new("query", "semantic_definition", helper.Document.Location(helper.Node),
+                        helper.Document.Text(helper.Node), ["fixed_query_format_wrapper"]));
             }
             else
             {
