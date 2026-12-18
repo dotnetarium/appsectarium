@@ -126,7 +126,8 @@ internal sealed class Stack
         {
             State = newState;
             Position = Length.Zero;
-            for (int i = 0; i < MaxLinkCount; i++)
+            // Links are appended in order. Only the occupied prefix can retain references on reuse.
+            for (int i = 0; i < LinkCount; i++)
             {
                 Links[i] = default;
             }

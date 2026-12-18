@@ -29,8 +29,7 @@ internal sealed partial class KotlinDocument
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { }
             }
-            var projectTypes = documents.Values.SelectMany(d => d.TopLevelTypes).ToHashSet();
-            foreach (var doc in documents.Values) doc.projectTypes = projectTypes;
+            BindDeclarations(documents.Values);
             types = documents.Values.Where(doc => doc.Path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(doc => doc.Named(0).Where(node => doc.IsClass(node) || doc.Kind(node) == "type_alias")
                     .Select(node => new Declaration(doc, node))).ToLookup(d => d.Document.ReviewTypeName(d.Node), StringComparer.Ordinal);
@@ -63,7 +62,7 @@ internal sealed partial class KotlinDocument
             }
             else type = doc.DeclaredReviewReceiver(call.Receiver);
             if (type == null || Member(type, call.Method) is not {} target ||
-                !target.Document.AcceptsReviewCall(target.Node, call)) return null;
+                doc.BindArguments(site, call, target.Document, target.Node) == null) return null;
             int head = doc.Named(site).FirstOrDefault(-1);
             if (call.Receiver < 0 && (target.Document != doc || doc.Lookup(head)?.Declaration != target.Node)) return null;
             return target.Document.HasLocalDispatch(target.Node, doc, site) ? (target.Document, target.Node) : null;
@@ -71,8 +70,9 @@ internal sealed partial class KotlinDocument
 
         internal IEnumerable<ReviewFact> Facts(Location anchor)
         {
-            if (Find(anchor.Path) is not {} doc || !doc.nodes.TryGetValue((anchor.Start.ByteOffset, anchor.End.ByteOffset), out int node) ||
-                !doc.Valid(node)) yield break;
+            if (Find(anchor.Path) is not {} doc) yield break;
+            int node = doc.NamedNodeAt(anchor.Start.ByteOffset, anchor.End.ByteOffset);
+            if (!doc.Valid(node)) yield break;
             foreach (var fact in MemberFacts(doc, node)) yield return fact;
             int method = doc.Kind(node) == "function_declaration" ? node :
                 doc.tree.Ancestors(node).FirstOrDefault(n => doc.Kind(n) == "function_declaration", -1);
@@ -92,7 +92,7 @@ internal sealed partial class KotlinDocument
             {
                 var caller = site.Document;
                 if (caller == doc && site.Function == method || Member(receiver, name) is not {} signature ||
-                    !signature.Document.AcceptsReviewCall(signature.Node, site.Call) ||
+                    caller.BindArguments(site.Node, site.Call, signature.Document, signature.Node) == null ||
                     !doc.HasLocalDispatch(method, caller, site.Node, allowOpen: true) ||
                     !caller.BoundedReviewNode(site.Function, 8192)) continue;
                 if (shown.Add((caller.Path, site.Function)))
@@ -202,22 +202,6 @@ internal sealed partial class KotlinDocument
             caller == this && DirectMemberOwner(method) == tree.Ancestors(site).FirstOrDefault(IsClass, -1);
     }
 
-    private bool AcceptsReviewCall(int function, Call call)
-    {
-        if (call.NamedArguments) return false;
-        int list = Child(function, "function_value_parameters");
-        int[] children = tree.Children(list).Where(n => !tree[n].Extra).ToArray();
-        if (children.Any(n => Kind(n) == "parameter_modifiers" && Named(n).Any(m => Text(m) == "vararg"))) return false;
-        int count = 0, required = 0;
-        for (int i = 0; i < children.Length; i++)
-            if (Kind(children[i]) == "parameter")
-            {
-                count++;
-                if (i + 1 == children.Length || Text(children[i + 1]) != "=") required = count;
-            }
-        return call.Arguments.Length >= required && call.Arguments.Length <= count;
-    }
-
     private bool HasUnannotatedParameter(int function, int parameter)
     {
         var prior = Named(Child(function, "function_value_parameters")).TakeWhile(n => n != parameter).LastOrDefault(-1);
@@ -234,7 +218,7 @@ internal sealed partial class KotlinDocument
         if (!Path.EndsWith(".kt", StringComparison.OrdinalIgnoreCase)) yield break;
         for (int node = 1; node < tree.Count; node++)
         {
-            if (ReadCall(node) is not { Receiver: >= 0, NamedArguments: false } call || TrailingLambda(node) >= 0 ||
+            if (ReadCall(node) is not { Receiver: >= 0 } call || TrailingLambda(node) >= 0 ||
                 DeclaredReviewReceiver(call.Receiver) is not {} type || !methods.Contains((type, call.Method)) ||
                 Callable(node) is not (>= 0 and var function) || Kind(function) != "function_declaration" || !Valid(node)) continue;
             yield return new((type, call.Method), new(this, node, function, call));

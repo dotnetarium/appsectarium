@@ -120,6 +120,73 @@ public sealed class JavaProvenanceTests
     }
 
     [Fact]
+    public void JacksonTreeProofRequiresAnOwnedMapperAndTextInput()
+    {
+        using var source = new TestRepository();
+        using var artifacts = new TestRepository();
+        source.Write("Catalog.java", """
+            import com.fasterxml.jackson.core.JsonParser;
+            import com.fasterxml.jackson.core.json.JsonReadFeature;
+            import com.fasterxml.jackson.databind.JsonNode;
+            import com.fasterxml.jackson.databind.ObjectMapper;
+            import com.fasterxml.jackson.databind.Module;
+            import org.springframework.beans.factory.InitializingBean;
+            import org.springframework.stereotype.Component;
+            @Component
+            class Catalog implements InitializingBean {
+                private final ObjectMapper owned = new ObjectMapper();
+                public void afterPropertiesSet() {
+                    owned.configure(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS.mappedFeature(), true);
+                }
+                JsonNode privateField(String data) throws Exception { return this.owned.readTree(data); }
+                JsonNode local(String data) throws Exception {
+                    var mapper = new ObjectMapper();
+                    return mapper.readTree(data);
+                }
+                JsonNode callerMapper(ObjectMapper mapper, String data) throws Exception { return mapper.readTree(data); }
+                JsonNode parser(JsonParser input) throws Exception { return new ObjectMapper().readTree(input); }
+                JsonNode custom(Module module, String data) throws Exception {
+                    var mapper = new ObjectMapper();
+                    mapper.registerModule(module);
+                    return mapper.readTree(data);
+                }
+                JsonNode escaped(String data) throws Exception {
+                    var mapper = new ObjectMapper();
+                    ObjectMapper alias = mapper;
+                    return mapper.readTree(data);
+                }
+                Book binding(String data) throws Exception { return new ObjectMapper().readValue(data, Book.class); }
+                record Book(String title) {}
+            }
+            class SharedCatalog {
+                private final ObjectMapper mapper = new ObjectMapper();
+                ObjectMapper share() { return mapper; }
+                JsonNode sharedField(String data) throws Exception { return mapper.readTree(data); }
+            }
+            """);
+
+        var reads = source.Evidence().Evidence.OfType<JavaEvidence>().Where(item => item.RuleId == "java-jackson-object-deserialization").ToArray();
+        Assert.Equal(8, reads.Length);
+        var proved = reads.Where(item => item.Context.OperandFacts?.Any(fact =>
+            fact.RemainingChecks.SequenceEqual([JavaDocument.JacksonTreeProof])) == true).ToArray();
+        Assert.Equal(["privateField", "local"], proved.Select(e => e.EnclosingSymbol));
+        Assert.All(proved, item => Assert.Contains(item.Context.OperandFacts!, fact => fact.Role == "payload" &&
+            fact.Location == item.Captures!["payload"].Location && fact.Value == item.Captures["payload"].Text));
+        Assert.Equal(["new ObjectMapper()", "owned.configure(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS.mappedFeature(), true)"],
+            proved[0].Context.OperandFacts!.Where(fact => fact.Role == "mapper").Select(fact => fact.Value));
+
+        string inventory = Path.Combine(artifacts.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var entries = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive"))["entries"]!.AsArray();
+        Assert.Equal(["binding", "callerMapper", "custom", "escaped", "parser", "sharedField"],
+            entries.Select(entry => (string)entry!["symbol"]!).Order(StringComparer.Ordinal));
+        var audit = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(inventory, "inventory.json")))!
+            ["admission_audit"]!["closed_operands"]!.AsArray();
+        Assert.Equal(proved.Select(item => item.Id).Order(StringComparer.Ordinal),
+            audit.Select(entry => (string)entry!["evidence_id"]!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void JacksonLinksBuilderEvidenceOnlyToTheConfiguredMapper()
     {
         using var source = new TestRepository();

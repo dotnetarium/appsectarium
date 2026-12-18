@@ -7,6 +7,8 @@ internal sealed class JavaProject
     private const string HandoffEngine = "mehscan java-controller-service-summary 1";
     internal static readonly JavaProject Empty = new([]);
     private readonly ILookup<string, JavaDocument.ProjectType> types;
+    private readonly Lazy<ILookup<string, JavaDocument.ProjectType>> directImplementations;
+    private readonly Lazy<ILookup<string, JavaDocument.SpringMethodSecurity>> springMethodSecurity;
     private readonly FrozenSet<(string Package, string Name)> names;
     private readonly FrozenSet<string> servletRequests;
 
@@ -16,11 +18,20 @@ internal sealed class JavaProject
         names = all.SelectMany(document => document.DeclaredTypes.Select(name => (document.Package, name))).ToFrozenSet();
         types = all.SelectMany(document => document.ProjectTypes(names)).ToLookup(t => t.QualifiedName, StringComparer.Ordinal);
         servletRequests = ResolveServletRequests();
+        directImplementations = new(() => types.SelectMany(group => group).Where(type => !type.Interface)
+            .SelectMany(type => type.Bases.Select(contract => (Contract: contract, Type: type)))
+            .ToLookup(item => item.Contract, item => item.Type, StringComparer.Ordinal));
+        springMethodSecurity = new(() => all.Where(document => document.MayEnableSpringMethodSecurity)
+            .SelectMany(document => document.SpringMethodSecurityDeclarations(this))
+            .ToLookup(config => config.Module, StringComparer.Ordinal));
     }
 
+    internal FrozenSet<(string Package, string Name)> TypeNames => names;
     internal bool ContainsType(string package, string name) => names.Contains((package, name));
     internal JavaDocument.ProjectType? Find(string canonical) => types[canonical].SingleOrDefaultWhenUnique();
     internal bool IsServletRequest(string canonical) => servletRequests.Contains(canonical);
+    internal IEnumerable<JavaDocument.ProjectType> DirectImplementations(string contract) => directImplementations.Value[contract];
+    internal IEnumerable<JavaDocument.SpringMethodSecurity> SpringMethodSecurityIn(string module) => springMethodSecurity.Value[module];
 
     private FrozenSet<string> ResolveServletRequests()
     {

@@ -27,6 +27,9 @@ bounded source orientation to select the first batch, save its deciding
 check in the queue, and request exact native work. Continue source checks
 as you investigate and record batches. For a continuation, load the saved
 queue and native status first.
+Use the [implementation queue](references/host-review.md#batch-by-shared-implementation)
+to find eligible reviews that share a deciding fact. Check its applicability
+to each member and record each review ID's decision.
 In Standard and Full, trace applicable actors, operations, and controls.
 Add a named check when the source supplies a deciding question with no native
 ID. Retain cited facts and unresolved checks for the next session.

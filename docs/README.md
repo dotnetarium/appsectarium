@@ -10,6 +10,7 @@
 | Prepare or record review work directly with the CLI | [Review CLI reference](review-cli.md) |
 | Share assessments or import legacy review archives | [Share and migrate review memory](review-sharing-dotnet.md) |
 | Check what the scanner can see in my stack | [Language and framework coverage](dotnet-coverage.md) |
+| Compare C#, Java, Kotlin, JavaScript and TypeScript behavior | [Language semantics and reference tests](https://github.com/dotnetarium/appsectarium/blob/main/docs/language-semantics-parity.md) |
 | Build the scanner or add a language | [Develop Appsectarium](development.md) |
 | Write a rule or turn review feedback into a test | [Author the rule catalog](https://github.com/dotnetarium/appsectarium/blob/main/docs/rule-catalog.md) |
 | Read the port's test results and compatibility notes | [.NET port verification](https://github.com/dotnetarium/appsectarium/blob/main/MIGRATION.md) |

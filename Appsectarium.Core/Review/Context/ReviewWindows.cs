@@ -110,15 +110,18 @@ internal static partial class ReviewBundles
     private static JsonObject ExactWindow(JsonNode? id, JsonNode location, string text) => new()
     { ["evidence_id"] = Copy(id), ["location"] = ExactLocation(location), ["excerpt"] = text, ["truncated"] = false };
 
-    private static JsonArray HelperContexts(JsonObject review, JsonObject[] facts, string anchorId)
+    private static JsonArray HelperContexts(JsonObject review, JsonObject[] facts, JsonObject anchor, JsonObject? context,
+        JsonObject[]? sharedExcerpts)
     {
+        string? anchorId = Str(anchor["id"]);
         var result = new JsonArray();
-        bool Clipped(JsonObject f)
+        static bool IncompleteRange(JsonObject f)
         {
             var loc = f["location"];
-            return Flag(review["truncation"]?["occurred"]) || Num(loc?["start"]?["byte_offset"]) is not {} start ||
+            return Num(loc?["start"]?["byte_offset"]) is not {} start ||
                 Num(loc?["end"]?["byte_offset"]) is not {} end || end < start || end - start != (ulong)Encoding.UTF8.GetByteCount(Str(f["excerpt"])!);
         }
+        bool Clipped(JsonObject f) => Flag(review["truncation"]?["occurred"]) || IncompleteRange(f);
         JsonObject Helper(JsonObject f, bool truncated)
         {
             var h = Pick(f, "role", "symbol", "excerpt");
@@ -133,9 +136,16 @@ internal static partial class ReviewBundles
             h["provenance"] = Copy(f["provenance"]);
             result.Add((JsonNode)h);
         }
-        foreach (var f in present.Where(f => Str(f["evidence_id"]) == anchorId &&
+        foreach (var f in present.Where(f => anchorId != null && Str(f["evidence_id"]) == anchorId &&
             Str(f["role"]) is "captured_definition_context" or "rust_dependency_definition_context").Take(Str(review["language"]) == "rust" ? 8 : 1))
             result.Add((JsonNode)Helper(f, Clipped(f)));
+        if (Str(review["language"]) == "java")
+            foreach (var f in JavaAuthorizationExcerpts(anchor, sharedExcerpts ?? present, context))
+            {
+                var helper = Helper(f, IncompleteRange(f));
+                helper["provenance"] = Copy(f["provenance"]);
+                result.Add((JsonNode)helper);
+            }
         if (Str(review["language"]) != "python") return result;
         foreach (var f in present)
         {

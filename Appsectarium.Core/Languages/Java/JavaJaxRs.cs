@@ -36,7 +36,8 @@ internal sealed partial class JavaDocument
                 if (resourcePath < 0 && route < 0) continue;
                 Add(annotation, JaxRsEntrypoint, "entrypoint", "http_request_handling",
                     new() { ["resource_path"] = resourcePath, ["route"] = route }, ["CWE-306", "CWE-862"],
-                    ["http", "entrypoint", "jax-rs", "http-method:" + verb], "high", FrameworkEngine);
+                    ["http", "entrypoint", "jax-rs", "http-method:" + verb], "high", FrameworkEngine,
+                    operandFacts: verb is "POST" or "PUT" or "PATCH" or "DELETE" ? CommandAuthorizationFacts(method) : null);
             }
         }
 

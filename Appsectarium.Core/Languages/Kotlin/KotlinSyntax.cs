@@ -11,11 +11,10 @@ internal sealed partial class KotlinDocument
     private readonly Dictionary<string, List<Binding>> bindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<int>> writes = new(StringComparer.Ordinal);
     private readonly List<(string Name, int Owner)> declaredTypes = [];
-    private readonly Dictionary<(int Start, int End), int> nodes = [];
     private IReadOnlySet<(string Package, string Name)> projectTypes = null!;
 
     private sealed record Binding(int Name, int Declaration, int Scope, int Annotation, int Value, bool Mutable, bool Member);
-    private readonly record struct Call(int Receiver, string Method, int[] Arguments, bool NamedArguments);
+    internal readonly record struct Call(int Receiver, string Method, int[] Arguments, bool NamedArguments);
 
     internal string Path { get; }
     private string Package { get; }
@@ -30,7 +29,6 @@ internal sealed partial class KotlinDocument
         Package = Text(Child(Child(0, "package_header"), "identifier"));
         for (int i = 1; i < tree.Count; i++)
         {
-            if (tree[i].Named) nodes[(tree[i].Start, tree[i].End)] = i;
             switch (Kind(i))
             {
                 case "import_header":
@@ -69,7 +67,9 @@ internal sealed partial class KotlinDocument
                 case "assignment" or "postfix_expression" or "prefix_expression":
                     if (Kind(i) != "assignment" && !tree.Children(i).Any(n => Text(n) is "++" or "--")) break;
                     int target = Named(i).FirstOrDefault(-1);
-                    string assigned = Kind(target) == "simple_identifier" ? Text(target) :
+                    if (Kind(target) == "directly_assignable_expression" && Named(target).Take(2).ToArray() is [var nameNode] &&
+                        Kind(nameNode) == "simple_identifier") target = nameNode;
+                    string assigned = Kind(target) == "simple_identifier" ? Text(target).Trim('`') :
                         Receiver(target) is >= 0 and var receiver && Kind(receiver) == "this_expression" ? Member(target) : "";
                     if (assigned.Length != 0)
                     {
@@ -79,6 +79,22 @@ internal sealed partial class KotlinDocument
                     break;
             }
         }
+    }
+
+    internal int NamedNodeAt(int start, int end)
+    {
+        // Depth-first rows are ordered by start byte. When wrappers share a span,
+        // keep the last named match and exclude the file root.
+        int lo = 1, hi = tree.Count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (tree[mid].Start <= start) lo = mid + 1;
+            else hi = mid;
+        }
+        for (int i = lo - 1; i > 0 && tree[i].Start == start; i--)
+            if (tree[i].Named && tree[i].End == end) return i;
+        return -1;
     }
 
     private void AddBinding(int name, int declaration, int scope, int annotation, int value, bool mutable, bool member)
@@ -91,10 +107,31 @@ internal sealed partial class KotlinDocument
     private string Kind(int n) => n < 0 ? "" : tree.KindName(n);
     private string Text(int n) => n < 0 ? "" : source.Preview(tree[n].Start, tree[n].End, boundText: false);
     private IEnumerable<int> Named(int n) => tree.Children(n).Where(c => tree[c].Named && !tree[c].Extra);
-    private int Child(int n, string kind) => Named(n).FirstOrDefault(c => Kind(c) == kind, -1);
-    private int Type(int n) => Named(n).FirstOrDefault(c => Kind(c) is "user_type" or "nullable_type" or "function_type", -1);
+    private int Child(int n, string kind)
+    {
+        if (n < 0) return -1;
+        for (int i = n + 1; i < tree[n].Next; i = tree[i].Next)
+            if (tree[i].Named && !tree[i].Extra && Kind(i) == kind) return i;
+        return -1;
+    }
+
+    private int Type(int n)
+    {
+        if (n < 0) return -1;
+        for (int i = n + 1; i < tree[n].Next; i = tree[i].Next)
+            if (tree[i].Named && !tree[i].Extra && Kind(i) is "user_type" or "nullable_type" or "function_type") return i;
+        return -1;
+    }
+
     private bool Contains(int n, int child) => n >= 0 && child >= n && child < tree[n].Next;
-    private bool Valid(int n) => n >= 0 && !tree[n].HasError && !tree[n].Missing && !tree.Ancestors(n).Any(a => tree[a].Kind == ushort.MaxValue);
+    private bool Valid(int n)
+    {
+        if (n < 0 || tree[n].HasError || tree[n].Missing) return false;
+        for (int i = tree[n].Parent; i >= 0; i = tree[i].Parent)
+            if (tree[i].Kind == ushort.MaxValue) return false;
+        return true;
+    }
+
     private Location Locate(int n) => source.Locate(tree[n].Start, tree[n].End);
     private SourceMatch Capture(int n) => source.Match(tree[n].Start, tree[n].End, true);
     private static string Short(string name) => name[(name.LastIndexOf('.') + 1)..];
@@ -108,7 +145,7 @@ internal sealed partial class KotlinDocument
 
     private int Receiver(int n) => Kind(n) is "navigation_expression" or "directly_assignable_expression" ? Named(n).FirstOrDefault(-1) : -1;
     private string Member(int n) => Text(Child(Child(n, "navigation_suffix"), "simple_identifier"));
-    private Call? ReadCall(int n)
+    internal Call? ReadCall(int n)
     {
         if (Kind(n) != "call_expression") return null;
         int callee = Named(n).FirstOrDefault(-1);
@@ -138,18 +175,25 @@ internal sealed partial class KotlinDocument
         return best;
     }
 
-    private int ConstantValue(int n)
+    private int ConstantValue(int n) => LiteralBinding(n, includeLocals: false)?.Value ?? -1;
+
+    private Binding? LiteralBinding(int n, bool includeLocals)
     {
         if (Kind(n) is not ("simple_identifier" or "interpolated_identifier") ||
-            !bindings.TryGetValue(Text(n), out var candidates)) return -1;
-        if (Lookup(n) is {} binding)
-            return binding.Value >= 0 && !binding.Mutable && ConstantDeclaration(binding.Declaration) ? binding.Value : -1;
+            !bindings.TryGetValue(Text(n), out var candidates)) return null;
+        if (LiteralLookup(n) is {} binding)
+        {
+            if (binding.Value < 0) return null;
+            if (ConstantDeclaration(binding.Declaration)) return binding.Mutable ? null : binding;
+            if (!includeLocals || binding.Member || Callable(binding.Declaration) != Callable(n)) return null;
+            return InitialValueAvailable(binding, n) ? binding : null;
+        }
         int owner = tree.Ancestors(n).FirstOrDefault(IsClass, -1);
-        if (owner < 0) return -1;
+        if (owner < 0) return null;
         var companions = candidates.Where(b => b.Value >= 0 && !b.Mutable && ConstantDeclaration(b.Declaration) &&
             tree.Ancestors(b.Declaration).FirstOrDefault(a => Kind(a) == "companion_object", -1) is >= 0 and var companion &&
             tree.Ancestors(companion).FirstOrDefault(IsClass, -1) == owner).ToArray();
-        return companions.Length == 1 ? companions[0].Value : -1;
+        return companions.Length == 1 ? companions[0] : null;
     }
 
     private bool ConstantDeclaration(int declaration) => Kind(declaration) == "property_declaration" &&
@@ -157,6 +201,22 @@ internal sealed partial class KotlinDocument
 
     private bool Changed(Binding binding, int site) => writes.TryGetValue(Text(binding.Name), out var changed) &&
         changed.Any(n => n > binding.Declaration && n < site && Callable(n) == Callable(site) && Lookup(n)?.Name == binding.Name);
+
+    private bool InitialValueAvailable(Binding binding, int site)
+    {
+        if (!binding.Mutable) return !Changed(binding, site);
+        if (Kind(binding.Declaration) != "property_declaration" || Kind(binding.Scope) != "statements") return false;
+        if (!writes.TryGetValue(Text(binding.Name), out var targets)) return true;
+        foreach (int target in targets)
+        {
+            if (target <= binding.Declaration || Lookup(target)?.Name != binding.Name) continue;
+            // A nested callable can execute out of order. A later loop write can reach the next iteration.
+            if (target < site || Callable(target) != Callable(site)) return false;
+            if (tree.Ancestors(site).TakeWhile(a => a != binding.Scope).Any(a =>
+                Kind(a) is "for_statement" or "while_statement" or "do_while_statement" && Contains(a, target))) return false;
+        }
+        return true;
+    }
 
     private bool Exact(string observed, string canonical, int site, bool type = false, bool frameworkStars = false)
     {
@@ -194,9 +254,10 @@ internal sealed partial class KotlinDocument
             return !binding.Member && !binding.Mutable && Callable(binding.Declaration) == Callable(n) &&
                 binding.Value >= 0 && Is(binding.Value, canonical, depth + 1);
         }
-        if (ReadCall(n) is not {} call || call.NamedArguments) return false;
-        if (ResolveFunction(n, call) is { ReturnType: >= 0 } helper &&
+        if (ReadCall(n) is not {} call) return false;
+        if (ResolveFunction(n, call) is { Function: { ReturnType: >= 0 } helper } &&
             helper.Document.Exact(helper.Document.Text(helper.ReturnType), canonical, helper.Declaration, type: true)) return true;
+        if (call.NamedArguments) return false;
         int callee = Named(n).FirstOrDefault(-1);
         if (Exact(Text(callee), canonical, n) && (canonical != "java.net.URL" ||
             call.Arguments is [var arg] && !KnownNonString(arg))) return true;

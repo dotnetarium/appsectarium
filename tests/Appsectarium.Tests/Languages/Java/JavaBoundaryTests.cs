@@ -198,6 +198,25 @@ public sealed class JavaBoundaryTests
     }
 
     [Fact]
+    public void LiteralOnlyPreviewDoesNotCreateAStateChangeReview()
+    {
+        using var source = new TestRepository();
+        source.Write("Cards.java", """
+            import org.springframework.web.bind.annotation.*;
+            @RestController class Cards {
+                @PostMapping("/preview") String previewMember() { return "blue"; }
+                @PostMapping("/save") String saveMember(String title) { store.save(title); return "saved"; }
+                private Store store;
+            }
+            interface Store { void save(String title); }
+            """);
+        var markers = source.Reviews()["observation_reviews"]!.AsArray().Where(e =>
+            e!["evidence"]!.AsArray().Any(item => (string?)item?["rule_id"] == "framework-authorization-review-marker")).ToArray();
+        Assert.Single(markers);
+        Assert.Contains(markers[0]!["evidence"]!.AsArray(), item => (string?)item?["enclosing_symbol"] == "saveMember");
+    }
+
+    [Fact]
     public void JwtClaimsRequireAnEnforcingVerificationOnTheSameToken()
     {
         using var source = new TestRepository();

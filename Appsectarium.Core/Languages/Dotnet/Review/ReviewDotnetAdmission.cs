@@ -15,7 +15,8 @@ internal static partial class ReviewBundles
     private static JsonObject? ClosedOperand(JsonNode e)
     {
         string? capability = Str(e["capability"]), rule = Str(e["rule_id"]);
-        if (Str(e["kind"]) != "sink") return null;
+        bool repositoryQuery = rule == JavaDocument.RepositoryQueryRule && Str(e["kind"]) == "sensitive_operation";
+        if (Str(e["kind"]) != "sink" && !repositoryQuery) return null;
         string role;
         if (capability == "html_output" && Razor.PositionFor(rule) is RazorPosition.Text or RazorPosition.ScriptString or RazorPosition.ScriptCode &&
             Words(e,"cwe_candidates").SequenceEqual(["CWE-79"])) role = "html";
@@ -23,6 +24,7 @@ internal static partial class ReviewBundles
         else if (capability is "filesystem_read" or "filesystem_write" && Words(e,"cwe_candidates").SequenceEqual(["CWE-22"]) &&
             !Tagged(e,"file-root:unresolved-options") && e["captures"]?["filesystem_source"] == null) role = "path";
         else if (capability == "database_query" && Words(e,"cwe_candidates").SequenceEqual(["CWE-89"])) role = "query";
+        else if (capability == "deserialization" && rule == "java-jackson-object-deserialization" && Words(e,"cwe_candidates").SequenceEqual(["CWE-502"])) role = "payload";
         else return null;
         var capture = e["captures"]?[role];
         return Objects(e["context"]?["operand_facts"]).FirstOrDefault(f => Str(f["role"]) == role && JsonNode.DeepEquals(f["location"], capture?["location"]) &&
@@ -38,10 +40,13 @@ internal static partial class ReviewBundles
                     RazorPosition.ScriptCode => Words(f,"remaining_checks").ToArray() is [Razor.ScriptListProof, { Length: > 0 }],
                     _ => false
                 },
+                "operand_boundary" when role == "payload" => Words(f,"remaining_checks").SequenceEqual([JavaDocument.JacksonTreeProof]),
                 "operand_boundary" => rule == "php-html-output" && Words(f,"remaining_checks").SequenceEqual([PhpDocument.FixedOutputProof]),
                 "query_structure" when CsharpCommandTarget(e) => role == "query" &&
                     Tagged(e, "query-role:stored-procedure-name") && !Tagged(e, CsharpDocument.UnknownModeTag) &&
                     !Tagged(e, "command-text-append") && Words(f,"remaining_checks").SequenceEqual([CsharpDocument.FixedProcedureProof]),
+                "query_structure" when repositoryQuery => role == "query" &&
+                    Words(f,"remaining_checks").SequenceEqual([JavaDocument.FixedRepositoryQueryProof]),
                 "query_structure" => role == "query" && (Words(f,"remaining_checks").SequenceEqual([JavaDocument.FixedSqlTextProof]) ||
                     Words(f,"remaining_checks").SequenceEqual([CsharpDocument.FixedSqlTextProof]) ||
                     Words(f,"remaining_checks").SequenceEqual([JavaScriptDocument.FixedSqlTextProof]) ||

@@ -45,13 +45,23 @@ internal sealed partial class JavaDocument
         foreach (int method in methods)
         {
             if (!Valid(method) || !IsSpringEndpoint(method)) continue;
-            foreach (int annotation in Annotations(method).Where(IsSpringRoute))
+            var routes = Annotations(method).Where(IsSpringRoute).ToArray();
+            var authorization = routes.Any(MutationMapping) ? SpringAuthorizationFacts(method) : [];
+            foreach (int annotation in routes)
             {
-                if (observations.ContainsKey(("java-http-entrypoint", annotation))) continue;
-                int route = AnnotationValue(annotation, "path");
-                if (route < 0) route = AnnotationValue(annotation, "value");
-                Add(annotation, "java-http-entrypoint", "entrypoint", "http_request_handling", route < 0 ? [] : new() { ["route"] = route },
-                    ["CWE-306", "CWE-862"], ["http", "entrypoint", "spring"], "high", AstGrepEngine);
+                const string rule = "java-http-entrypoint";
+                if (!observations.ContainsKey((rule, annotation)))
+                {
+                    int route = AnnotationValue(annotation, "path");
+                    if (route < 0) route = AnnotationValue(annotation, "value");
+                    Add(annotation, rule, "entrypoint", "http_request_handling", route < 0 ? [] : new() { ["route"] = route },
+                        ["CWE-306", "CWE-862"], ["http", "entrypoint", "spring"], "high", AstGrepEngine);
+                }
+                if (authorization.Length > 0 && MutationMapping(annotation) && observations.TryGetValue((rule, annotation), out var routeEvidence))
+                    observations[(rule, annotation)] = routeEvidence with
+                    {
+                        Item = routeEvidence.Item with { Context = routeEvidence.Item.Context with { OperandFacts = authorization } }
+                    };
             }
             foreach (int parameter in Parameters(method))
             {
@@ -68,23 +78,31 @@ internal sealed partial class JavaDocument
         }
     }
 
-    internal IEnumerable<(int Start, int End, string Symbol, string[] Calls, string? HttpMethod)> MutationHandlers(HashSet<int> springRoutes, HashSet<int> jaxRsRoutes)
+    internal IEnumerable<(int Start, int End, string Symbol, string[] Calls, string? HttpMethod, int RouteStart)> MutationHandlers(
+        HashSet<int> springRoutes, HashSet<int> jaxRsRoutes)
     {
         foreach (int method in methods)
         {
             if (!Valid(method) || Field(method, "body") < 0) continue;
             int anchor = method;
             string? verb = null;
-            if (!Annotations(method).Any(annotation => springRoutes.Contains(tree[annotation].Start) && MutationMapping(annotation)))
+            int route = Annotations(method).FirstOrDefault(annotation => springRoutes.Contains(tree[annotation].Start) && MutationMapping(annotation), -1);
+            if (route < 0)
             {
                 anchor = Annotations(method).FirstOrDefault(annotation => jaxRsRoutes.Contains(tree[annotation].Start) &&
                     JaxRsMethod(annotation) is "POST" or "PUT" or "PATCH" or "DELETE", -1);
                 if (anchor < 0) continue;
+                route = anchor;
                 verb = JaxRsMethod(anchor);
             }
             string[] calls = OperationsInMethod(method).Where(call => Reach(call).State == "reachable")
                 .Select(Operation).Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).Take(64).ToArray();
-            yield return (tree[anchor].Start, tree[method].End, FieldText(method, "name"), calls, verb);
+            // A handler that only returns fixed text has no state change to review.
+            // Keep other bodies open, including assignments and unresolved calls.
+            int[] statements = Named(Field(method, "body")).ToArray();
+            if (calls.Length == 0 && statements is [var statement] && Kind(statement) == "return_statement" &&
+                Literal(Named(statement).FirstOrDefault(-1)).Value is StringLiteral) continue;
+            yield return (tree[anchor].Start, tree[method].End, FieldText(method, "name"), calls, verb, tree[route].Start);
         }
     }
 

@@ -3,26 +3,6 @@ namespace Appsectarium;
 internal sealed partial class KotlinDocument
 {
     private enum ReactiveStage { Request, Response, Publisher }
-    internal sealed record KotlinWebClientBean(KotlinDocument Document, string Project, string Name, int Factory, int Declaration);
-
-    internal IEnumerable<KotlinWebClientBean> WebClientBeans()
-    {
-        const string contextAnnotations = "org.springframework.context.annotation.";
-        foreach (int owner in Named(0).Where(IsClass))
-        {
-            if (!HasAnnotation(owner, contextAnnotations, "Configuration")) continue;
-            foreach (int method in Named(Child(owner, "class_body")).Where(n => Kind(n) == "function_declaration" && Valid(n)))
-            {
-                int annotation = AnnotationOn(method, contextAnnotations + "Bean");
-                if (annotation < 0 || !Exact(Text(Type(method)), WebClient, method, type: true)) continue;
-                int invoked = Child(annotation, "constructor_invocation");
-                // A bean with explicit aliases or names needs separate constant resolution.
-                if (Named(Child(invoked, "value_arguments")).Any()) continue;
-                string name = Text(Child(method, "simple_identifier"));
-                if (name.Length != 0) yield return new(this, KotlinKtorConfiguration.Project(Path, "kotlin") ?? "", name, ReturnExpression(method), method);
-            }
-        }
-    }
 
     private void AddWebClientContext(int uri, Dictionary<string, SourceMatch> captures, List<OperandFact> facts, List<string> tags)
     {
@@ -100,11 +80,12 @@ internal sealed partial class KotlinDocument
         int client = LocalOrigin(request.Receiver);
         if (Lookup(client) is { Member: true, Mutable: false } injected && Kind(injected.Declaration) == "class_parameter")
         {
-            int annotation = AnnotationOn(injected.Declaration, "org.springframework.beans.factory.annotation.Qualifier");
-            int name = Argument(Child(annotation, "constructor_invocation"), "value", 0);
-            string project = KotlinKtorConfiguration.Project(Path, "kotlin") ?? "";
-            if (Literal(name).Value is StringLiteral label &&
-                webClientBeans[(project, label.Value)].Take(2).ToArray() is [var bean])
+            var injection = ResolveSpringBean(injected.Declaration);
+            if (injection == null) return;
+            facts.AddRange(injection.Definitions);
+            if (injection.Qualifier.Value is StringLiteral label)
+                facts.Add(new("kotlin_spring_qualifier", "semantic_identity", injection.Argument, label.Value, []));
+            if (injection.Candidate is {} bean)
             {
                 bean.Document.AddPolicy(facts, "kotlin_webclient_policy", bean.Declaration, "Matching source bean for the exact qualifier",
                     "This is a source-declared provider candidate. Verify active configuration, conditions and proxy wiring.");
@@ -131,9 +112,6 @@ internal sealed partial class KotlinDocument
             builder = LocalOrigin(step.Receiver);
         }
     }
-
-    private int AnnotationOn(int declaration, string canonical) => Named(Child(declaration, "modifiers"))
-        .FirstOrDefault(n => Kind(n) == "annotation" && Annotation(n, canonical), -1);
 
     private void AddWebClientPolicyChain(List<int> chain, string? overload, List<OperandFact> facts)
     {

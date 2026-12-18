@@ -111,6 +111,31 @@ changed path or affected relationship. Supporting files can supply evidence
 for that question. Keep the named check and any related native IDs in the
 same queue.
 
+## Batch by shared implementation
+
+List implementation groups from the pinned inventory using the current native
+selection (`value`, `comprehensive`, or `full`). Page with `next_offset` if
+needed.
+
+```sh
+appsectarium investigate review-inventory-list --inventory "$INVENTORY" \
+  --selection "$POLICY" --group-by implementation
+```
+
+Start with the next ranked ready ID. Consider other ready IDs in its group
+that are eligible under the current plan and scope. Batch the ones that share
+the deciding question, within the review allowance. Use the group's checks
+and member evidence to choose those IDs, then request their exact work as
+usual. Continue through the queue for remaining IDs and named checks.
+
+Use `investigate review-card` for an individual check. Use
+`investigate review-sweep` when several IDs share a deciding question. Its cards
+refer to shared source excerpts using `helper_context_ids`. Save the verified
+fact, its citations, and the applicable IDs in the queue so it can be reused
+across requests and on continuation. Check each member's caller, branch,
+operand, and effect before using that fact. Give each member its own verdict
+or pending question, and split the batch when a member needs different evidence.
+
 ## Add work to the current plan
 
 For Fast, keep earlier selections when new source evidence justifies adding
@@ -156,7 +181,9 @@ appsectarium state status --project-run "$PROJECT" > "$BATCH/status.json"
 ```
 
 Use exact batch IDs in both commands and the original request filename for the
-finalized response. For a batch with no native IDs, pass explicit `--review-ids ""`
+finalized response. For a pending decision, record the specific missing evidence
+in the draft's `blockers` field and in the queue. The finalizer carries it into
+`investigation.blockers`. For a batch with no native IDs, pass explicit `--review-ids ""`
 and record named source checks or change-pass accounting. Use
 `investigate source-review-check` to [validate source citations](../../../docs/review-cli.md#open-new-source-questions).
 To include named checks in the native report, add them to the bundle manifest's

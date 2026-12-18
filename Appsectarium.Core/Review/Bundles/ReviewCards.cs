@@ -33,10 +33,11 @@ internal static partial class ReviewBundles
         var books = JsonObject.Create(Field(bundle, "review_playbooks"))!;
         try
         {
+            var sharedExcerpts = reviewId == null ? SharedJavaAuthorizationExcerpts(reviews.Values) : null;
             JsonObject Card(string id)
             {
                 if (!reviews.TryGetValue(id, out var review)) throw new InvalidDataException($"Review {id} is missing from bundle payload");
-                return ReviewCard(JsonObject.Create(review)!, id, SelectedAnchor(review, isPath), fingerprint, category, books[id]);
+                return ReviewCard(JsonObject.Create(review)!, id, SelectedAnchor(review, isPath), fingerprint, category, books[id], sharedExcerpts);
             }
             var output = reviewId == null ? Sweep(fingerprint, ids.Select(Card)) : Card(reviewId);
             MakePortable(output);
@@ -68,7 +69,8 @@ internal static partial class ReviewBundles
             path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\';
     }
 
-    private static JsonObject ReviewCard(JsonObject review, string id, string selected, string fingerprint, JsonObject category, JsonNode? book)
+    private static JsonObject ReviewCard(JsonObject review, string id, string selected, string fingerprint, JsonObject category, JsonNode? book,
+        JsonObject[]? sharedExcerpts)
     {
         var anchor = Objects(review["evidence"]).FirstOrDefault(e => Str(e["id"]) == selected) ??
             review["candidate"]?["sink"] as JsonObject ?? throw new InvalidDataException($"Missing selected anchor {selected}");
@@ -120,7 +122,7 @@ internal static partial class ReviewBundles
             ["operand_facts"] = MapObjects(roles.Select(f => Pick(f, "role", "kind", "location", "value", "remaining_checks"))),
             ["anchor"] = compactAnchor, ["source_context"] = context, ["path_steps"] = steps, ["truncation"] = truncation,
             ["suggested_lookups"] = MapObjects(lookups.Where((l, i) => i == 0 || !JsonNode.DeepEquals(l, lookups[i - 1])).Take(2)),
-            ["helper_context"] = HelperContexts(review, facts, selected),
+            ["helper_context"] = HelperContexts(review, facts, anchor, context, sharedExcerpts),
             ["frontend_context"] = MapObjects(facts.Where(f => front && (Str(f["role"])?.StartsWith("frontend_", StringComparison.Ordinal) == true ||
                 Str(f["role"]) == "helper_definition_context")).Select(f => FactLocation(f, "excerpt"))),
             ["application_context"] = MapObjects(facts.Where(f => Str(f["role"]) is "application_policy_context" or "inherited_policy_context")

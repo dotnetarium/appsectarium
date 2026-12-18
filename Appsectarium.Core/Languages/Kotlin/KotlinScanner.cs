@@ -4,7 +4,7 @@ namespace Appsectarium;
 
 internal static class KotlinScanner
 {
-    internal const string ReviewRevision = "kotlin-callers-mutations-and-channels-v6";
+    internal const string ReviewRevision = "kotlin-jvm-source-roots-v14";
     private static readonly Lazy<PatternSet<RulePattern>> Catalog = new(() =>
         RuleCatalog.CompileEvidence(Language.Kotlin, includeSymbols: true));
 
@@ -34,10 +34,9 @@ internal static class KotlinScanner
         });
 
         var parsed = documents.OfType<KotlinDocument>().ToArray();
-        var projectTypes = parsed.SelectMany(d => d.TopLevelTypes).ToHashSet();
-        var functions = parsed.SelectMany(d => d.TopLevelFunctions(projectTypes)).GroupBy(f => f.Name, StringComparer.Ordinal)
+        KotlinDocument.BindDeclarations(parsed);
+        var functions = parsed.SelectMany(d => d.TopLevelFunctions()).GroupBy(f => f.Name, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(f => f.Function).ToArray(), StringComparer.Ordinal);
-        var beans = parsed.SelectMany(d => d.WebClientBeans()).ToLookup(bean => (bean.Project, bean.Name));
         var java = JavaScanner.ProjectTypes(context);
         var inheritance = parsed.SelectMany(d => d.InheritanceDeclarations()).ToLookup(type => type.Type, StringComparer.Ordinal);
         var repos = parsed.SelectMany(d => d.StoredRepositories()).ToLookup(repository => repository.Type, StringComparer.Ordinal);
@@ -46,7 +45,7 @@ internal static class KotlinScanner
         var methodSecurity = parsed.SelectMany(d => d.SpringMethodSecurity()).ToLookup(setting => setting.Project, StringComparer.Ordinal);
         foreach (var doc in parsed)
         {
-            doc.SetProject(projectTypes, functions, beans, java, inheritance);
+            doc.SetProject(functions, java, inheritance);
             doc.SetStorageDeclarations(properties, repos);
             doc.StoredIdentities = identities;
             doc.MethodSecurity = methodSecurity;
