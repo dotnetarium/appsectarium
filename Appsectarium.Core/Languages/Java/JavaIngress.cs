@@ -97,6 +97,11 @@ internal sealed partial class JavaDocument
             }
             string[] calls = OperationsInMethod(method).Where(call => Reach(call).State == "reachable")
                 .Select(Operation).Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).Take(64).ToArray();
+            // A handler that only returns fixed text has no state change to review.
+            // Keep other bodies open, including assignments and unresolved calls.
+            int[] statements = Named(Field(method, "body")).ToArray();
+            if (calls.Length == 0 && statements is [var statement] && Kind(statement) == "return_statement" &&
+                Literal(Named(statement).FirstOrDefault(-1)).Value is StringLiteral) continue;
             yield return (tree[anchor].Start, tree[method].End, FieldText(method, "name"), calls, verb, tree[route].Start);
         }
     }
