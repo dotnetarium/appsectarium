@@ -89,6 +89,63 @@ public sealed class GoScanTests
     }
 
     [Fact]
+    public void ResolvesUniquePackageSqlConstantAcrossFiles()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("go.mod", "module example.test/books\n");
+        source.Write("query.go", "package books\nconst titles = \"select title from books where author = ?\"\n");
+        source.Write("other/query.go", "package other\nconst titles = \"different\"\n");
+        source.Write("use.go", """
+            package books
+            import ("database/sql"; "net/http")
+            func read(db *sql.DB, r *http.Request) {
+                db.Query(titles, r.FormValue("author"))
+            }
+            """);
+
+        var scan = source.Evidence();
+        var query = Assert.Single(scan.Evidence.OfType<GoEvidence>(), e => e.RuleId == "go-database-query");
+        Assert.Contains(query.Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(query.Context.OperandFacts!, fact => fact.Kind == "semantic_definition" && fact.Location.Path == "query.go");
+        Assert.Contains(scan.SecurityPaths!, path => path.SinkEvidenceId == query.Id && path.State == "protected");
+
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        Assert.Empty(ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray());
+    }
+
+    [Fact]
+    public void FixedSqlFragmentsAcrossBranchesCloseOnlyTheFixedQuery()
+    {
+        using var source = new TestRepository();
+        using var output = new TestRepository();
+        source.Write("queries.go", """
+            package books
+            import ("database/sql"; "net/http")
+            func read(db *sql.DB, r *http.Request, alphabetical bool) {
+                query := "select title from books"
+                if alphabetical { query += " order by title" } else { query += " order by date" }
+                db.Query(query, r.FormValue("title"))
+                dynamic := "select title from books"
+                if alphabetical { dynamic += r.FormValue("sort") }
+                db.Query(dynamic)
+            }
+            """);
+        var scan = source.Evidence();
+        var queries = scan.Evidence.OfType<GoEvidence>().Where(e => e.RuleId == "go-database-query").ToArray();
+        Assert.Equal(2, queries.Length);
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        Assert.Contains(queries[0].Context.OperandFacts!, fact => fact.Kind == "semantic_definition" && fact.Location.Start.Line == 5);
+        Assert.DoesNotContain(queries[1].Context.OperandFacts!, fact => fact.RemainingChecks.Contains(GoDocument.FixedSqlProof));
+        string inventory = Path.Combine(output.Root, "inventory");
+        ReviewBundles.CreateInventory(source.Root, inventory, false, null, null, null, out _);
+        var reviews = ReviewBundles.InventoryList(inventory, new(Selection: "comprehensive", Cwe: "CWE-89"))["entries"]!.AsArray();
+        Assert.Single(reviews);
+        Assert.Equal((long)9, (long)reviews[0]!["line"]!);
+    }
+
+    [Fact]
     public void BindsCrossPackageCallsToTheirOwnModule()
     {
         using var source = new TestRepository();

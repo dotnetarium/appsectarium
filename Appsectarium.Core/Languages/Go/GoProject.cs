@@ -6,7 +6,10 @@ internal sealed partial class GoProject
 {
     private readonly record struct PackageKey(string Directory, string Name);
     internal readonly record struct Function(GoDocument Document, int Node);
+    internal readonly record struct Constant(GoDocument Document, int Node);
     private readonly ILookup<(PackageKey Package, string? Receiver, string Name), Function> functions;
+    private readonly ILookup<(PackageKey Package, string Name), Constant> constants;
+    private readonly ILookup<(PackageKey Package, string Name), string> declarations;
     private readonly Dictionary<string, PackageKey> importPaths;
     private readonly HashSet<PackageKey> modulePackages;
     private readonly HashSet<(PackageKey Package, string Name)> declared;
@@ -24,6 +27,10 @@ internal sealed partial class GoProject
     {
         functions = documents.SelectMany(doc => doc.Callables().Select(c =>
             (Key: (Package(doc), c.Receiver, c.Name), Function: new Function(doc, c.Node)))).ToLookup(x => x.Key, x => x.Function);
+        constants = documents.SelectMany(doc => doc.PackageConstants().Select(c =>
+            (Key: (Package(doc), c.Name), Constant: new Constant(doc, c.Value)))).ToLookup(x => x.Key, x => x.Constant);
+        declarations = documents.SelectMany(doc => doc.PackageNames().Distinct(StringComparer.Ordinal).Select(name =>
+            (Key: (Package(doc), name), Name: name))).ToLookup(x => x.Key, x => x.Name);
         var packages = documents.DistinctBy(Package).ToArray();
         var modules = new Dictionary<string, string?>(StringComparer.Ordinal);
         var modulePaths = packages.Select(d => (Path: ImportPath(d, modules), Package: Package(d)))
@@ -88,6 +95,13 @@ internal sealed partial class GoProject
         if (!iterator.MoveNext()) return null;
         var target = iterator.Current;
         return iterator.MoveNext() ? null : target;
+    }
+
+    internal Constant? ResolveConstant(GoDocument caller, string name)
+    {
+        var key = (Package(caller), name);
+        if (declarations[key].Take(2).Count() != 1) return null;
+        return constants[key].Take(2).ToArray() is [var constant] ? constant : null;
     }
 
     internal bool UnboundExcerptName(GoDocument doc, string name)
@@ -177,6 +191,10 @@ internal sealed partial class GoDocument
 {
     internal IEnumerable<string> PackageNames() =>
         Functions.Keys.Concat(packageTypes.Select(n => Name(n, "name"))).Concat(bindings.Where(p => p.Value.Any(b => b.Scope == 0)).Select(p => p.Key));
+
+    internal IEnumerable<(string Name, int Value)> PackageConstants() =>
+        bindings.SelectMany(pair => pair.Value.Where(b => b.Scope == 0 && Kind(b.Declaration) == "const_spec" && b.Value >= 0 && b.Slot == 0)
+            .Select(b => (pair.Key, b.Value)));
 
     internal IEnumerable<(string Name, GoTypeMembers Members)> PackageMembers()
     {

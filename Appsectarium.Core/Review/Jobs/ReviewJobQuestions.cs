@@ -16,8 +16,12 @@ internal static partial class ReviewBundles
                 return ["Does the supplied DAO implementation persist this password value without a recognized password KDF such as Argon2, scrypt, PBKDF2 with adequate parameters, or bcrypt with an adequate cost? A commented example is not an executable transform."];
             if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query" && V(sink, "rule_id").StartsWith("java-", StringComparison.Ordinal))
                 return ["Does input control keys, operators, or raw query text in this Java driver call? Inspect the exact filter producer and any typed value slots or validation that constrain the filter."];
+            if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query" && V(sink, "rule_id").StartsWith("go-", StringComparison.Ordinal))
+                return ["Does the traced value control MongoDB filter keys, operators or executable predicates, or does it occupy only value slots in a fixed filter shape? Inspect the filter producer and any effective validation."];
             if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query")
                 return ["Does the supplied DAO implementation interpolate this request-derived value into MongoDB $where JavaScript, and is there an executable rejecting scalar/range validation before the predicate is constructed?"];
+            if (V(candidate, "capability") == "database_query" && Words(candidate, "cwe_candidates").Contains("CWE-89") && GoOrmIdentifier(sink))
+                return ["Can the traced value choose this ORM table, column, grouping or order clause, or does an exact application-owned allowlist constrain the complete choice? Bound data values elsewhere do not constrain this clause."];
             if (V(sink, "rule_id") == "csharp-request-controlled-role-assignment")
                 return ["Does an exact server-owned caller role or policy guard protect this role assignment independently of the request-bound authorization and assignment booleans? Treat a hidden form field and bound model property as client-controlled, not as caller privilege proof."];
             if (V(sink, "rule_id") == "csharp-unverified-sso-cookie-token-issuance")
@@ -135,7 +139,7 @@ internal static partial class ReviewBundles
             if (!Tagged(e, "review-origin:decision-critical")) return null;
             string? language = V(e, "rule_id").Split('-', 2)[0] switch
             {
-                "csharp" => "C#", "java" => "Java", "javascript" => "JavaScript", "typescript" => "TypeScript", "tsx" => "TSX", _ => null
+                "csharp" => "C#", "java" => "Java", "go" => "Go", "javascript" => "JavaScript", "typescript" => "TypeScript", "tsx" => "TSX", _ => null
             };
             if (language == null || V(e, "kind") != "sink" && !(V(e, "kind") == "sensitive_operation" &&
                 V(e, "capability") == "database_query" && Words(e, "cwe_candidates").Contains("CWE-943"))) return null;
@@ -148,6 +152,8 @@ internal static partial class ReviewBundles
             switch (V(e, "capability"))
             {
                 case "database_query" when Tagged(e, "query-role:stored-procedure-name"): return From("SqlIdentifier", "stored-procedure command target", false, "dynamic_operand", "query");
+                case "database_query" when GoOrmKey(e): return From("SqlOrmKey", "ORM filter key", false, "dynamic_operand", "query");
+                case "database_query" when GoOrmIdentifier(e): return From("SqlOrmIdentifier", "ORM identifier or clause", false, "dynamic_operand", "query");
                 case "database_query" when Tagged(e, "dynamic-query-composition"):
                     string? style = Words(e, "tags").FirstOrDefault(s => s.StartsWith("query-composition:"));
                     return style == null ? null : From("Sql", style[18..], Tagged(e, "dynamic-origin:constrained-scalar"), "dynamic_operands", "dynamic_operand");
@@ -179,5 +185,13 @@ internal static partial class ReviewBundles
                 default: return null;
             }
         }
+
+        private static bool GoOrmIdentifier(JsonObject e) =>
+            (V(e, "rule_id") is "go-gorm-query" or "go-xorm-query") &&
+            Words(e, "tags").Any(tag => tag is "Order" or "OrderBy" or "Table" or "Select" or "Group" or "GroupBy");
+
+        private static bool GoOrmKey(JsonObject e) =>
+            (V(e, "rule_id") is "go-gorm-query" or "go-xorm-query") &&
+            Objects(e["context"]?["operand_facts"]).Any(f => Words(f, "remaining_checks").Contains("dynamic_orm_key"));
     }
 }

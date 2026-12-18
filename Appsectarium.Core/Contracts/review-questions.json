@@ -81,6 +81,20 @@
       "unresolved": "Can attacker-controlled input select stored procedure or SQL identifier `{}`, or is that identifier fixed or restricted to an exact server-owned allowlist?",
       "boundary": "stored procedure or SQL identifier selection"
     },
+    "SqlOrmIdentifier": {
+      "title": "Review dynamic ORM identifier or clause",
+      "relationship": "bounded_dynamic_orm_sql_identifier",
+      "security_question": "Can a caller select the table, column, grouping or order clause used by this ORM operation, or is the complete choice restricted to an application-owned allowlist?",
+      "unresolved": "Can caller-controlled input select ORM table, column, grouping or order clause `{}`, or is its complete choice fixed or restricted to an application-owned allowlist?",
+      "boundary": "ORM SQL identifier or clause selection"
+    },
+    "SqlOrmKey": {
+      "title": "Review dynamic ORM filter key",
+      "relationship": "bounded_dynamic_orm_filter_key",
+      "security_question": "Can a caller choose the field or operator key in this ORM filter, or is the complete filter shape fixed by application code?",
+      "unresolved": "Can caller-controlled input choose ORM filter field or operator key `{}`, or is the complete filter shape fixed by application code?",
+      "boundary": "ORM filter structure selection"
+    },
     "TrustedHtml": {
       "title": "Review dynamic C# trusted HTML output for CWE-79",
       "relationship": "bounded_trusted_html_interpretation",

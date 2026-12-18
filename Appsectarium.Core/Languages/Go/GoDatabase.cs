@@ -86,23 +86,51 @@ internal sealed partial class GoDocument
     [GeneratedRegex(@"\bwhere\s+(?:[a-z_]\w*\.)?(?:id|[a-z_]\w*_id)\s*=\s*(\?|\$[1-9]\d*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex SqlIdSlot();
 
-    private bool FixedQuery(int n, int depth)
+    private bool FixedQuery(int n, int depth, GoProject? project = null)
     {
         n = Unwrap(n);
         if (!Valid(n) || depth >= 8) return false;
         if (Kind(n) is "interpreted_string_literal" or "raw_string_literal") return true;
-        if (Kind(n) == "identifier") return FixedQuery(Initializer(n, future: true), depth + 1);
+        if (Kind(n) == "identifier")
+        {
+            int initializer = Initializer(n, future: true);
+            if (initializer >= 0) return FixedQuery(initializer, depth + 1, project);
+            if (Lookup(n) is {} binding) return FixedLocalSqlWrites(binding, n, depth + 1, project);
+            var context = projectContext ?? project;
+            return context?.ResolveConstant(this, Text(n)) is { } constant &&
+                constant.Document.FixedQuery(constant.Node, depth + 1, context);
+        }
         if (Kind(n) == "binary_expression" && Name(n, "operator") == "+")
-            return FixedQuery(Field(n, "left"), depth + 1) && FixedQuery(Field(n, "right"), depth + 1);
+            return FixedQuery(Field(n, "left"), depth + 1, project) && FixedQuery(Field(n, "right"), depth + 1, project);
         if (Kind(n) != "call_expression") return false;
         var call = Site(n);
         if (call.Canonical == "fmt.Sprintf")
-            return call.Args.Length > 0 && call.Args.All(arg => Literal(arg).State == "known" || FixedQuery(arg, depth + 1));
+            return call.Args.Length > 0 && call.Args.All(arg => Literal(arg).State == "known" || FixedQuery(arg, depth + 1, project));
         if (call.Receiver >= 0 || call.Args.Length != 0 || Lookup(call.Function) != null ||
             !Functions.TryGetValue(call.Method, out var candidates) || candidates is not [var target]) return false;
         var body = Field(target, "body");
         var returns = Subtree(body).Where(i => Kind(i) == "return_statement" && Function(i) == target).ToArray();
-        return returns.Length > 0 && returns.All(r => Children(Children(r).FirstOrDefault(-1)).ToArray() is [var value] && FixedQuery(value, depth + 1));
+        return returns.Length > 0 && returns.All(r => Children(Children(r).FirstOrDefault(-1)).ToArray() is [var value] && FixedQuery(value, depth + 1, project));
+    }
+
+    private bool FixedLocalSqlWrites(Binding binding, int use, int depth, GoProject? project)
+    {
+        if (binding.Scope == 0 || binding.Value < 0 || binding.Slot != 0 || addresses.Contains(Text(use)) ||
+            depth >= 8 || Function(binding.Declaration) != Function(use) ||
+            !FixedQuery(binding.Value, depth, project)) return false;
+        if (!writes.TryGetValue(Text(use), out var changes)) return true;
+        foreach (int write in changes)
+        {
+            if (write <= binding.Declaration || write >= use || !Contains(binding.Scope, write)) continue;
+            int[] left = Children(Field(write, "left")).ToArray();
+            if (left.Length != 1 || Unwrap(left[0]) is not (>= 0 and var id) || Lookup(id) != binding) return false;
+            if (Function(write) != Function(use) || tree.Ancestors(write).Any(a => Kind(a) == "for_statement")) return false;
+            string operation = tree.Children(write).Select(Text).FirstOrDefault(t => t is "=" or "+=" or ":=") ?? "";
+            if (operation is not ("=" or "+=" or ":=")) return false;
+            int[] right = Children(Field(write, "right")).ToArray();
+            if (right is not [var value] || !FixedQuery(value, depth + 1, project)) return false;
+        }
+        return true;
     }
 
     private void FinalizeSql()
@@ -118,7 +146,12 @@ internal sealed partial class GoDocument
             List<string> tags = [.. item.Tags];
             if (!tags.Contains("query-role:sql-text")) tags.Add("query-role:sql-text");
             if (FixedQuery(query, 0))
+            {
                 facts.Add(new("query", "query_structure", queryCapture.Location, queryCapture.Text, [FixedSqlProof]));
+                foreach (var definition in FixedQueryDefinitions(query))
+                    facts.Add(new("query", "semantic_definition", definition.Document.Location(definition.Node),
+                        definition.Document.Text(definition.Node), ["fixed_query_producer"]));
+            }
             else
             {
                 if (!tags.Contains("review-origin:decision-critical")) tags.Add("review-origin:decision-critical");
@@ -143,5 +176,26 @@ internal sealed partial class GoDocument
             }
             observations[key] = observation with { Item = item with { Tags = [.. tags], Context = item.Context with { OperandFacts = [.. facts] } } };
         }
+    }
+
+    private IEnumerable<(GoDocument Document, int Node)> FixedQueryDefinitions(int query)
+    {
+        int n = Unwrap(query);
+        if (Kind(n) != "identifier") yield break;
+        if (Lookup(n) is {} binding)
+        {
+            if (binding.Value < 0) yield break;
+            yield return (this, binding.Value);
+            if (!writes.TryGetValue(Text(n), out var changes)) yield break;
+            foreach (int write in changes)
+            {
+                if (write <= binding.Declaration || write >= n || !Contains(binding.Scope, write)) continue;
+                int left = Children(Field(write, "left")).FirstOrDefault(-1);
+                if (Lookup(Unwrap(left)) == binding) yield return (this, write);
+            }
+            yield break;
+        }
+        if (projectContext?.ResolveConstant(this, Text(n)) is { } constant)
+            yield return (constant.Document, constant.Node);
     }
 }
