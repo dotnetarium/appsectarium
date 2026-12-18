@@ -20,11 +20,14 @@ internal sealed partial class GoDocument
             CollectXorm(call, receiver);
             return;
         }
-        if (Family(receiver, GoApi.Mongo) && receiver!.EndsWith(".Collection", StringComparison.Ordinal) &&
-            method is "Find" or "FindOne" or "FindOneAndUpdate" or "FindOneAndDelete" or "UpdateOne" or "UpdateMany" or "DeleteOne" or "DeleteMany" && call.Arg(1) >= 0)
+        if (Family(receiver, GoApi.Mongo) && receiver!.EndsWith(".Collection", StringComparison.Ordinal))
         {
-            Synthetic(call.Node, "go-mongodb-query", "sensitive_operation", "database_query", Cwes("CWE-943"),
-                ["database", "mongodb", "review-origin:decision-critical"], Operands(("filter", call.Arg(1)), ("dynamic_operand", call.Arg(1))));
+            if (method is "Find" or "FindOne" or "FindOneAndUpdate" or "FindOneAndDelete" or
+                "FindOneAndReplace" or "UpdateOne" or "UpdateMany" or "ReplaceOne" or
+                "DeleteOne" or "DeleteMany" or "CountDocuments" or "Distinct" &&
+                call.Arg(method == "Distinct" ? 2 : 1) >= 0) CollectMongoFilter(call);
+            else if (method is "Aggregate" or "Watch" && call.Arg(1) >= 0) CollectMongoPipeline(call);
+            else if (method == "BulkWrite" && call.Arg(1) >= 0) CollectMongoBulk(call);
             return;
         }
         if (receiver == "database/sql.Stmt" && operation is "Query" or "QueryRow" or "Exec")
@@ -105,13 +108,71 @@ internal sealed partial class GoDocument
         if (Kind(n) != "call_expression") return false;
         var call = Site(n);
         if (call.Canonical == "fmt.Sprintf")
-            return call.Args.Length > 0 && call.Args.All(arg => Literal(arg).State == "known" || FixedQuery(arg, depth + 1, project));
+            return call.Args.Length > 0 &&
+                (call.Args.All(arg => Literal(arg).State == "known" || FixedQuery(arg, depth + 1, project)) ||
+                 FixedNumericSqlFormat(call, depth));
+        if (call.Canonical == "strings.Join" && call.Args.Length == 2 && String(call.Arg(1)) != null &&
+            Kind(call.Arg(0)) == "selector_expression" &&
+            Type(Field(call.Arg(0), "operand")) is {} fieldOwner &&
+            (projectContext ?? project)?.FixedSqlField(this, fieldOwner, Name(call.Arg(0), "field")) == true) return true;
         if (FixedFormattingWrapper(call, depth, project) != null) return true;
+        var methodContext = projectContext ?? project;
+        if (call.Receiver >= 0 && call.Module == null && call.Args.Length == 0 &&
+            Type(call.Receiver) is {} owner && methodContext?.IsStruct(this, owner) == true &&
+            methodContext.Resolve(this, null, owner, call.Method) is { } method)
+        {
+            var methodBody = method.Document.Field(method.Node, "body");
+            var methodReturns = method.Document.Subtree(methodBody).Where(i => method.Document.Kind(i) == "return_statement" &&
+                method.Document.Function(i) == method.Node).ToArray();
+            if (methodReturns.Length > 0 && methodReturns.All(r => method.Document.Children(method.Document.Children(r).FirstOrDefault(-1))
+                    .ToArray() is [var value] && method.Document.FixedQuery(value, depth + 1, methodContext))) return true;
+        }
         if (call.Receiver >= 0 || call.Args.Length != 0 || Lookup(call.Function) != null ||
             !Functions.TryGetValue(call.Method, out var candidates) || candidates is not [var target]) return false;
         var body = Field(target, "body");
         var returns = Subtree(body).Where(i => Kind(i) == "return_statement" && Function(i) == target).ToArray();
         return returns.Length > 0 && returns.All(r => Children(Children(r).FirstOrDefault(-1)).ToArray() is [var value] && FixedQuery(value, depth + 1, project));
+    }
+
+    // Decimal formatting of an integer can change a placeholder index or LIMIT,
+    // but cannot introduce SQL tokens from a request string. Restrict the format
+    // to plain %d slots so Go's bad-verb diagnostic cannot echo a string value.
+    private bool FixedNumericSqlFormat(Call call, int depth)
+    {
+        string? format = String(call.Arg(0));
+        if (format == null || call.Args.Length < 2) return false;
+        int slots = 0;
+        for (int i = 0; i < format.Length; i++)
+        {
+            if (format[i] != '%') continue;
+            if (++i == format.Length) return false;
+            if (format[i] == '%') continue;
+            if (format[i] != 'd') return false;
+            slots++;
+        }
+        return slots == call.Args.Length - 1 && call.Args.Skip(1).All(arg => IntegerSqlExpression(arg, depth + 1));
+    }
+
+    private bool IntegerSqlExpression(int n, int depth)
+    {
+        if (depth >= 8) return false;
+        n = Unwrap(n);
+        if (Kind(n) == "int_literal") return true;
+        if (Kind(n) == "identifier" && Initializer(n, future: true) is >= 0 and var initializer)
+            return IntegerSqlExpression(initializer, depth + 1);
+        if (Kind(n) == "unary_expression" && Name(n, "operator") is "+" or "-")
+            return IntegerSqlExpression(Field(n, "operand"), depth + 1);
+        if (Kind(n) == "binary_expression" && Name(n, "operator") is "+" or "-" or "*" or "/" or "%")
+            return IntegerSqlExpression(Field(n, "left"), depth + 1) && IntegerSqlExpression(Field(n, "right"), depth + 1);
+        if (Kind(n) == "call_expression")
+        {
+            var call = Site(n);
+            return call.Receiver < 0 && call.Method == "len" && Lookup(call.Function) == null &&
+                !Functions.ContainsKey("len") && projectContext?.Resolve(this, null, null, "len") == null &&
+                call.Args.Length == 1;
+        }
+        return Type(n) is "int" or "int8" or "int16" or "int32" or "int64" or
+            "uint" or "uint8" or "uint16" or "uint32" or "uint64";
     }
 
     private bool FixedLocalSqlWrites(Binding binding, int use, int depth, GoProject? project)
@@ -122,7 +183,7 @@ internal sealed partial class GoDocument
         if (!writes.TryGetValue(Text(use), out var changes)) return true;
         foreach (int write in changes)
         {
-            if (write <= binding.Declaration || write >= use || !Contains(binding.Scope, write)) continue;
+            if (write <= binding.Declaration || write >= use || Contains(write, use) || !Contains(binding.Scope, write)) continue;
             int[] left = Children(Field(write, "left")).ToArray();
             if (left.Length != 1 || Unwrap(left[0]) is not (>= 0 and var id) || Lookup(id) != binding) return false;
             if (Function(write) != Function(use) || tree.Ancestors(write).Any(a => Kind(a) == "for_statement")) return false;

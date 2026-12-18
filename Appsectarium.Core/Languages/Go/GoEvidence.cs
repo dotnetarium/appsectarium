@@ -105,6 +105,8 @@ internal sealed partial class GoDocument
         CollectConfiguration();
     }
 
+    internal void BindProject(GoProject project) => projectContext = project;
+
     internal void Finish(ChangedRange[]? changed)
     {
         FinalizeSql();

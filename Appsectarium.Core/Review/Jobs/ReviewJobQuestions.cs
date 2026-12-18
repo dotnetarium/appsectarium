@@ -17,7 +17,7 @@ internal static partial class ReviewBundles
             if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query" && V(sink, "rule_id").StartsWith("java-", StringComparison.Ordinal))
                 return ["Does input control keys, operators, or raw query text in this Java driver call? Inspect the exact filter producer and any typed value slots or validation that constrain the filter."];
             if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query" && V(sink, "rule_id").StartsWith("go-", StringComparison.Ordinal))
-                return ["Does the traced value control MongoDB filter keys, operators or executable predicates, or does it occupy only value slots in a fixed filter shape? Inspect the filter producer and any effective validation."];
+                return ["Does the traced value control MongoDB filter keys, update keys when present, operators, or executable predicates, or does it occupy only scalar value slots in a fixed document shape? Inspect the document producers and any effective validation."];
             if (Words(candidate, "cwe_candidates").Contains("CWE-943") && V(candidate, "capability") == "database_query")
                 return ["Does the supplied DAO implementation interpolate this request-derived value into MongoDB $where JavaScript, and is there an executable rejecting scalar/range validation before the predicate is constructed?"];
             if (V(candidate, "capability") == "database_query" && Words(candidate, "cwe_candidates").Contains("CWE-89") && GoOrmIdentifier(sink))

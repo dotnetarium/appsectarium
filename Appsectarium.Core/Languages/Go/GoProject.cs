@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace Appsectarium;
@@ -8,8 +9,12 @@ internal sealed partial class GoProject
     internal readonly record struct Function(GoDocument Document, int Node);
     internal readonly record struct Constant(GoDocument Document, int Node);
     private readonly ILookup<(PackageKey Package, string? Receiver, string Name), Function> functions;
+    private readonly GoDocument[] documents;
+    private readonly ConcurrentDictionary<(PackageKey Package, string Owner, string Field), bool> fixedSqlFields = new();
     private readonly ILookup<(PackageKey Package, string Name), Constant> constants;
     private readonly ILookup<(PackageKey Package, string Name), string> declarations;
+    private readonly ILookup<(PackageKey Package, string Name), string> scalarSlices;
+    private readonly ILookup<(PackageKey Package, string Name), string> aliases;
     private readonly Dictionary<string, PackageKey> importPaths;
     private readonly HashSet<PackageKey> modulePackages;
     private readonly HashSet<(PackageKey Package, string Name)> declared;
@@ -25,12 +30,17 @@ internal sealed partial class GoProject
 
     internal GoProject(GoDocument[] documents)
     {
+        this.documents = documents;
         functions = documents.SelectMany(doc => doc.Callables().Select(c =>
             (Key: (Package(doc), c.Receiver, c.Name), Function: new Function(doc, c.Node)))).ToLookup(x => x.Key, x => x.Function);
         constants = documents.SelectMany(doc => doc.PackageConstants().Select(c =>
             (Key: (Package(doc), c.Name), Constant: new Constant(doc, c.Value)))).ToLookup(x => x.Key, x => x.Constant);
         declarations = documents.SelectMany(doc => doc.PackageNames().Distinct(StringComparer.Ordinal).Select(name =>
             (Key: (Package(doc), name), Name: name))).ToLookup(x => x.Key, x => x.Name);
+        scalarSlices = documents.SelectMany(doc => doc.PackageSliceTypes().Select(slice =>
+            (Key: (Package(doc), slice.Name), slice.Element))).ToLookup(x => x.Key, x => x.Element);
+        aliases = documents.SelectMany(doc => doc.PackageAliases().Select(alias =>
+            (Key: (Package(doc), alias.Name), alias.Target))).ToLookup(x => x.Key, x => x.Target);
         var packages = documents.DistinctBy(Package).ToArray();
         var modules = new Dictionary<string, string?>(StringComparer.Ordinal);
         var modulePaths = packages.Select(d => (Path: ImportPath(d, modules), Package: Package(d)))
@@ -114,6 +124,52 @@ internal sealed partial class GoProject
         globals[(Package(doc), name)].Take(2).ToArray() is [var type] ? type : null;
 
     internal bool HasDeclaredType(GoDocument doc, string name) => types.ContainsKey((Package(doc), name));
+
+    internal bool ScalarStringSlice(GoDocument doc, string name) =>
+        !name.Contains('.') && scalarSlices[(Package(doc), name)].Take(2).ToArray() is ["[]string"] &&
+        Resolve(doc, null, name, "MarshalBSON") == null && Resolve(doc, null, name, "MarshalBSONValue") == null;
+
+    private bool HasAliasTo(GoDocument doc, string owner)
+    {
+        var package = Package(doc);
+        HashSet<string> reached = [owner];
+        for (int depth = 0; depth < 8; depth++)
+        {
+            bool added = false;
+            foreach (string name in aliases.Select(group => group.Key).Where(key => key.Package == package).Select(key => key.Name))
+            {
+                if (reached.Contains(name) || !aliases[(package, name)].Any(reached.Contains)) continue;
+                reached.Add(name);
+                added = true;
+            }
+            if (!added) return reached.Count > 1;
+        }
+        return true;
+    }
+
+    internal bool FixedSqlField(GoDocument caller, string owner, string field)
+    {
+        if (owner.Contains('.') || field.Length == 0 || !char.IsLower(field[0]) ||
+            !IsStruct(caller, owner) || HasAliasTo(caller, owner) ||
+            FieldType(caller, owner, field) != "[]string") return false;
+        return fixedSqlFields.TryGetValue((Package(caller), owner, field), out bool fixedField) && fixedField;
+    }
+
+    internal void PrecomputeSqlFields()
+    {
+        // Cross-file type caches are mutable. Compute these package proofs once
+        // before the parallel collection and finalization passes.
+        foreach (var doc in documents)
+        foreach (var (owner, field) in doc.SqlJoinFields())
+        {
+            if (owner.Contains('.') || field.Length == 0 || !char.IsLower(field[0]) ||
+                !IsStruct(doc, owner) || HasAliasTo(doc, owner) ||
+                FieldType(doc, owner, field) != "[]string") continue;
+            fixedSqlFields.GetOrAdd((Package(doc), owner, field), key =>
+                documents.Where(member => Package(member) == key.Package)
+                    .All(member => member.FixedSqlFieldAccesses(key.Owner, key.Field)));
+        }
+    }
 
     internal string? FieldType(GoDocument doc, string owner, string member)
     {
@@ -202,6 +258,27 @@ internal sealed partial class GoDocument
         {
             string name = Name(declaration, "name");
             if (name.Length > 0) yield return (name, ReadTypeMembers(declaration));
+        }
+    }
+
+    internal IEnumerable<(string Name, string Element)> PackageSliceTypes()
+    {
+        foreach (int declaration in packageTypes)
+        {
+            string name = Name(declaration, "name");
+            string? type = DeclaredType(Field(declaration, "type"));
+            if (name.Length > 0 && type == "[]string") yield return (name, type);
+        }
+    }
+
+    internal IEnumerable<(string Name, string Target)> PackageAliases()
+    {
+        foreach (int declaration in packageTypes)
+        {
+            if (Kind(declaration) != "type_alias") continue;
+            string name = Name(declaration, "name");
+            string? target = DeclaredType(Field(declaration, "type"));
+            if (name.Length > 0 && target != null) yield return (name, target);
         }
     }
 

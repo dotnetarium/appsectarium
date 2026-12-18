@@ -94,6 +94,17 @@ internal static partial class ReviewBundles
             (Tagged(e,"outbound-request:unresolved-proxy-policy") || Tagged(e,"outbound-request:unresolved-client-options"))) return false;
         if (ClosedOperand(e) != null) return true;
         if (cap == "database_query" && CsharpCommandTarget(e)) return false;
+        if (cap == "database_query" && Str(e["kind"]) == "sensitive_operation" &&
+            Str(e["rule_id"]) == "go-mongodb-query" && Tagged(e,"query-role:structured-filter") &&
+            Objects(e["context"]?["operand_facts"]).Any(f => Str(f["role"]) == "filter" &&
+                Str(f["kind"]) == "query_structure" &&
+                Words(f,"remaining_checks").SequenceEqual(["fixed_mongo_filter_shape"])) &&
+            (!Tagged(e,"mongo-update") || Objects(e["context"]?["operand_facts"]).Any(f =>
+                Str(f["role"]) == "update" && Str(f["kind"]) == "query_structure" &&
+                Words(f,"remaining_checks").SequenceEqual(["fixed_mongo_update_shape"]))) &&
+            (!Tagged(e,"mongo-distinct") || Objects(e["context"]?["operand_facts"]).Any(f =>
+                Str(f["role"]) == "field" && Str(f["kind"]) == "query_structure" &&
+                Words(f,"remaining_checks").SequenceEqual(["fixed_mongo_field_choice"])))) return true;
         if (Str(e["kind"]) != "sink" || Str(e["rule_id"]) == "php-file-inclusion") return false;
         if (cap == "process_execution")
             return e["captures"]?["command"] != null && !Words(e,"tags").Any(t => t is "process-invocation:unresolved-builder-state" or "process-invocation:unresolved-shell" or "process-invocation:unresolved-execution") &&
